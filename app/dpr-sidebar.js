@@ -1784,6 +1784,7 @@
       '<span></span><span></span><span></span></button>' +
       renderSidebarHeader(homeHref, tutorialHref, homeLabel, tutorialLabel) +
       '<div class="dpr-sidebar-toolbar">' +
+      '  <a class="dpr-daily-links" href="./app/daily/" data-no-router>人形机器人每日论文 <span aria-hidden="true">↗</span></a>' +
       '  <div class="dpr-sidebar-search-wrap">' +
       '    <span class="dpr-sidebar-search-icon" aria-hidden="true">🔍</span>' +
       '    <input type="search" class="dpr-sidebar-search" placeholder="搜索标题 / 摘要 / 标签" autocomplete="off" spellcheck="false" />' +

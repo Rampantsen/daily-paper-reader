@@ -1,0 +1,48 @@
+name: Humanoid daily links
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # 每天北京时间 14:17
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: humanoid-daily-links
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Rampantsen/daily-paper-reader' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          sparse-checkout: |
+            app/daily
+            scripts
+            src
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests pyyaml
+      - name: Match full author lists and robotics topics
+        run: python -m src.daily_links
+      - name: Publish only the public link index
+        run: |
+          git add app/daily/papers.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m '[update] 人形机器人每日论文链接' -m 'Co-Authored-By: xixi <3495302215@qq.com>'
+          git fetch origin main
+          git rebase origin/main
+          git push origin HEAD:main
+      - name: Build and verify the existing Pages site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/request_pages_build.py --timeout 600
