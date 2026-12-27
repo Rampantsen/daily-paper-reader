@@ -42,7 +42,27 @@ jobs:
           git fetch origin main
           git rebase origin/main
           git push origin HEAD:main
-      - name: Build and verify the existing Pages site
+      - name: Verify published daily links
         env:
+          GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python scripts/request_pages_build.py --timeout 600
+        shell: bash
+        run: |
+          sha=$(git rev-parse HEAD)
+          # Let a push-triggered build start before requesting one explicitly.
+          sleep 15
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq '.commit')
+          if [[ "$latest" != "$sha" ]]; then
+            python scripts/request_pages_build.py --timeout 600
+          fi
+          base="https://rampantsen.github.io/daily-paper-reader/app/daily"
+          for attempt in {1..40}; do
+            if curl -fsSL --max-time 15 "$base/papers.json?rev=$sha" | cmp -s app/daily/papers.json - &&
+               curl -fsSL --max-time 15 "$base/index.html?rev=$sha" | cmp -s app/daily/index.html -; then
+              echo "Published daily links verified for $sha"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Pages did not serve the expected links and page for $sha" >&2
+          exit 1

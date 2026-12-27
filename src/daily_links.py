@@ -11,6 +11,21 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "app" / "daily"
+TOPIC_VERSION = 2
+# 也收录只在实验部分说明用了人形平台的论文。
+HUMANOID = re.compile(r"\b(?:humanoids?|biped(?:al|s)?|unitree [gh]1)\b")
+HUMANOID_PLATFORM = re.compile(
+    r"\b(?:unitree [gh]1|humanoid (?:robots?|arms?|hands?|platforms?|embodiments?|manipulat\w*|"
+    r"furniture assembly)|(?:real|physical|simulated|bimanual|wheeled) humanoids?)\b"
+)
+MANIPULATION = re.compile(
+    r"\b(?:\w*manipulat\w*|bi ?manual|dual arm\w*|dexterous|grasp\w*|tactile|teleop\w*|"
+    r"hand object|humanoid object|object (?:interaction|handover|transfer|transport)|"
+    r"pick(?:ing)? (?:up|and place|objects?)|bin picking|handovers?|heavy lifting|"
+    r"(?:lifting|stacking|carrying|throwing|catching|pushing|pulling) (?:a |an )?(?:box(?:es)?|objects?|loads?|balls?)|"
+    r"folding (?:laundry|clothes|cloth)|pouring|peg in hole|screwdriving|in hand|reorient\w* objects?|"
+    r"opening (?:a |the )?(?:doors?|drawers?)|(?:door|drawer) opening|tool use|vlas?|vision language action|whole body interaction|contact rich interaction)\b"
+)
 CATEGORIES = {
     "运动控制": r"\b(control\w*|locomot\w*|biped\w*|walking|balance|gait|wbc|motion (generation|tracking|trackers?|planning|synthesis|retargeting|imitation))\b",
     "导航": r"\b(navigat\w*|path planning|vln|spatial memory|obstacle avoidance)\b",
@@ -27,12 +42,16 @@ def classify(row, people):
     authors = [name for name in people if name.casefold() in names]
     text = " " + words(title + " " + (row.get("abstract") or "")) + " "
     related, topics = [], []
+    # Cross-listed author papers from other categories can also be humanoid research.
+    humanoid = HUMANOID.search(text[:520])
+    survey = re.search(r"\b(acceptance|intention to use|perceived safety)\b", words(title))
+    if not survey and (humanoid or HUMANOID_PLATFORM.search(text)) and MANIPULATION.search(text):
+        topics.append("人形操作")
     if "cs.RO" in row["categories"]:
         related = [name for name, terms in people.items() if name not in authors and
                    any(f" {term} " in text for term in terms)]
-        if (re.search(r"\b(humanoid\w*|biped\w*)\b", text[:520])
-                and not re.search(r"\b(acceptance|intention to use|perceived safety)\b", words(title))):
-            topics = [topic for topic, pattern in CATEGORIES.items()
+        if humanoid and not survey:
+            topics += [topic for topic, pattern in CATEGORIES.items()
                       if re.search(pattern, text)]
             if (re.search(r"\b(loco ?manipulation|humanoid object|whole body|full body)\b", text)
                     and re.search(r"\b(manipulat\w*|grasp\w*|objects?|contacts?|bimanual|pick and place|interact\w*)\b", text)):
@@ -71,7 +90,7 @@ def build_feed(rows, people, previous, today):
     counts = defaultdict(int)
     selected = []
     for paper in ordered:
-        if not paper["authors"]:
+        if not paper["authors"] and "人形操作" not in paper["topics"]:
             if paper["topics"]:
                 key = paper["date"], "humanoid"
                 if counts[key] >= 8:
@@ -82,7 +101,7 @@ def build_feed(rows, people, previous, today):
                     continue
             counts[key] += 1
         selected.append(paper)
-    return {"checked": today.isoformat(), "people": people, "papers": selected}
+    return {"checked": today.isoformat(), "topic_version": TOPIC_VERSION, "people": people, "papers": selected}
 
 
 def fetch_window(db, people, start, end, include_robotics):
@@ -123,6 +142,8 @@ def refresh(db, people, target, today):
     end = today + timedelta(days=1)
     last = date.fromisoformat(previous["checked"]) if previous else today
     lookback = 90 if rebuild else max(10, (today - last).days + 7)
+    if previous.get("topic_version") != TOPIC_VERSION:
+        lookback = max(28, lookback)
     earliest = end - timedelta(days=lookback)
     cutoff = end - timedelta(days=28) if rebuild else earliest
     rows = []

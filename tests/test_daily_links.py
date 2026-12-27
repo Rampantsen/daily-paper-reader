@@ -40,7 +40,7 @@ def test_daily_topics_canonical_ids_and_no_repeats_or_erasure():
     ]
     first = build_feed(rows, PEOPLE, {}, TODAY)
     papers = {p["id"]: p["topics"] for p in first["papers"]}
-    assert papers == {"2612.12345": ["导航"], "2612.11111": ["全身操作"], "2612.20202": ["运动控制"]}
+    assert papers == {"2612.12345": ["导航"], "2612.11111": ["人形操作", "全身操作"], "2612.20202": ["运动控制"]}
     assert build_feed([], PEOPLE, first, TODAY)["papers"] == first["papers"]
     assert build_feed(rows[::-1], PEOPLE, first, TODAY) == first
 
@@ -108,3 +108,42 @@ def test_change_of_watchlist_retains_older_links_for_current_authors():
     ], PEOPLE, {}, TODAY)
     new = build_feed([], {"Tairan He": ["loco manipulation"], "Jianfei Yang": []}, earlier, TODAY)
     assert [p["id"] for p in new["papers"]] == ["2512.01061"]
+
+
+def test_humanoid_manipulation_is_uncapped_and_includes_non_door_tasks():
+    titles = [
+        "Humanoid bin picking and sorting",
+        "Bimanual cloth folding for humanoids",
+        "VR teleoperation of a humanoid robot",
+        "Dexterous humanoid hand control",
+        "A humanoid stacking boxes",
+        "A general-purpose humanoid VLA",
+        "Human-to-humanoid object handover",
+        "Humanoid loco-manipulation",
+        "Learning object interaction from human video for humanoids",
+        "Tactile grasping on humanoid hands",
+        "Humanoid heavy lifting",
+        "Humanoid carrying a box",
+        "Humanoid opening a drawer",
+        "Humanoid tool use",
+        "Whole-body humanoid manipulation",
+    ]
+    rows = [paper(f"2612.{i:05}", title, []) for i, title in enumerate(titles)]
+    rows.extend([
+        paper("2612.22221", "Humanoid locomotion on stairs", []),
+        paper("2612.22222", "Tabletop bimanual manipulation with fixed arms", []),
+        paper("2612.22223", "Object navigation for a humanoid robot", []),
+    ])
+    feed = build_feed(rows, PEOPLE, {}, TODAY)
+    assert {p["title"] for p in feed["papers"] if "人形操作" in p["topics"]} == set(titles)
+
+
+def test_real_humanoid_experiments_and_author_cross_lists():
+    rows = [
+        paper("2612.10400", "Imitation learning from video", [],
+              "Two-hand manipulation. " * 35 + "We evaluate on a real humanoid robot."),
+        paper("2612.10401", "Humanoid manipulation", ["Song Han"], category="cs.LG"),
+    ]
+    papers = build_feed(rows, PEOPLE, {}, TODAY)["papers"]
+    assert len(papers) == 2
+    assert all("人形操作" in p["topics"] for p in papers)
