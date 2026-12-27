@@ -1,0 +1,342 @@
+# SteerWBC: Precise and Steerable Whole-Body Control for Humanoids
+
+Jingze Zhang<sup>1,2</sup>, Ziyu Meng<sup>2,3</sup>, Dianyi Yang<sup>2,4</sup>, Min Yang<sup>2,5</sup>, Haoyu Shao<sup>2,5</sup> Xianhao Wang<sup>2</sup>, Zimeng Yuan<sup>2,6</sup>, Song-Chun Zhu<sup>1,2,7</sup>, Baoxiong Jia<sup>2,†</sup>, Siyuan Huang<sup>2,†</sup>
+
+<sup>1</sup>Peking University <sup>2</sup>State Key Laboratory of General Artificial Intelligence, BIGAI <sup>3</sup>Shandong University <sup>4</sup>Beijing Institute of Technology <sup>5</sup>University of Science and Technology of China <sup>6</sup>Beihang University <sup>7</sup>Tsinghua University <sup>†</sup>Corresponding authors
+
+Project Page: https://steerwbc.github.io/
+
+![](images/aded94e9a7e498d251238353165860dc3e08538cdca43d5c840dfa24c23a3c1c.jpg)  
+Fig. 1. One policy, diverse whole-body behaviors. (a) A single SteerWBC policy air-writes, walks, and performs tabletop and ground loco-manipulation in physics simulation. (b) Sparse pose trajectories from human hands, hand-held grippers, and other robots map through (c) a steerable six-keypoint interface and a single SteerWBC policy to (d) real-world manipulation and visuomotor execution on a Unitree G1.
+
+Abstract— Humanoid manipulation data remains scarce, while demonstrations from human hands, hand-held grippers, and other robots are far more abundant. Reusing these sources for humanoids requires a whole-body controller that executes sparse 6D keypoint trajectories with millimeter-level precision and coordinated body support. Existing imitation-based wholebody trackers, often lacking global position feedback, drift by several centimeters, whereas decoupled controllers recover endeffector precision at the cost of whole-body coordination. We present SteerWBC, a whole-body controller built to execute sparse keypoint trajectories steerably and precisely. We train a single masked Transformer directly with RL on a curated, physics-verified loco-manipulation corpus to track any of eight subsets of six keypoints spanning the pelvis, head, wrists, and ankles. Rather than imitating full-body reference motions, Steer-WBC uses command-dependent supervision to focus precision on commanded keypoints while letting the supporting body coordinate and uncommanded arms balance, and feeds explicit heading-frame pose errors to suppress global drift. Across 1,383 unseen loco-manipulation test motions (9.8 h), SteerWBC achieves 7.0–7.2 mm wrist error (nearly 3× lower than Anchor 1 and 7× lower than ScaleBFM) and holds millimeter-level error on gripper and humanoid trajectories. Experiments in simulation and on a real Unitree G1 show that SteerWBC can directly replay demonstrations from other embodiments and serve as the execution layer for closed-loop visuomotor policies.
+
+Index Terms— Whole-Body Motion Planning and Control, Humanoid Robot Systems, Reinforcement Learning
+
+## I. INTRODUCTION
+
+Collecting large-scale manipulation data for humanoid robots remains challenging as teleoperation is labor-intensive and is often difficult to generalize across embodiments. A promising approach is to leverage demonstrations collected with human hands [1], [2], hand-held grippers [3], [4], or other robots [5], [6]. However, these demonstrations often lack joint-space trajectories that a target humanoid can execute directly. To bridge this gap, humanoid loco-manipulation tasks can be represented by the 6D pose trajectories of a sparse set of task-relevant keypoints, such as the wrists and pelvis [7]–[9]. While this sparse representation facilitates the transfer of task intent across embodiments, it leaves the required whole-body motion largely unspecified.
+
+Executing these sparse keypoint trajectories requires a whole-body controller that is both precise and steerable. First, even a small positional offset can cause a grasp to fail, even when the robot reproduces the shape of the demonstrated wrist trajectory. Second, the commanded keypoints vary across demonstrations. A demonstration recorded with a hand-held gripper may specify only the wrist trajectory, leaving the controller to determine how the pelvis should move. When the pelvis trajectory is also specified, the same controller must precisely track both.
+
+Existing humanoid controllers struggle to achieve both precision and steerability within a single policy (Table I). Decoupled approaches [10], [20] control the upper and lower body separately, limiting the coordination of leg and torso movements to support manipulation. While whole-body motion trackers enable such coordination, their task-space accuracy remains limited by several factors. First, retargeting cross-embodiment demonstrations to the target humanoid [21], [22] can introduce end-effector pose errors. Second, general purpose motion trackers [11]–[14], [23] typically cover a broad range of motions, from everyday activities to highly dynamic maneuvers, yet a unified training objective may struggle to accommodate their varying precision requirements. Moreover, many trackers lack explicit global position feedback, further exacerbating spatial drift. Recent task-space controllers [15]–[18] explicitly target manipulation precision but typically rely on fixed keypoint configurations or taskspecific policies, limiting their steerability.
+
+TABLE I  
+COMMAND INTERFACES AND DEMONSTRATED CAPABILITIES OF HUMANOID WHOLE-BODY CONTROLLERS FOR MANIPULATION.
+
+<table><tr><td rowspan="2">Method</td><td colspan="4">Command interface</td><td rowspan="2">World-frame feedback</td><td rowspan="2">End-effector precision</td><td rowspan="2">Robot-free demos</td><td rowspan="2">Demo replay on hardware</td></tr><tr><td>One wrist</td><td>Both wrists</td><td>Pelvis + one wrist</td><td>Pelvis + both wrists</td></tr><tr><td>HOMIE [10]</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td></tr><tr><td>TWIST2 [11]</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td></tr><tr><td>SONIC [12]</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td></tr><tr><td>HOVER [13]</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td></tr><tr><td>ScaleBFM [14]</td><td>✕</td><td>√</td><td>✕</td><td>√</td><td>√</td><td>✕</td><td>✕</td><td>✕</td></tr><tr><td>Anchor 1 [15]</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>√</td><td>✕</td><td>✕</td><td>✕</td></tr><tr><td>HiWET [16]</td><td>√</td><td>√</td><td>✕</td><td>✕</td><td>√</td><td>√</td><td>✕</td><td>✕</td></tr><tr><td>ResGAC [17]</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>√</td><td>√</td><td>✕</td><td>✕</td></tr><tr><td>Workhorse [18]</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>√</td><td>✕</td></tr><tr><td>Whole-Body UMI [19]</td><td>✕</td><td>√</td><td>✕</td><td>✕</td><td>✕</td><td>✕</td><td>√</td><td>✕</td></tr><tr><td>SteerWBC (ours)</td><td>√</td><td>√</td><td>√</td><td>√</td><td>√</td><td>√</td><td>√</td><td>√</td></tr></table>
+
+in the robot’s heading frame.
+
+To address these challenges, we present SteerWBC, a precise and steerable whole-body controller for humanoid manipulation (Fig. 1). The controller directly executes sparse keypoint trajectories under different command configurations, eliminating the need to retarget demonstrations into full-body reference motions at deployment. Our key insight is that the same body part can serve different roles under different commands, and its training objective should change accordingly. Building on this insight, we introduce a commanddependent supervision strategy that enforces precise tracking of commanded keypoints, provides coarse motion guidance for supporting body parts, and frees uncommanded arms from reference tracking to facilitate balance. To further improve task-space accuracy and suppress global drift, we combine coarse- and fine-scale tracking rewards with explicit pose error feedback expressed in the robot’s heading frame. Finally, we train a single masked Target–State Transformer directly via reinforcement learning on a curated loco-manipulation corpus. The resulting policy supports eight command modes across six keypoints.
+
+Overall, our contributions are fourfold:
+
+• We present SteerWBC, a precise and steerable whole-body controller that directly executes sparse 6D keypoint trajectories. This unified interface enables cross-embodiment demonstration replay and closed-loop visuomotor control without requiring full-body reference motions at deployment.
+
+• We introduce a command-dependent supervision strategy that adapts the training objective of each body part to its role in the current command. It enforces precise tracking of commanded keypoints, provides coarse motion guidance for supporting body parts, and frees uncommanded arms from reference tracking.
+
+• We design a Target–State Transformer that uses masked attention to accommodate eight command modes across six keypoints within a single policy. To suppress global drift, we incorporate explicit pose error feedback expressed • We validate SteerWBC through both simulation and real-world experiments. Across 1,383 unseen motions in simulation, SteerWBC maintains a mean wrist position error of approximately 7 mm whether tracking a single wrist or all six keypoints. On a real Unitree G1, the same controller enables direct replay of hand-held gripper demonstrations and closed-loop manipulation with GR00T N1.7 [24], [25].
+
+## II. RELATED WORK
+
+a) Cross-Embodiment Manipulation Data and Transfer: Scaling humanoid manipulation relies on diverse demonstration sources beyond robot-specific teleoperation [10], [11], including egocentric human hand datasets [1], [2], robot-free hand-held grippers [3], [4], and cross-humanoid corpora [5], [6]. Keypoint pose trajectories provide a natural crossembodiment representation across these sources (Table I), enabling end-effector policy transfer on quadrupeds [9]. For humanoids, however, prior transfer pipelines bridge crossembodiment data through full-body retargeting or specialized trackers [21], [22], or rely on online motion generation and whole-body priors at deployment [19], [26]. In contrast, SteerWBC directly executes sparse keypoint trajectories across these heterogeneous sources, eliminating full-body retargeting and online motion generation.
+
+b) Whole-Body Motion Trackers with Partial Targets: Most partial-target humanoid controllers inherit a motionimitation objective [23]. MaskedMimic [27], HOVER [13], OmniH2O [28], and MaskedManipulator [29] distill full-body motion-tracking teachers into sparse-target or masked-goal students, and concurrent work METATRON [30] distills trackers into a promptable controller for expressive whole-body skills rather than precise manipulation, while SONIC [12] consumes full-body or 3-point VR references with specialized planners. ULTRA [31] and AnyBody [32] combine latent spaces with goal-conditioned or residual RL. Most closely related, ScaleBFM [14] trains a masked Transformer with RL but still rewards whole-body reference tracking. By contrast, rather than distilling a full-body teacher or rewarding wholebody reference tracking, SteerWBC trains directly with RL under command-dependent precision supervision and explicit heading-frame pose error feedback to focus accuracy on commanded keypoints.
+
+c) Task-Space Precision and Whole-Body Coordination: Classical operational-space [7] and hierarchical quadratic programming [8] coordinate tasks via redundancy resolution, and learned quadrupedal controllers achieve accurate endeffector tracking [9], [33]. On humanoids, decoupled arm-IK and upper-body pipelines [10], [20] sacrifice coordinated leg and waist support. Meanwhile, specialized task-space trackers narrow the interface or deployment scope: HiWET [16] coordinates base and waist height for geometric wrist paths without grasping or visuomotor control, ResGAC [17] pairs bilateral end-effector tracking with explicit base-velocity commands, CLOT [34] and CLONE [35] curb drift for teleoperation, Workhorse [18] trains a separate five-link tracker per task, and concurrent Anchor 1 [15] adds explicit error feedback over a fixed five-point interface (pelvis, wrists, and ankles) without flexible wrist-only or singlewrist modes. In contrast, SteerWBC pairs heading-frame pose error feedback with whole-body support in a single steerable controller across flexible keypoint subsets (including wristonly and single-wrist modes), achieving precise tracking for both cross-embodiment demonstration replay and closed-loop visuomotor policies.
+
+## III. METHOD
+
+We design SteerWBC for task execution, prioritizing accurate tracking on commanded keypoints while letting the rest of the body coordinate freely. During training, a mode mask assigns each body part of a reference clip one of three roles (Fig. 2). We assign precise tracking rewards to Target keypoints, apply coarse Guidance supervision to the supporting body toward natural stepping, and leave Released uncommanded arms free to balance. At deployment, one policy consumes only the commanded keypoint targets, heading-frame pose errors, and proprioceptive history.
+
+## A. Steerable Keypoint Interface
+
+To serve demonstrations and high-level policies that specify different keypoint subsets, SteerWBC exposes six keypoints covering the pelvis (P), head-top (H), left and right wrists $( \mathrm { L } ,$ R), and left and right ankles (LA, RA), gated by a 6-bit binary mode mask m across eight command modes: pelvis-only, unilateral or bilateral wrists with or without the pelvis, and full six-keypoint control. Each commanded keypoint receives 50 Hz world-frame reference poses $( p _ { k } ^ { \mathrm { r e f } } , R _ { k } ^ { \mathrm { r e f } } )$ spanning −0.16 s of history for velocity cues to +0.64 s of preview for anticipatory stepping. From the localized base pose and joint encoders, forward kinematics yields the current keypoint poses $( p _ { k } , R _ { k } )$ ). Observation $o _ { t }$ bundles active target windows, heading-frame pose errors (Section III-C), and proprioceptive history; policy $\pi _ { \boldsymbol { \theta } } ( a _ { t } \mid o _ { t } , m )$ outputs 29-DoF joint-position offsets as 50 Hz PD targets, while grippers run on an independent channel.
+
+Offline human-hand, hand-held gripper, and crosshumanoid trajectories map directly into active keypoint slots after frame alignment without spatial rescaling or time warping. When a closed-loop visuomotor policy predicts relative pose chunks, we anchor each chunk in world coordinates using the robot’s localized keypoint pose and the calibrated gripper-to-wrist offset.
+
+![](images/558fd3f0b24dad508768972c23c4c1c2ba0648b44360ba7f21318b892a216b1f.jpg)  
+Fig. 2. SteerWBC architecture and command-dependent training. Active keypoint slots supply heading-frame target windows and current pose errors to a Target–State Transformer, where masked attention excludes inactive slots and an action head reads 29-DoF actions from the joint-state token. During training, a privileged critic observes the full reference while commanddependent rewards separate per-keypoint precision $r _ { \mathrm { p r e c } } ,$ supporting-body guidance $r _ { \mathrm { c o o r d } } .$ , and uncommanded-arm regularization $r _ { \mathrm { i n a c t } } .$
+
+## B. Command-Dependent Precision Supervision
+
+Whole-body imitation rewards dilute centimeter-scale wrist errors across the whole body and force uncommanded arms to follow arbitrary references. Simply narrowing the kernel width σ for all keypoints collapses early training at larger initial offsets. We instead score each commanded keypoint independently with coarse-and-fine exponential kernels:
+
+$$
+\begin{array}{r l} r _ {\mathrm{prec}} = \sum_ {k \in \mathrm{active}} \Big [ w _ {\mathrm{c}} \exp \Bigl (- \frac {\| p _ {k} ^ {\mathrm{ref}} - p _ {k} \| _ {2}}{\sigma_ {\mathrm{c}}} \Bigr) & \\ + w _ {\mathrm{f}} \exp \Bigl (- \frac {\| p _ {k} ^ {\mathrm{ref}} - p _ {k} \| _ {2}}{\sigma_ {\mathrm{f}}} \Bigr) & \\ + w _ {R} \exp \Bigl (- \frac {d _ {R} (R _ {k} ^ {\mathrm{ref}} , R _ {k})}{\sigma_ {R}} \Bigr) \Bigr ], & \end{array}\tag{1}
+$$
+
+where $d _ { R } ( R _ { k } ^ { \mathrm { r e f } } , R _ { k } )$ is the geodesic orientation error, and weights $( w _ { \mathrm { c } } , w _ { \mathrm { f } } , w _ { R } )$ and scales $( \sigma _ { \mathrm { c } } , \sigma _ { \mathrm { f } } , \sigma _ { R } )$ are listed in Table II. Wrists combine a coarse position term at $\sigma _ { \mathrm { c } } =$ 0.30 m with a fine term at $\sigma _ { \mathrm { f } } ~ = ~ 0 . 0 4$ m, so that broad capture coexists with steep gradients over the 1–5 cm band. The pelvis and head-top use fine position terms $( \sigma = 0 . 0 3 -$ 0.04 m), while ankle and active pelvis targets additionally include coarse-or-orientation and velocity terms.
+
+Supporting-body guidance $r _ { \mathrm { c o o r d } }$ combines coarse world pelvis tracking with pelvis-local pose and joint tracking over the torso, legs, and commanded arms, guiding natural stepping even when the pelvis is uncommanded. We exclude uncommanded arms from reference tracking and early termination so they act as balance counterweights, applying only $r _ { \mathrm { i n a c t } }$ alongside the general penalties $r _ { \mathrm { g e n } }$ (Table II). All precision and guidance terms use $\exp ( - e / \sigma )$ in SI units of m, rad, m/s, and rad/s, multiplied by $\Delta t = 0 . 0 2 \mathrm { ~ s ~ }$ . To prevent steep tracking gradients from destabilizing the gait, we split the reward into $r ^ { \mathrm { t r a c k } } = \Delta t \left( r _ { \mathrm { p r e c } } + r _ { \mathrm { c o o r d } } \right)$ and $r ^ { \mathrm { r e g } } = \Delta t ( r _ { \mathrm { i n a c t } } + r _ { \mathrm { g e n } } )$ . A privileged critic observing the full reference motion predicts separate value heads for $r ^ { \mathrm { t r a c k } }$ and $r ^ { \mathrm { r e g } }$ , averaging their GAE advantages before batch normalization [36].
+
+TABLE II  
+TRAINING REWARD TERMS, SCALES σ, AND WEIGHTS.
+
+<table><tr><td>Group / Term</td><td>Scale σ or form</td><td>Weight</td></tr><tr><td colspan="3">Commanded-keypoint precision  $r_{\text{prec}}$ </td></tr><tr><td>Pelvis pos / ori</td><td>σ = 0.03, 0.10</td><td>1.0, 0.25</td></tr><tr><td>Pelvis lin / ang vel</td><td>σ = 0.15, 0.50</td><td>0.10, 0.10</td></tr><tr><td>Wrist coarse / fine pos</td><td>σ = 0.30, 0.04</td><td>1.5, 1.5</td></tr><tr><td>Wrist ori</td><td>σ = 0.40</td><td>1.5</td></tr><tr><td>Head-top fine pos</td><td>σ = 0.04</td><td>1.0</td></tr><tr><td>Ankle pos/ori/vel</td><td>σ = 0.15, 0.03, 0.15, 0.50</td><td>0.5, 1.0, 0.5, 0.25</td></tr><tr><td colspan="3">Supporting-body guidance  $r_{\text{coord}}$ </td></tr><tr><td>Pelvis pos / ori / vel</td><td>σ = 0.30, 0.40, 1.0, 2.5</td><td>0.5 each</td></tr><tr><td>Local body pos / ori</td><td>σ = 0.30, 0.40</td><td>1.0 each</td></tr><tr><td>Body lin / ang vel</td><td>σ = 1.0, 2.5</td><td>0.5 each</td></tr><tr><td>Joint pos / vel</td><td>σ = 0.25, 2.5</td><td>0.5 each</td></tr><tr><td colspan="3">Uncommanded arms  $r_{\text{inact}}$ </td></tr><tr><td>Anchor / joint speed</td><td>L2 penalty</td><td>-0.5, -0.05</td></tr><tr><td>Accel / rel. wrist vel</td><td>L2 penalty</td><td>-0.1, -0.1</td></tr><tr><td colspan="3">General reg.  $r_{\text{gen}}$ </td></tr><tr><td>Action / speed / soft lim.</td><td>L2 / hinge</td><td>-0.1, -10-4, -10</td></tr><tr><td>Self-col. / air / survival</td><td>indicator / air / const.</td><td>-1.0, +4.0, +4.0</td></tr></table>
+
+## C. Policy Representation
+
+World-frame targets vary with global pose, whereas pelvisattached frames couple torso pitch, roll, and heave into manipulation goals. We express active target windows and current pose errors in a ground-projected heading frame, hereafter the heading frame, defined by the horizontal pelvis position $p _ { 0 }$ at $z = 0$ and the pelvis yaw rotation $R _ { \mathrm { y a w } } { \mathrm { i } }$
+
+$$
+\begin{array}{c} \text {Target:} \big (R _ {\mathrm{yaw}} ^ {\top} (p _ {k} ^ {\mathrm{ref}} - p _ {0}),   R _ {\mathrm{yaw}} ^ {\top} R _ {k} ^ {\mathrm{ref}} \big), \\ \text {Pose error:} \delta p _ {k} = R _ {\mathrm{yaw}} ^ {\top} (p _ {k} ^ {\mathrm{ref}} - p _ {k}), \\ \delta R _ {k} = R _ {\mathrm{yaw}} ^ {\top} R _ {k} ^ {\mathrm{ref}} R _ {k} ^ {\top} R _ {\mathrm{yaw}}, \end{array}\tag{2}
+$$
+
+encoding $R _ { \mathrm { y a w } } ^ { \top } R _ { k } ^ { \mathrm { r e f } }$ in 6D [37] and $\delta R _ { k }$ as 3D axis-angle. Ground projection preserves height for crouching and overhead reaching without pitch or roll coupling, while the pose errors $( \delta p _ { k } , \delta R _ { k } )$ provide explicit localization feedback.
+
+Concatenating masked vectors leaks zero-padding bias across modes. Our Target–State Transformer therefore encodes each of the six keypoint slots, including its pose errors, with a shared goal MLP, embeds 0.32 s joint and root histories with two state MLPs, and adds token-identity embeddings (Fig. 2). We zero inactive slots before and after observation normalization. A 3-layer pre-norm masked Transformer of width 128 with 4 heads and ≈ 1 M parameters excludes inactive slots from keys and values while keeping state tokens visible, and an action head decodes 29-DoF offsets from the joint-state token.
+
+![](images/ccdb461c931d828419a1b735602333719edb38c309229555f3b27e34e115758e.jpg)  
+Fig. 3. Physical rollout pipeline for the curated loco-manipulation corpus. We replay retargeted reference motions in mjlab to correct foot penetration and discard rollouts with falls or severe penetration. The resulting mocap and simulated locomotion are sampled at an 80:20 ratio during training.
+
+## D. Training Data and Optimization
+
+Because the target regime is slow-to-normal-speed manipulation, we train only on loco-manipulation and omnidirectional locomotion, excluding the dancing, acrobatic kicks, and fast running that general whole-body trackers typically pool with manipulation. We construct this 90.9 h, 50 Hz curated locomanipulation corpus in three stages (Fig. 3):
+
+1) Domain-focused curation: From G1-retargeted MotionDecode [38] and BONES-SEED [39] mocap, we retain everyday locomotion and manipulation motions while excluding dancing, acrobatics, high-speed gaits, and kinematically invalid clips.
+
+2) Physical rollout and filtering: To address foot penetration and balance artifacts introduced by kinematic retargeting, we roll out each clip on G1 in mjlab using a fullbody tracker, discard unstable or severely penetrating rollouts, and retain physically feasible states as references. This process eliminates foot penetration that averages approximately 2.5 cm in some retargeted clips. The resulting dataset comprises 76.8 h of training data and 9.8 h of test data across disjoint motion families.
+
+3) Locomotion rollout mix: To broaden omnidirectional stepping and turning coverage, we mix 80% replayed mocap with 20% simulated locomotion rollouts totaling 14.1 h, forming a 90.9 h corpus.
+
+We train one policy from scratch via parallel asymmetric actor-critic PPO [40] in mjlab on MimicLite [41] at 200 Hz physics and 50 Hz control. At each episode reset, we sample uniformly across the eight command modes and randomize friction, link masses, PD gains, actuator delay, observation noise, root pushes, and 0–2 kg per-hand payloads.
+
+## IV. EXPERIMENTS
+
+We conduct experiments in simulation and on a Unitree G1 to assess whether a single SteerWBC policy can track different subsets of keypoints with the precision required for manipulation. We organize our evaluation around five questions.
+
+Q1: How accurately does SteerWBC track keypoints across different command modes?
+
+Q2: How much does whole-body coordination extend the reachable workspace?
+
+Q3: Can SteerWBC directly execute demonstrations from other embodiments?
+
+Q4: How well does SteerWBC support closed-loop visuomotor policies in simulation and on hardware?
+
+Q5: Which design choices contribute most to tracking accuracy?
+
+Evaluation Metrics. We report the mean position error (mm) and orientation error (deg) of commanded keypoints in the world frame. We also report the tracking success rate (SR). Tracking fails if any commanded keypoint exceeds the position tolerance of 0.4 m or the orientation tolerance of 1.2 rad for five consecutive frames. For manipulation, we report the fraction of trials in which the robot completes the task.
+
+## A. Precise Tracking and Whole-Body Workspace
+
+TABLE III  
+WORLD-FRAME TRACKING ON THE HELD-OUT TEST SET. DASHES INDICATE UNCOMMANDED KEYPOINTS OR UNREPORTED PELVIS ORIENTATION ERRORS.
+
+<table><tr><td rowspan="2">Method / Mode</td><td colspan="2">Wrist error ↓</td><td colspan="2">Pelvis error ↓</td><td rowspan="2">SR ↑(%)</td></tr><tr><td>mm</td><td>deg</td><td>mm</td><td>deg</td></tr><tr><td colspan="6">Matched sparse commands (both wrists)</td></tr><tr><td>ScaleBFM-M</td><td>55.00</td><td>5.56</td><td>-</td><td>-</td><td>99.28</td></tr><tr><td>ScaleBFM-XL</td><td>49.89</td><td>4.76</td><td>-</td><td>-</td><td>99.42</td></tr><tr><td>SteerWBC</td><td>7.22</td><td>0.91</td><td>-</td><td>-</td><td>99.93</td></tr><tr><td colspan="6">Matched sparse commands (pelvis + both wrists)</td></tr><tr><td>ScaleBFM-M</td><td>49.42</td><td>5.65</td><td>39.53</td><td>3.32</td><td>100.00</td></tr><tr><td>ScaleBFM-XL</td><td>47.53</td><td>4.60</td><td>34.84</td><td>3.49</td><td>100.00</td></tr><tr><td>SteerWBC</td><td>7.11</td><td>0.91</td><td>6.46</td><td>0.75</td><td>100.00</td></tr><tr><td colspan="6">Native interfaces with full references or all targets</td></tr><tr><td>TWIST2</td><td>114.74</td><td>27.35</td><td>81.95</td><td>-</td><td>35.86</td></tr><tr><td>SONIC</td><td>78.70</td><td>9.54</td><td>71.38</td><td>-</td><td>87.85</td></tr><tr><td>SONIC v1.1</td><td>84.61</td><td>6.58</td><td>79.01</td><td>-</td><td>82.43</td></tr><tr><td>ScaleBFM-M (full mask)</td><td>42.19</td><td>8.31</td><td>34.83</td><td>-</td><td>99.93</td></tr><tr><td>ScaleBFM-XL (full mask)</td><td>53.68</td><td>6.22</td><td>28.84</td><td>-</td><td>99.57</td></tr><tr><td>Anchor 1 (5-pt, relocate)</td><td>60.75</td><td>3.10</td><td>56.30</td><td>1.59</td><td>92.12</td></tr><tr><td>Anchor 1 (5-pt, global)</td><td>20.01</td><td>3.14</td><td>15.32</td><td>1.61</td><td>100.00</td></tr><tr><td>SteerWBC (six-point)</td><td>7.02</td><td>0.94</td><td>7.17</td><td>0.67</td><td>100.00</td></tr><tr><td colspan="6">Remaining command modes (SteerWBC)</td></tr><tr><td>Pelvis only</td><td>-</td><td>-</td><td>5.55</td><td>0.70</td><td>100.00</td></tr><tr><td>Left or right wrist</td><td>7.02</td><td>0.87</td><td>-</td><td>-</td><td>99.60</td></tr><tr><td>Pelvis + single wrist</td><td>7.00</td><td>0.88</td><td>6.01</td><td>0.72</td><td>99.96</td></tr></table>
+
+a) Tracking accuracy across command modes (Q1): We evaluate SteerWBC in MuJoCo on 1,383 held-out motions (≈ 9.8 h) from motion families unseen during training. We use the official checkpoints of TWIST2 [11], SONIC [12], ScaleBFM [14], and Anchor 1 [15]. For a direct comparison, we give SteerWBC and ScaleBFM identical trajectories for both wrists, with or without the pelvis. We also test each controller through its native interface, including the global and relocate modes of Anchor 1.
+
+Across all eight command modes, SteerWBC keeps mean position errors below 1 cm for the commanded wrists and pelvis (Table III). Mean wrist position error stays near 7 mm whether the policy tracks a single wrist or all six keypoints. Under both matched command configurations, SteerWBC reduces mean wrist position error by approximately 85% relative to ScaleBFM-XL. This gap persists even when both controllers achieve 100% tracking success with the pelvis and both wrists commanded. Among baselines using their native interfaces, Anchor 1 in global mode achieves the lowest wrist position error, still nearly three times that of SteerWBC in six-point mode.
+
+![](images/95e74b2d505c8f0be55b67fe0bb6e69b019c5dea7e92221b11ab9a6fa2d6c22d.jpg)  
+Fig. 4. Emergent whole-body reachability under wrist-only commands. Side view of reachable right-wrist targets from nominal standing with feet planted (blue) compared with the fixed-base 7-DoF arm-only envelope (dashed), expanding vertical reach by 63%.
+
+b) Whole-body workspace coverage (Q2): Whole-body support extends the reachable workspace well beyond the arm alone. Commanding only the right wrist with feet planted, we probe dense targets from standing under sustained 20 mm / 5<sup>◦</sup> hold tolerances (Fig. 4). SteerWBC coordinates legs, pelvis, and torso to expand vertical reach by 63% over the fixed-base 7-DoF arm envelope, extending the vertical span from 0.77 m to 1.25 m across heights of 0.15–1.40 m. Because only the right wrist is commanded, the robot is free to squat, lean forward, and reach overhead while the uncommanded left arm balances.
+
+## B. Demonstration Reuse Across Sources (Q3)
+
+a) Execution of extracted wrist trajectories: We use the full EgoDex test split [1] and 300 demonstrations each from HiFi-UMI-2K [4] and Humanoid Everyday H1-2 [5]. We align each trajectory to the G1’s standing pose and use the extracted wrist poses directly as commands, without spatial rescaling or time warping. We monitor falls and joint-limit violations throughout each rollout. We compare SteerWBC and ScaleBFM-M because both can track wrist trajectories without pelvis or ankle references.
+
+SteerWBC achieves a wrist tracking success rate of at least 99.94% on each of the three datasets (Table IV and Fig. 5(a)– (c)). On HiFi-UMI-2K and H1-2, mean wrist position error stays below 10 mm in both single- and dual-wrist modes. In dual-wrist mode, the corresponding errors for ScaleBFM-M exceed 65 mm on both datasets. On EgoDex, SteerWBC more than halves the mean position error for each wrist relative to ScaleBFM-M. Most residual errors occur when the demonstrated hand positions lie beyond the G1’s reach.
+
+b) Task replay after controller replacement: In MuJoCo, we replay 358 demonstrations spanning four manipulation tasks from SIMPLE [6]. We derive the reference trajectories from the recorded states and replay the original finger commands. SteerWBC and ScaleBFM-M track the pelvis and both wrists. Anchor 1 receives its native five-point global reference, including both ankles, and SONIC v1.1 tracks full-body joint trajectories.
+
+Cross-source wrist trajectories (Table IV)  
+![](images/d03ffa8c8f3d4c06c80224e35602ba6be934cd7d621cc33dd0a5fa55eab8f7f5.jpg)
+
+![](images/585fd773ea5bbe74f89531dce768926126e65577e187b8f6a67ad4ecd4319b1c.jpg)
+
+![](images/0661496f8725e5b319a326f3229efc0c24a37fd3730a44782689591b4a5e1b7e.jpg)
+
+![](images/25f91b2fe056c89c62b23ac829f81304f830b13a989db24468010ca07aad1893.jpg)
+
+![](images/dc55e44051a5aeee811a7574f5269b8e46fc3410933dc7d82d31327394ae319a.jpg)
+
+![](images/442bfac86d5f8813b58e45782db66bd8222ba4a201ef9e2be0d136c2d110a394.jpg)
+
+(a) EgoDex (hands)  
+![](images/49c1d977951ece86604674337bc1902accfc958198c1da52b4db6b4abc006486.jpg)  
+(b) HiFi-UMI-2K (gripper)
+
+![](images/326871843b05ead6903a9757e3bc27971a962b7c92a8bf370ddc74a5a9d2afd1.jpg)  
+Multi-baseline loco-manipulation (Tables III & V)
+
+![](images/348f83062c2074e9580927549bf137e377d118c728c394be94323de5f533eb8e.jpg)
+
+![](images/29755c2267b5e3b1c06e077d7f6698b4d60b1302933c9a40782fae93e6ca4878.jpg)  
+(c) H1-2 (humanoid)
+
+![](images/ba5d22fd776a2a477b73ceef725efa084972d084446b1538b493cbbbca2cff05.jpg)
+
+![](images/3bffea707629203556606c761e2b16cdcd4066a7d38d3ca59d39129be329bec2.jpg)
+
+![](images/2579ba3fab0c99a01c37fc3badcbe65673cd8417d03925c9665d3be5169e335a.jpg)
+
+![](images/d9f9572df1680fd9ee795e36d7ba945074ef676350fe29cab3ce8fd6201c1e6a.jpg)  
+(d) Test set (tracking)
+
+![](images/684fcf9259667a157c698afe9912bcc9e1badcd988d8ac19662291f462a79d51.jpg)  
+(e) SIMPLE (PickBetweenTables)
+
+Fig. 5. Wrist tracking and task replay across demonstration sources. (a)–(c) ScaleBFM-M and SteerWBC track wrist trajectories from EgoDex human hands, HiFi-UMI-2K grippers, and a Unitree H1-2 using only wrist commands (Table IV). Translucent orange hands indicate target poses. (d)–(e) Three-frame overlays compare SONIC v1.1, ScaleBFM-M, and SteerWBC on a held-out walking sequence (Table III) and the SIMPLE PickBetweenTables task (Table V). In these examples, SteerWBC reaches the floor marker and carries the object over the basket.  
+![](images/340a0ffbb306ac5f9b42c075b349825ef14550c1b6101543a87e2f9e3f06adfc.jpg)  
+(a) Pick and place
+
+![](images/4794767376f28ace68a1398eae9959caace92974aae77954a34597dc3dc0d375.jpg)  
+(b) Stack blocks
+
+![](images/7a52a7caa43a44c83e1d6373e613f357ac7e2108e75e64708167fff2743df81b.jpg)  
+(c) Open drawer  
+Fig. 6. Closed-loop manipulation in Isaac Sim. SteerWBC executes commands from GR00T N1.7. Each sequence shows three stages of a rollout for (a) pick and place, (b) block stacking, and (c) drawer opening (Table VI).
+
+TABLE IV  
+SONIC V1.1 LACK NATIVE WRIST-ONLY INTERFACES.
+
+<table><tr><td rowspan="2">Source</td><td rowspan="2">Controller</td><td colspan="2">Pos. (mm) ↓</td><td colspan="2">Ori. (deg) ↓</td><td rowspan="2">SR ↑(%)</td></tr><tr><td>Left</td><td>Right</td><td>Left</td><td>Right</td></tr><tr><td colspan="7">Dual-wrist mode</td></tr><tr><td rowspan="2">EgoDex</td><td>ScaleBFM-M</td><td>59.01</td><td>65.28</td><td>7.05</td><td>8.04</td><td>97.16</td></tr><tr><td>SteerWBC</td><td>25.60</td><td>14.92</td><td>7.33</td><td>5.75</td><td>99.94</td></tr><tr><td rowspan="2">HiFi-UMI</td><td>ScaleBFM-M</td><td>82.19</td><td>82.53</td><td>6.96</td><td>7.25</td><td>99.33</td></tr><tr><td>SteerWBC</td><td>5.79</td><td>5.66</td><td>2.25</td><td>2.45</td><td>100.00</td></tr><tr><td rowspan="2">H1-2</td><td>ScaleBFM-M</td><td>65.67</td><td>80.57</td><td>7.94</td><td>8.87</td><td>97.67</td></tr><tr><td>SteerWBC</td><td>3.87</td><td>9.39</td><td>1.74</td><td>3.64</td><td>100.00</td></tr><tr><td colspan="7">Single-wrist mode (unsupported by ScaleBFM-M)</td></tr><tr><td>HiFi-UMI</td><td>SteerWBC</td><td>4.42</td><td>6.53</td><td>1.57</td><td>2.08</td><td>100.00</td></tr><tr><td>H1-2</td><td>SteerWBC</td><td>2.54</td><td>6.36</td><td>1.06</td><td>2.52</td><td>100.00</td></tr></table>
+
+SteerWBC achieves the highest overall replay success rate of 88.8% (Table V). Given identical pelvis and wrist commands, SteerWBC tracks the wrists more accurately and achieves twice the replay success rate of ScaleBFM-M. While the strongest baseline varies across tasks, SteerWBC ranks first or second on all four. These results suggest that precise tracking of sparse keypoint trajectories enables the reuse of manipulation demonstrations across whole-body controllers without requiring full-body motion imitation.
+
+TABLE V  
+TASK REPLAY SUCCESS RATES (%) AND WRIST ERRORS ON 358 SIMPLE DEMONSTRATIONS.
+
+<table><tr><td>Task</td><td>SONIC v1.1</td><td>ScaleBFM-M</td><td>Anchor 1</td><td>SteerWBC</td></tr><tr><td>XMovePick</td><td>0.0</td><td>11.0</td><td>88.1</td><td>99.1</td></tr><tr><td>Handover</td><td>38.4</td><td>36.4</td><td>75.8</td><td>87.9</td></tr><tr><td>PickBetweenTables</td><td>0.0</td><td>73.0</td><td>93.0</td><td>87.0</td></tr><tr><td>CarryBox</td><td>46.0</td><td>76.0</td><td>14.0</td><td>72.0</td></tr><tr><td>Overall success (%) ↑</td><td>17.0</td><td>44.4</td><td>75.7</td><td>88.8</td></tr><tr><td>Wrist pos. error (mm) ↓</td><td>244.67</td><td>60.24</td><td>30.65</td><td>10.16</td></tr><tr><td>Wrist ori. error (deg) ↓</td><td>4.08</td><td>5.26</td><td>2.80</td><td>3.71</td></tr></table>
+
+TABLE VI
+
+CLOSED-LOOP TASK SUCCESS RATES (%) WITH GR00T N1.7 IN ISAAC SIM (50 TRIALS PER TASK AND CONTROLLER).
+
+<table><tr><td>Controller</td><td>Pick &amp; place</td><td>Stack blocks</td><td>Open drawer</td><td>Avg.</td></tr><tr><td>SONIC v1.1</td><td>0</td><td>0</td><td>0</td><td>0.0</td></tr><tr><td>ScaleBFM-M</td><td>18</td><td>2</td><td>88</td><td>36.0</td></tr><tr><td>Anchor 1</td><td>76</td><td>42</td><td>50</td><td>56.0</td></tr><tr><td>SteerWBC</td><td>84</td><td>78</td><td>98</td><td>86.7</td></tr></table>
+
+## C. Closed-Loop Visuomotor Control in Simulation (Q4)
+
+In Isaac Sim, we use SONIC [12] to teleoperate a Unitree G1 equipped with Dex1-1 grippers. For each of the three tasks, we collect 100 demonstrations and fine-tune one GR00T N1.7
+
+![](images/85be8cb421dc213e0f454491a31dbb4557e55cd9d1600f1ee652edd39724b490.jpg)  
+Place / Insert  
+End-effector trajectory  
+(d) Figure-8 locomotion  
+(f) Walking heartbeat  
+(g) Dual-wrist butterfly  
+(h) Deep-squat spiral
+
+Fig. 7. Real-world evaluation on a Unitree G1. (a)–(c) Closed-loop GR00T N1.7 execution of three tasks learned from hand-held UMI demonstrations (top-right insets). Blue curves show end-effector trajectories (Table VII). (d) The robot follows a 7.7 m figure-eight path back to the blue floor marker. (e)–(h) The same controller traces light patterns while walking, moving both wrists, and squatting.
+
+policy [24], [25]. Given RGB images from the head camera and proprioceptive observations, the policy directly predicts sequences of pose deltas for the pelvis and both wrists, along with gripper commands.
+
+For each task, we evaluate all four controllers using the same GR00T checkpoint and the same 50 initial conditions. SteerWBC and ScaleBFM-M track the resulting pelvis and wrist trajectories. Since stepping is disallowed, we fix Anchor 1’s two additional ankle targets at their initial standing poses. SONIC v1.1 uses its VR\_3PT mode.
+
+SteerWBC achieves the highest success rate on all three tasks (Fig. 6 and Table VI). Its average success rate of 86.7% exceeds that of Anchor 1, the strongest baseline, by 30.7 percentage points. Thus, even with a fixed visuomotor policy, the choice of whole-body controller substantially affects task success.
+
+## D. Real-World Deployment on Unitree G1 (Q4)
+
+We equip the G1’s left wrist with a UMI gripper and camera (Fig. 7) and collect 100 robot-free demonstrations per task using a hand-held UMI gripper. Motion capture localizes the gripper during collection and the robot base during execution in a shared world frame.
+
+For open-loop replay, we map recorded gripper poses to wrist targets using the calibrated gripper-to-wrist transform. In closed loop, a task-specific GR00T N1.7 policy predicts 0.80 s chunks of relative poses at 20 Hz from wrist RGB images and proprioception. We resample the trajectories to 50 Hz for SteerWBC.
+
+SteerWBC succeeds in 53 of 60 open-loop replay trials, including 17 of 20 pen insertions, and in 41 of 60 closedloop trials with randomized object placements (Table VII). Across replay tasks, mean wrist position errors measured by motion capture range from 11.1 to 15.9 mm and orientation errors from 2.9<sup>◦</sup> to 3.6<sup>◦</sup>. The same controller thus supports both direct demonstration replay and closed-loop execution of policies trained on those demonstrations.
+
+## E. Ablation Study (Q5)
+
+We evaluate all variants across eight command modes under identical training budgets (Table VIII). Removing heading-frame pose errors increases wrist position error the most (61%), while omitting fine-scale rewards doubles pelvis position error. Tracking uncommanded arms also increases both position errors.
+
+TABLE VII  
+STAGE-WISE AND FULL-TASK SUCCESS ON THE G1.
+
+<table><tr><td rowspan="2">Task</td><td>Open-loop replay</td><td colspan="4">GR00T N1.7 (closed loop)</td></tr><tr><td>Full SR</td><td>Pick</td><td colspan="2">Second stage</td><td>Full SR</td></tr><tr><td>Pick and place</td><td>90%</td><td>19/20</td><td>Place</td><td>16/19</td><td>80%</td></tr><tr><td>Stack blocks</td><td>90%</td><td>18/20</td><td>Stack</td><td>13/18</td><td>65%</td></tr><tr><td>Pen insertion</td><td>85%</td><td>16/20</td><td>Insert</td><td>12/16</td><td>60%</td></tr><tr><td>Overall</td><td>88.3%</td><td>53/60</td><td colspan="2">41/53</td><td>68.3%</td></tr></table>
+
+TABLE VIII  
+ABLATION RESULTS AVERAGED OVER COMMAND MODES. THE MASKED MLP MATCHES THE TRANSFORMER’S PARAMETER COUNT.
+
+<table><tr><td rowspan="2">Variant</td><td colspan="2">Wrist error ↓</td><td colspan="2">Pelvis error ↓</td><td rowspan="2">SR ↑(%)</td></tr><tr><td>mm</td><td>deg</td><td>mm</td><td>deg</td></tr><tr><td>SteerWBC (full)</td><td>7.06</td><td>0.90</td><td>6.24</td><td>0.71</td><td>99.88</td></tr><tr><td>Supervision objective</td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>Coarse-only position rewards</td><td>9.80</td><td>0.83</td><td>12.49</td><td>0.66</td><td>99.86</td></tr><tr><td>Tracking uncommanded arms</td><td>8.08</td><td>1.24</td><td>10.55</td><td>1.41</td><td>99.78</td></tr><tr><td>Policy representation</td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>w/o heading-frame pose errors</td><td>11.36</td><td>1.49</td><td>6.99</td><td>0.83</td><td>99.92</td></tr><tr><td>Masked MLP actor</td><td>7.69</td><td>0.90</td><td>7.63</td><td>0.76</td><td>99.83</td></tr></table>
+
+## V. CONCLUSION
+
+We presented SteerWBC, a precise and steerable wholebody controller for humanoid loco-manipulation. By pairing command-dependent precision supervision with explicit heading-frame pose error feedback in a masked Target– State Transformer trained directly with RL on a curated, physics-verified loco-manipulation corpus, SteerWBC learns to accurately track commanded keypoints while autonomously coordinating the rest of the body. Our experiments demonstrate that a single policy maintains millimeter-level tracking accuracy across diverse command modes. We further show that the same keypoint interface enables direct leverage of cross-embodiment demonstrations and closed-loop visuomotor control both in simulation and on a real humanoid robot.
+
+These results highlight the potential of SteerWBC to serve as a foundational execution policy for general-purpose humanoid manipulation, unlocking cross-embodiment data at scale under a single precise and steerable controller.
+
+## REFERENCES
+
+[1] R. Hoque, P. Huang, D. J. Yoon, M. Sivapurapu, and J. Zhang, “EgoDex: Learning Dexterous Manipulation from Large-Scale Egocentric Video,” in Proc. Int. Conf. Learn. Represent. (ICLR), 2026.
+
+[2] S. Kareer, D. Patel, R. Punamiya, P. Mathur, S. Cheng, C. Wang, J. Hoffman, and D. Xu, “EgoMimic: Scaling Imitation Learning via Egocentric Video,” in Proc. IEEE Int. Conf. Robot. Autom. (ICRA), 2025, pp. 13 226–13 233.
+
+[3] C. Chi, Z. Xu, C. Pan, E. Cousineau, B. Burchfiel, S. Feng, R. Tedrake, and S. Song, “Universal Manipulation Interface: In-The-Wild Robot Teaching Without In-The-Wild Robots,” in Proc. Robot.: Sci. Syst. (RSS), 2024.
+
+[4] Y. Wei, J. Ma, J. Wang, W. Zhou, Y. Zuo, K. Rui, M. Li, J. Zhang, Z. Pan, X. Wang, H. Jia, H. Du, Z. Zeng, J. Ma, G. Qin, D. Zhang, and X. Li, “HiFi-UMI: Learning Deployable Manipulation Policies from High-Fidelity UMI Data Alone,” arXiv preprint arXiv:2607.25895, 2026.
+
+[5] Z. Zhao, H. Jing, X. Liu, J. Mao, A. Jha, H. Yang, R. Xue, S. Zakharov, V. Guizilini, and Y. Wang, “Humanoid Everyday: A Comprehensive Robotic Dataset for Open-World Humanoid Manipulation,” in Proc. IEEE Int. Conf. Robot. Autom. (ICRA), 2026.
+
+[6] S. Wei, Z. Ni, J. Liu, Z. Zhao, J. Ye, H. Jing, J. Xia, X. Liu, M. Leong, L. Heng, D. Huang, and Y. Wang, “SIMPLE: Simulation-Based Policy Learning and Evaluation for Humanoid Loco-Manipulation,” in Proc. Conf. Robot Learn. (CoRL), 2026.
+
+[7] O. Khatib, “A Unified Approach for Motion and Force Control of Robot Manipulators: The Operational Space Formulation,” IEEE J. Robot. Autom., vol. 3, no. 1, pp. 43–53, 1987.
+
+[8] A. Escande, N. Mansard, and P.-B. Wieber, “Hierarchical Quadratic Programming: Fast Online Humanoid-Robot Motion Generation,” Int. J. Robot. Res., vol. 33, no. 7, pp. 1006–1028, 2014.
+
+[9] H. Ha, Y. Gao, Z. Fu, J. Tan, and S. Song, “UMI-on-Legs: Making Manipulation Policies Mobile with Manipulation-Centric Whole-Body Controllers,” in Proc. Conf. Robot Learn. (CoRL), ser. PMLR, vol. 270, 2024, pp. 5254–5270.
+
+[10] Q. Ben, F. Jia, J. Zeng, J. Dong, D. Lin, and J. Pang, “HOMIE: Humanoid Loco-Manipulation with Isomorphic Exoskeleton Cockpit,” in Proc. Robot.: Sci. Syst. (RSS), 2025.
+
+[11] Y. Ze, S. Zhao, W. Wang, A. Kanazawa, R. Duan, P. Abbeel, G. Shi, J. Wu, and C. K. Liu, “TWIST2: Scalable, Portable, and Holistic Humanoid Data Collection System,” in Proc. IEEE Int. Conf. Robot. Autom. (ICRA), 2026.
+
+[12] Z. Luo, Y. Yuan, T. Wang, C. Li, F. Castañeda, S. Chen, Z.-A. Cao, J. Li, D. Minor, Q. Ben, J. Park, D. Sami, Z. Wang, X. Da, R. Ding, C. Hogg, L. Song, E. Lim, E. Jeong, T. He, H. Xue, W. Xiao, S. Yuen, J. Kautz, Y. Chang, U. Iqbal, L. Fan, and Y. Zhu, “SONIC: Supersizing Motion Tracking for Natural Humanoid Whole-Body Control,” Science Robotics, vol. 11, no. 117, p. eaed4592, 2026.
+
+[13] T. He, W. Xiao, T. Lin, Z. Luo, Z. Xu, Z. Jiang, J. Kautz, C. Liu, G. Shi, X. Wang, L. Fan, and Y. Zhu, “HOVER: Versatile Neural Whole-Body Controller for Humanoid Robots,” in Proc. IEEE Int. Conf. Robot. Autom. (ICRA), 2025, pp. 9989–9996.
+
+[14] W. Zeng, K. Yin, X. Niu, S. Lu, W. Zhong, J. Chen, F. Jia, X. Chen, Z. Wang, F. Xu, M. Zhou, K. Li, W. Zhang, H. Wang, L. Yi, D. Lin, J. Pang, and J. Wang, “Scaling Behavior Foundation Model for Humanoid Robots,” arXiv preprint arXiv:2607.15163, 2026.
+
+[15] Archon Robotics, “Anchor 1: Precise and Stable Humanoid Control for Whole-Body Manipulation,” arXiv preprint arXiv:2611.00193, 2026.
+
+[16] Z. Cao, L. Yan, Y. Zhang, S. Chen, J. Ma, T. Zhan, S. Fu, Y. Jia, C. Lu, and Y. Gao, “HiWET: Hierarchical World-Frame End-Effector Tracking for Long-Horizon Humanoid Loco-Manipulation,” in Proc. Robot.: Sci. Syst. (RSS), 2026.
+
+[17] J. Seo, X. Guo, J. Cao, R. Horowitz, R. Duan, G. Shi, and K. Sreenath, “Precise SE(3) End-Effector Tracking in Whole-Body Humanoid Control,” arXiv preprint arXiv:2610.09479, 2026.
+
+[18] S. Hu, Q. Liao, Y. Chi, K. Zakka, Y. S. Shao, P. Abbeel, and K. Sreenath, “Workhorse: Learning Robust Whole-Body Humanoid Loco-Manipulation from Human Data,” arXiv preprint arXiv:2610.09117, 2026.
+
+[19] Y. Nai, L. Chang, L. Yang, S. Yang, and Z. Li, “Whole-Body UMI: Transferring UMI Manipulation Skills to Humanoid Whole-Body Manipulation via Real-Time Motion Generation,” arXiv preprint arXiv:2609.22829, 2026.
+
+[20] J. Li, X. Cheng, T. Huang, S. Yang, R.-Z. Qiu, and X. Wang, “AMO: Adaptive Motion Optimization for Hyper-Dexterous Humanoid Whole-Body Control,” in Proc. Robot.: Sci. Syst. (RSS), 2025.
+
+[21] R. Nai, B. Zheng, J. Zhao, H. Zhu, S. Dai, Z. Chen, Y. Hu, Y. Hu, T. Zhang, C. Wen, and Y. Gao, “HuMI: Humanoid Whole-Body Manipulation from Humanoid-Free Demonstrations,” arXiv preprint arXiv:2602.06643, 2026.
+
+[22] H. Wang, C. Yu, Y. Hu, J. Zhang, Y. Li, and S. Luo, “BifrostUMI: Bridging Robot-Free Demonstrations and Humanoid Whole-Body Manipulation,” arXiv preprint arXiv:2605.03452, 2026.
+
+[23] Z. Fu, Q. Zhao, Q. Wu, G. Wetzstein, and C. Finn, “HumanPlus: Humanoid Shadowing and Imitation from Humans,” in Proc. Conf. Robot Learn. (CoRL), ser. PMLR, vol. 270, 2024, pp. 2828–2844.
+
+[24] NVIDIA, J. Bjorck, F. Castañeda, et al., “GR00T N1: An Open Foundation Model for Generalist Humanoid Robots,” arXiv preprint arXiv:2503.14734, 2025.
+
+[25] NVIDIA, “Isaac GR00T N1.7,” GitHub repository, 2026. [Online]. Available: https://github.com/NVIDIA/Isaac-GR00T
+
+[26] Z. Yang, Q. Lin, C. Shi, Z. Weng, J. Lin, B. Chen, T. Zhu, G. Ren, J. Xu, Y. Feng, X. Yang, and Y. Mu, “SP-HLM: Sparse-Pose-Driven Motion Generation and Whole-Body Control for Humanoid Loco-Manipulation,” arXiv preprint arXiv:2610.30044, 2026.
+
+[27] C. Tessler, Y. Guo, O. Nabati, G. Chechik, and X. B. Peng, “Masked-Mimic: Unified Physics-Based Character Control Through Masked Motion Inpainting,” ACM Trans. Graph., vol. 43, no. 6, 2024.
+
+[28] T. He, Z. Luo, X. He, W. Xiao, C. Zhang, W. Zhang, K. M. Kitani, C. Liu, and G. Shi, “OmniH2O: Universal and Dexterous Human-to-Humanoid Whole-Body Teleoperation and Learning,” in Proc. Conf. Robot Learn. (CoRL), ser. PMLR, vol. 270, 2024, pp. 1516–1540.
+
+[29] C. Tessler, Y. Jiang, E. Coumans, Z. Luo, X. B. Peng, and G. Chechik, “MaskedManipulator: Versatile Whole-Body Control for Loco-Manipulation,” in Proc. SIGGRAPH Asia, 2025.
+
+[30] C. Tessler, Y. Jiang, A. Otto, Y. Shi, U. Iqbal, G. Chechik, and X. B. Peng, “METATRON: A Promptable Whole-Body Execution Layer for Humanoids,” arXiv preprint arXiv:2610.38027, 2026.
+
+[31] X. He, S. Xu, X. Li, R. Dong, L. Bian, Y.-X. Wang, and L.-Y. Gui, “ULTRA: Unified Multimodal Control for Autonomous Humanoid Whole-Body Loco-Manipulation,” arXiv preprint arXiv:2603.03279, 2026.
+
+[32] S. Li, S. Li, J. Li, and M. Ding, “AnyBody: Free-Form Whole-Body Humanoid Control from Arbitrary Keypoint Guidance,” arXiv preprint arXiv:2606.29209, 2026.
+
+[33] T. Portela, A. Cramariuc, M. Mittal, and M. Hutter, “Whole-Body End-Effector Pose Tracking,” in Proc. IEEE Int. Conf. Robot. Autom. (ICRA), 2025, pp. 11 205–11 211.
+
+[34] T. Zhu, G. Cai, Z. Yang, G. Ren, H. Xie, Z. Wang, J. Wu, J. Wang, X. Yang, Y. Mu, and Y. Yan, “CLOT: Closed-Loop Global Motion Tracking for Whole-Body Humanoid Teleoperation,” arXiv preprint arXiv:2602.15060, 2026.
+
+[35] Y. Li, Y. Lin, J. Cui, T. Liu, W. Liang, Y. Zhu, and S. Huang, “CLONE: Closed-Loop Whole-Body Humanoid Teleoperation for Long-Horizon Tasks,” in Proc. Conf. Robot Learn. (CoRL), ser. PMLR, vol. 305, 2025, pp. 4493–4505.
+
+[36] S. Mysore, G. Cheng, Y. Zhao, K. Saenko, and M. Wu, “Multi-Critic Actor Learning: Teaching RL Policies to Act with Style,” in Proc. Int. Conf. Learn. Represent. (ICLR), 2022.
+
+[37] Y. Zhou, C. Barnes, J. Lu, J. Yang, and H. Li, “On the Continuity of Rotation Representations in Neural Networks,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR), 2019, pp. 5738–5746.
+
+[38] ChingMu, “ChingMu 1000-Hour Embodied Motion Dataset (MotionDecode),” Hugging Face dataset, 2026. [Online]. Available: https://huggingface.co/datasets/CMRobot/MotionDecode
+
+[39] Bones Studio, “BONES-SEED: Skeletal Everyday Embodiment Dataset,” Hugging Face dataset, 2026. [Online]. Available: https: //huggingface.co/datasets/bones-studio/seed
+
+[40] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal Policy Optimization Algorithms,” arXiv preprint arXiv:1707.06347, 2017.
+
+[41] MimicLite Contributors, “MimicLite,” GitHub repository, 2026, commit 089d0ad, accessed 2026-09-19. [Online]. Available: https: //github.com/EGalahad/mimic-lite

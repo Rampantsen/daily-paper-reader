@@ -1,0 +1,370 @@
+# MiroHOI: From Multi-View Human-Object Interaction to Cross-Embodiment Robot Learning
+
+Zhouyingcheng Liao<sup>∗,†</sup>, Kaiyang Ji<sup>∗</sup>, Boran Wang<sup>∗</sup>, Jiting Liu<sup>∗</sup>, Zhen Yuan, Jun Ma, Yuyang Yang, Ruize Yang, Zijing Yang, Jianwei Feng, Yifan Wu, Huaijin Pi, Taku Komura, Wenjia Wang<sup>†</sup>
+
+Miro Dynamics The University of Hong Kong
+
+equal contribution, <sup>†</sup>project lead
+
+Learning from human behavior is a scalable route toward dexterous, general-purpose embodied intelligence. However, turning human demonstrations into cross-embodiment robot policies requires capturing the full human–object–scene interaction in a unified metric frame and transferring it across morphologies, which remains challenging with a portable, marker-free setup. We present MiroHOI, a portable, low-cost human-to-robot system that closes this gap built from exocentric stereo cameras and one egocentric stereo camera. Our visual calibration ties the cameras into a single metric world frame without a checkerboard or marker rig, within which we reconstruct whole-body motion, object meshes and trajectories, and scene geometry. A retargeting algorithm then maps the reconstructed human interactions onto robots across embodiments. MiroHOI achieves significant improvement on targetless calibration, multi-view human motion reconstruction, and object tracking. We also show that MiroHOI-generated demonstrations transfer more efectively across humanoids, dexterous hands, and gripper-equipped arms than baselines, raising real-robot success for VLA learning.
+
+Blog: https://mirod.ai/blog/mirohoi
+
+![](images/6df82be014b0afc4f73a177a130fc77fa219ba137ccdead3dd31856eb9fb8039.jpg)  
+Figure 1 MiroHOI is a portable, marker-free system that bridges multi-view whole-body human–object interaction and cross-embodiment robot learning. It recovers global body motion, finger articulation, scene geometry, and object 6-DoF trajectories in a shared metric world frame, and transfers these interactions into executable trajectories and augmented training data for humanoid loco-manipulation, dexterous hands, and gripper-equipped arms
+
+## 1 Introduction
+
+Table 1 Hardware and capabilities of human-centered 4D human–object interaction capture systems. Targetless calib. denotes automatic visual calibration from scene features, without a checkerboard, AprilTag, or marker rig; costs are approximate public retail prices.
+
+<table><tr><td>Dataset / system</td><td>Year</td><td>Wearable / marker</td><td>Fixed cameras</td><td>Dynamic / ego cameras</td><td>Object model</td><td>Cost (USD)</td><td>Ego</td><td>Body</td><td>Hands</td><td>Targetless calib.</td><td>Portable</td></tr><tr><td>HOI4D [1]</td><td>2022</td><td>Head rig</td><td>-</td><td>Kinect v2 + RealSense D455</td><td>Multi-view scan</td><td> $\sim 0.6K$ </td><td>√</td><td>-</td><td>√</td><td>-</td><td>√</td></tr><tr><td>BEHAVE [2]</td><td>2022</td><td>-</td><td>4× Azure Kinect</td><td>-</td><td>Handheld 3D scan</td><td> $\sim 21.6K$ </td><td>-</td><td>√</td><td>-</td><td>-</td><td>Partial</td></tr><tr><td>ARCTIC [3]</td><td>2023</td><td>Hand/object markers</td><td>54× Vicon + 8× RGB</td><td>1× ego RGB</td><td>Artec + 3dMD</td><td> $\geq 300K$ </td><td>√</td><td>√</td><td>√</td><td>-</td><td>-</td></tr><tr><td>OakInk2 [4]</td><td>2024</td><td>Hand/object markers</td><td>12× OptiTrack + 3× RGB</td><td>1× ego RGB</td><td>Pre-scanned mesh</td><td> $\sim 50K$ </td><td>√</td><td>√</td><td>√</td><td>-</td><td>-</td></tr><tr><td>SHOW3D [5]</td><td>2026</td><td>8-kg backpack rig</td><td>5× OptiTrack</td><td>8× mono + Quest 3 stereo</td><td>Pre-scanned mesh</td><td> $\sim 45K$ </td><td>√</td><td>-</td><td>√</td><td>-</td><td>√</td></tr><tr><td>MiroHOI</td><td>2026</td><td>-</td><td>4× stereo</td><td>1× stereo</td><td>Camera-orbit video</td><td> $\sim 1.2K$ </td><td>√</td><td>√</td><td>√</td><td>√</td><td>√</td></tr></table>
+
+The supply of demonstration data remains a central bottleneck for embodied intelligence. Teleoperation [6] and handheld devices such as UMI [7] do not scale: every trajectory needs an operator working in real time on hardware tied to one embodiment, and the interface makes the motion slower and less fluent. Both are also confined to manipulation and hard to extend to loco-manipulation. Human data are the largest scalable source that overcomes these limits, and human behavior is coupled by nature rather than split into locomotion and manipulation.
+
+Existing human capture methods trade scalability against geometric completeness. Optical motion capture and studio multi-view systems keep the geometry, but their fixed infrastructure and manual calibration confine capture to the studio. In-the-wild and egocentric videos keep the scalability, yet often lack a shared metric frame, object tracking, or scene geometry. The interaction also has to be carried onto robots whose morphology difers from the human body, and retargeting across embodiments remains challenging.
+
+To address this gap, we introduce MiroHOI, a portable, low-cost human-to-robot data system built from a configurable multi-view stereo setup and an egocentric view that turns marker-free whole-body interactions into cross-embodiment robot training data (Fig. 1). Automatic calibration ties the cameras into a single metric world frame from scene features alone, without a calibration target. Within this frame, a difusion prior conditioned on all views models body and finger motion over time and is corrected by multi-view reprojection at the late DDIM [8] steps, with the egocentric view covering the hands when contact occludes the fixed cameras. For each object, we reconstruct a mesh from a separate orbit video, then track its 6-DoF trajectory with one shared pose across views per frame, refined by a silhouette objective under occlusion. The result is one synchronized record of the interaction in a common metric world frame: full-body and finger motion, the object mesh and its 6-DoF trajectory, and the scene geometry. A retargeting algorithm then carries these interactions onto robots by preserving contact relations and task outcomes rather than copying joint angles: geometric references guide a reinforcement learning policy under each robot’s kinematic and physica constraints. On a humanoid, robot-proportioned SMPL-X [9] motion gives body and wrist targets, and an object-aware residual policy drives a frozen whole-body controller [10]. For a dexterous hand it tracks the object while matching the reference fingertip contacts; for a gripper-equipped arm, planned references let it learn the grasp–transport–release objective with varied execution paths. We then augment the scene, re-render each rollout into visually diverse episodes, and annotate them automatically, forming complete training data for downstream robot foundation models.
+
+We evaluate the components first: calibration against independent fiducial references, human motion reconstruction against recent multi-view and monocular methods, and object tracking against optical motion capture. On a humanoid, we retarget the captured interactions and measure how much of each the robot completes and how closely it follows the reference. For the dexterous hand we compare object-tracking accuracy with recent methods, and for the robot arm we train vision–language–action (VLA) policies on a real robot against teleoperated data at the same budget. MiroHOI significantly improves targetless calibration, multi-view human motion reconstruction, and object tracking, and its data improves policy learning on all three embodiments.
+
+Our contributions are threefold:
+
+• A portable, low-cost, marker-free HOI-to-robot system built from multiple exocentric cameras and one egocentric camera, together with 98.25 hours of recorded human–object interaction data.
+
+• A targetless multi-view HOI reconstruction pipeline that recovers full-body and finger motion, object meshes and 6-DoF trajectories, and scene geometry in one metric world frame as a unified interface for physical robot transfer.
+
+• A cross-embodiment retargeting and visual augmentation pipeline that carries these interactions onto humanoids, dexterous hands, and gripper-equipped arms, with the generated robot data improving policy learning on all three.
+
+## 2 Related Work
+
+## 2.1 Whole-Body Humanoid Loco-Manipulation
+
+Human-to-humanoid transfer requires geometric retargeting and physical control. VideoMimic reconstructs humans and scenes from exocentric videos to learn contextual whole-body skills such as stepping, climbing, and sitting [11]. GMR examines how retargeting quality afects motion tracking [12], while SONIC learns a generalist whole-body tracking controller from large-scale motion data [13]. GRAIL combines 3D assets and video priors with robot-proportioned reconstruction, retargeting, and object-aware control for locomanipulation [10]. MiroHOI instead bridges physical multi-view human–object interaction directly with cross-embodiment retargeting, physics-based tracking, and policy learning, closing the loop from real-world capture to robot execution.
+
+## 2.2 Human–Object Interaction Data Acquisition
+
+Human–object interaction (HOI) datasets trade of body coverage, hand detail, and deployment cost. HOI4D provides low-cost egocentric RGB-D capture but lacks full-body motion [1]. BEHAVE captures full-body interactions with four fixed Azure Kinect cameras [2]. ARCTIC and OakInk2 provide detailed hands and egocentric views but rely on markers and optical motion capture [3, 4]. SHOW3D uses a mobile multi-camera backpack but still requires OptiTrack and lacks full-body motion [5].
+
+As summarized in Table 1, MiroHOI combines egocentric views, full-body motion, and articulated hands in a portable four-stereo-camera setup. Targetless visual calibration reduces setup efort, while a camera-orbit video replaces dedicated object scanning. Interaction capture requires neither attached markers nor a backpack, reducing reliance on studio infrastructure.
+
+## 2.3 Human Video for Robot Learning
+
+Human video supports robot learning at scale, but recoverable actions depend on viewpoint and body coverage. Exocentric methods such as VideoMimic support global human–scene reconstruction and wholebody control [11]. Egocentric methods such as EgoMimic, EgoDex, and EgoScale primarily use hand and arm motion for manipulation learning [14–16]. Do As I Do accepts both viewpoints but focuses on dexterous hand–object interaction rather than full-body locomotion [17].
+
+Video2Policy and Video2Sim2Real use simulation-based reconstruction to turn video into manipulation policies or motion priors [18, 19]. RoboWheel and EgoInfinity recover hand–object trajectories for cross-embodiment retargeting [20, 21]. MiroHOI jointly reconstructs global locomotion, full-body and finger motion, and object state from the same physical interaction, preserving metric alignment, temporal synchronization, and human–object relationships, and directly converts these unified interactions into cross-embodiment robot training data for downstream policy learning.
+
+![](images/1afe4f2423b39e2c7405a2ede06da31bb5afa91303966bfc0c6d7fba97b60bda.jpg)  
+Figure 2 MiroHOI overview. Synchronized multi-view observations are registered to a shared metric world frame for human–object reconstruction. The resulting assets support robot references, physics-based rollout, and visual data augmentation. Figs. 3 and 4 detail the human and object reconstruction modules separately, and Fig. 5 details the cross-embodiment retargeting and robot data generation pipeline.
+
+## 3 Method
+
+## 3.1 System Overview
+
+MiroHOI converts multi-view recordings of whole-body human–object interactions into synchronized, metrically aligned assets for robot retargeting and control. As illustrated in Fig. 2, the pipeline consists of capture and calibration, human and object reconstruction, and robot-data generation. Our multi-camera capture system supports 3–10 stereo cameras. In this work, we use 4 exocentric cameras and 1 ego-view camera to balance reconstruction quality and operational simplicity. Each device records stereo video at 1920 × 1080 pixels per view. We synchronize all recordings using shared scene audio via audio correlation and GCC-PHAT refinement [22]. The aligned recordings are trimmed to their shared valid interval and sampled on a common 30 Hz timeline.
+
+FoundationStereo [23] estimates depth from calibrated stereo pairs, with known baselines providing metric scale. One head-mounted egocentric stereo camera provides close-range observations of hand–object interactions. Targetless visual calibration establishes a shared metric world frame for the fixed cameras. The ego-view camera frame is then registered to this world frame (Sec. 3.2). The human branch recovers whole-body motion using a temporal motion prior and multi-view observations (Sec. 3.3). The object branch reconstructs a reusable metric mesh from a separate orbit sequence and estimates its 6-DoF trajectory from multi-view recordings (Sec. 3.4).
+
+The resulting interaction representation comprises a human mesh $M _ { H }$ parameterized by SMPL-X parameters $\{ \Theta _ { t } = ( \pmb { \theta } _ { t } ^ { \mathrm { r o o t } } , \pmb { \theta } _ { t } ^ { \mathrm { b o d y } } , \pmb { \theta } _ { t } ^ { \mathrm { h a n d } } , \mathbf { p } _ { t } , \beta ) \}$ , scene geometry $M _ { S }$ , a reusable object mesh $M _ { O }$ , and object poses $\{ \mathbf { T } _ { O , t } ^ { W } \}$ The SMPL-X parameters denote root orientation, body pose, hand pose, global translation, and subject-specific body shape, respectively. The object pose $\mathbf { T } _ { O , t } ^ { W } \in S \dot { E } ( \bar { 3 } )$ maps object-local coordinates into the shared world frame. These spatially aligned assets and synchronized motion sequences provide a unified HOI representation for cross-embodiment retargeting and robot learning, supporting whole-body humanoid loco-manipulation as well as dexterous-hand and gripper-arm manipulation (Secs. 3.5 and 3.6).
+
+## 3.2 Targetless Visual Calibration & Registration
+
+Using the synchronized recordings, we place the fixed and ego cameras in a shared metric world without extra calibration targets in the scene. Device intrinsics and paired stereo geometry are given information. The first fixed device’s left camera defines the world frame.
+
+Fixed-view calibration. VGGT [24] initializes the camera extrinsics, and RoMaV2 [25] establishes static-scene correspondences across fixed views. We aggregate these matches over multiple timestamps and back-project the matched image points into their respective camera coordinate systems using depths sampled from the stereo depth maps. We then refine the camera extrinsics by minimizing the rigid alignment loss between corresponding points under the relative camera transforms. Camera intrinsics and the known left-to-right stereo transforms remain fixed, with the metric stereo baselines constraining scale.
+
+![](images/9366dd5869df9daea29f3547cbdcbc3c3fca794b89b2701b42e6e8fec3a77885.jpg)  
+Figure 3 Human motion reconstruction. Multi-view observations condition a motion difusion prior, with reprojection guidance at late sampling steps.
+
+Ego-view registration. The egocentric stereo camera’s onboard visual–inertial SLAM provides the ego-camera trajectory $T _ { C _ { e } , t } ^ { S }$ in its local metric frame S, using the device-provided camera–IMU calibration and timestamp synchronization. A single rigid transform $T _ { S } ^ { W } \in S E ( 3 )$ places the trajectory in the fixed-camera world W: $\check { T } _ { C _ { e } , t } ^ { W } = T _ { S } ^ { W } T _ { C _ { e } , t } ^ { S }$ . To estimate this transform, RoMaV2 matches static scene points between ego and fixed views. We filter these matches by confidence and use fixed-view stereo depth to recover the corresponding 3D world positions. We estimate the alignment from the retained correspondences across multiple timestamps. This preserves the relative motion and metric scale of the SLAM trajectory. Together, the calibrated fixed views and registered ego views provide a common reference for human and object reconstruction.
+
+Scene frame. To make the reconstruction simulation-ready, we align the shared world to inertial gravity measured by the ego-view camera and fix a floor origin and heading. The same rigid transform is applied to all cameras, to the human and object trajectories, and to the scene meshes, so their relative geometry is preserved. A separately fitted tabletop defines the support surface.
+
+## 3.3 Multi-View Whole-Body Motion Diffusion
+
+A conditional difusion transformer reconstructs body and finger motion from calibrated views, with multi-view reprojection guidance (Fig. 3).
+
+Motion representation and conditioning. The difusion state $\mathbf { x } _ { 0 } \in \mathbb { R } ^ { T \times D } \ ( D = 3 0 6 )$ contains standardized 6D rotations [26] of 21 non-root body and 30 finger joints.
+
+At inference, MAMMA [27] extracts 512 landmarks with fixed SMPL-X surface correspondences from each fixed view, while ViTPose [28] estimates 2D hand joints from both fixed and ego views. Multi-view SMPL-X fitting initializes root orientation $\pmb { \theta } _ { t } ^ { \mathrm { r o o t } }$ , global translation $\mathbf { p } _ { t }$ , and shape $\beta .$ . With cameras fixed, it minimizes confidence-weighted landmark reprojection error across views, optimizing one root transform per frame and one sequence-shared shape in the metric world frame. Fixed during guidance, these estimates combine with generated local rotations to form full motion.
+
+Each undistorted observation $\mathbf { u } _ { t v m }$ is encoded as a camera-frame unit ray ${ \bf d } _ { t v m } = { K _ { v } ^ { - 1 } } \bar { \bf u } _ { t v m } / { \| } { K _ { v } ^ { - 1 } } \bar { \bf u } _ { t v m } { \| } _ { 2 }$ with intrinsics $K _ { v }$ and homogeneous pixels $\bar { \mathbf { u } } _ { t v m }$ . Let $o _ { t }$ collect these rays, observation identities, uncertainty, and visibility. The per-frame condition is $c _ { t } = ( o _ { t } , \beta , \{ P _ { v } ^ { \mathrm { f i x } } \} _ { v } , P _ { t } ^ { \mathrm { e g o } } )$ , where $P _ { v } ^ { \mathrm { f i x } }$ and $P _ { t } ^ { \mathrm { e g o } }$ map world to camera. Invalid observations are masked, and $c = ( c _ { 1 } , \ldots , c _ { T } )$ remains fixed during sampling.
+
+Learning the motion prior. We train a difusion transformer [29] on AMASS [30], projecting the same landmarks and joints under varied cameras, occlusions, noise, and missing observations. At difusion step n, the model predicts clean motion $\mathbf { x } _ { \mathrm { 0 } }$ from its noisy counterpart:
+
+$$
+\begin{array}{c} \mathbf {x} _ {n} = \sqrt {\bar {\alpha} _ {n}} \mathbf {x} _ {0} + \sqrt {1 - \bar {\alpha} _ {n}} \boldsymbol {\epsilon}, \\ \widehat {\mathbf {x}} _ {0} ^ {(n)} = f _ {\theta} (\mathbf {x} _ {n}, n, c), \\ L _ {\mathrm{diff}} = \mathbb {E} _ {\mathbf {x} _ {0}, n, \boldsymbol {\epsilon}} \left[ \frac {\sum_ {t} a _ {t} \| \widehat {\mathbf {x}} _ {0 , t} ^ {(n)} - \mathbf {x} _ {0 , t} \| _ {2} ^ {2}}{D \sum_ {t} a _ {t}} \right]. \end{array}\tag{1}
+$$
+
+Here $\epsilon \sim \mathcal { N } ( \mathbf { 0 } , \mathbf { I } ) , \bar { \alpha } _ { n }$ is the cumulative signal-retention factor [31], and $a _ { t }$ masks invalid frames.
+
+Multi-view reprojection guidance. From Gaussian noise, we alternate denoising, reprojection refinement, and deterministic DDIM updates. Let $\mathbf { X } _ { t m } ( \mathbf { x } )$ denote world-space landmark or hand-joint positions decoded by SMPL-X from the denormalized rotations and the fitted root pose and shape above. We define the reprojection loss as
+
+$$
+\begin{array}{l} \mathbf {r} _ {t v m} (\mathbf {x}) = \pi_ {t v} (\mathbf {X} _ {t m} (\mathbf {x})) - \mathbf {u} _ {t v m}, \\ L _ {\mathrm{rep}} (\mathbf {x}) = \frac {\sum_ {t , v , m} w _ {t v m} \sum_ {d = 1} ^ {2} \rho_ {\delta} (r _ {t v m , d} (\mathbf {x}))}{2 \sum_ {t , v , m} w _ {t v m}}. \end{array}\tag{2}
+$$
+
+Here $\pi _ { t v }$ is the calibrated projection, $\rho _ { \delta }$ is the Smooth- $. L _ { 1 }$ penalty, and $w _ { t v m }$ weights reliable, positive-depth observations in undistorted pixels. Guidance is skipped when $\begin{array} { r } { \sum _ { t , v , m } w _ { t v m } = 0 } \end{array}$
+
+Inspired by loss-guided difusion [32], we initialize $\mathbf { y } ^ { ( 0 ) } = \mathrm { s g } ( \widehat \mathbf { x } _ { 0 } ^ { ( n ) } )$ ), where sg stops gradients through the denoiser. At each guided step n, we apply L refinement updates:
+
+$$
+\begin{array}{r} \mathbf {g} ^ {(\ell)} = \nabla_ {\mathbf {y}} L _ {\mathrm{rep}} (\mathbf {y}) | _ {\mathbf {y} = \mathbf {y} ^ {(\ell)}}, \\ \mathbf {y} ^ {(\ell + 1)} = \Pi_ {B _ {n}} \big [ \mathbf {y} ^ {(\ell)} - \eta_ {n} A _ {\ell} (\mathbf {g} ^ {(0: \ell)}) \big ], \\ \widetilde {\mathbf {x}} _ {0} ^ {(n)} = \mathbf {y} ^ {(L)}. \end{array}\tag{3}
+$$
+
+Here $A _ { \ell }$ is the Adam direction [33], with moments reset at each guided step, $\eta _ { n }$ is the step size, and $\Pi _ { B _ { r } }$ bounds refinement to a neighborhood of $\mathbf { y } ^ { ( 0 ) }$ . Gradients pass through SMPL-X and projection to update only body and finger rotations; cameras, root pose, and shape remain fixed.
+
+The refined prediction replaces the denoiser output in the deterministic DDIM update [8], with the noise estimate recomputed accordingly. Unguided steps use the original prediction. Guidance uses only late, low-noise steps.
+
+## 3.4 Multi-View Object Reconstruction and Tracking
+
+A video recorded while moving the camera around each object provides images for mesh reconstruction (Fig. 4). SLAM provides camera poses, and calibrated stereo with depth measurements set distances in meters. ProbeSDF [34] reconstructs the geometry and appearance of the object from these poses and masked images. The same mesh and its coordinate system are reused to track the object across camera views and recordings.
+
+Shared-pose tracking. FoundationPose [35] tracks the object in each camera view using the mesh, RGB, metric depth, intrinsics, and SAM3 [36] masks. Tracking starts from a frame with a clearly visible object and suficient valid depth, then proceeds forward and backward. Views with suficient object visibility and no image-boundary truncation provide pose candidates. When multiple views qualify, mask-based position updates precede per-view tracking. Calibrated camera poses convert all candidates to world coordinates. Each candidate is evaluated by rendering the mesh across views and comparing its masks with the observed masks. The best candidate becomes the shared pose, unless retaining the current source view gives a similar score.
+
+![](images/73f291780afe3c143c4bbb517b2b73134f9d7175afe19043c0be8cfb741c41c8.jpg)  
+Figure 4 Object reconstruction and tracking. We reconstruct an object mesh, track one object pose using multiple camera views, refine the pose by matching rendered and observed masks, and smooth the resulting trajectory.
+
+All trackers start the next frame from this shared pose. Pose initialization is repeated only when too few reliable observations remain for tracking.
+
+Occlusion-aware silhouette refinement. After temporal smoothing, bounded position and orientation adjustments q are optimized at selected timestamps and interpolated for the remaining frames. For frame t and view v, shrinking the object mask and removing occluded pixels gives $C _ { t v } .$ . Expanding the object mask gives $P _ { t v }$ , allowing for uncertain boundaries. The rendered object mask $\widehat { M } _ { t v } ( \mathbf { q } )$ is compared with these regions:
+
+$$
+\begin{array}{c} L (\mathbf {q}) = \sum_ {t, v} \bigl [ \lambda_ {c} \ell_ {\mathrm{cov}} (\widehat {M} _ {t v} (\mathbf {q}), C _ {t v}) \\ + \lambda_ {s} \ell_ {\mathrm{spill}} (\widehat {M} _ {t v} (\mathbf {q}), P _ {t v}) \bigr ] + R (\mathbf {q}). \end{array}\tag{4}
+$$
+
+The first term penalizes the fraction of pixels in $C _ { t v }$ left uncovered by the rendered mesh. The second penalizes rendered pixels outside $P _ { t v }$ , with larger penalties farther from this region. Pixels near occluders and image borders are excluded. The weights $\lambda _ { c }$ and $\lambda _ { s }$ balance the two terms. The regularization term $R ( \mathbf { q } )$ keeps adjustments small and limits their variation between neighboring selected timestamps. Fixed-camera and valid ego-view observations refine the same object pose; the mesh and camera poses remain unchanged.
+
+Temporal stabilization. Before silhouette refinement, quadratic curves fitted over short time windows smooth object-center positions and local rotation changes. A second pass with a shorter window reduces remaining jitter after refinement. Each continuous tracking segment is processed separately. Both passes use earlier and later frames, so the method runs ofline.
+
+## 3.5 Cross-Embodiment Retargeting
+
+Intent-based retargeting. We transfer interaction intent across embodiments by preserving contact relations and task outcomes (Fig. 5). Geometric references guide PPO [37] to realize the interaction under each robot’s kinematic and physical constraints. Humanoids coordinate whole-body motion with object interaction; dexterous hands emphasize contact and object-motion fidelity, while gripper-equipped arms preserve task completion with adaptable paths.
+
+Whole-body retargeting. We convert reconstructed motion into a kinematic humanoid reference using the GRAIL workflow [10]. Body and wrist targets are derived from robot-proportioned SMPL-X motion after checking hand–object alignment in the shared metric frame. GMR [12] matches these targets through diferential IK with joint and velocity limits, while retaining the object trajectory as a reference. An object-aware PPO adaptor adds latent residuals before quantization in a frozen SONIC controller [13] and commands binary open/close pickup primitives. Joint-position targets drive the robot, and the object moves through simulated contact dynamics. Each rollout records states, actions, next states, and reference motion, distinguishing the intended interaction from its physical execution. The humanoid robot configuration is given in Sec. 4.4.
+
+![](images/4c4fe26a6108b7113b1b1bdf47a9aa70dcf39bb67d87decac949526d506bdbd3.jpg)  
+Figure 5 Cross-embodiment retargeting and intent-preserving augmentation. Geometric references guide physical policies across embodiments. Humanoids track whole-body motion and object interaction; dexterous hands preserve contact and object motion; gripper-equipped arms realize the task with adaptable paths. Successful rollouts support augmentation of positions and paths, with grasp relations preserved and task success physically verified.
+
+Dexterous hand. Starting from geometric inverse kinematics with palm alignment and Interaction Mesh [38], we learn a reference-conditioned PPO policy shared across reference motions. The objective couples objectmotion tracking with agreement between simulated fingertip contact states and valid reference contacts. Contact supervision thus constrains how the robot interacts with the object, complementing geometric motion alignment. Fine and coarse kernels on hand and object tracking encourage precision near the reference while retaining guidance under larger deviations.
+
+Gripper-equipped arm. Geometric planning with cuRobo [39] provides feasible motion references for each task. A shared PPO policy learns across these references, guided by object motion and the task objective while adapting execution paths to the arm’s kinematics. We further vary object layouts and motion paths, retaining physically validated variants that preserve the task intent.
+
+## 3.6 Dataset Generation
+
+Episodes and annotations. Each episode links reconstructed human–object motion to a retargeted robot rollout on a common timeline. Robot trajectories, gripper states, object poses, and task descriptions accompany the observations, with RGB-D, segmentation, validity masks, and calibration where available. Metric meshes and world-frame trajectories connect reconstruction to simulation; reference motion remains distinct from physical execution.
+
+Appearance-guided rendering augmentation. A vision–language model generates text-and-image-conditioned appearance references to guide material, texture, and lighting variations in Blender, which replays trajectories to render synchronized multi-view images, depth, and segmentation.
+
+HOI corpus. With this system we have recorded 98.25 h of human–object interaction across everyday manipulation and loco-manipulation behaviors in both laboratory and ordinary indoor environments. A session requires only placing the tripod-mounted stereo cameras and putting on the head-mounted camera;
+
+Table 2 Camera calibration ablation and comparison on 18 recordings.
+
+<table><tr><td>Method</td><td> $e_R$ (°)</td><td> $e_C$ (cm)</td><td>Available Poses</td></tr><tr><td colspan="4">Ablation</td></tr><tr><td>VGGT + scale</td><td>1.81</td><td>14.68</td><td>54/54</td></tr><tr><td>Epipolar + scale</td><td>0.84</td><td>10.42</td><td>54/54</td></tr><tr><td>Stereo refinement (ours)</td><td>0.95</td><td>7.65</td><td>54/54</td></tr><tr><td>Reduced right-view weight</td><td>0.87</td><td>7.72</td><td>54/54</td></tr><tr><td colspan="4">Comparison: 18 scenes</td></tr><tr><td>COLMAP [40]</td><td>2.70</td><td>14.30</td><td>11/54</td></tr><tr><td>MASt3R [41]</td><td>1.06</td><td>8.10</td><td>54/54</td></tr><tr><td>Ours</td><td>0.95</td><td>7.65</td><td>54/54</td></tr></table>
+
+calibration runs automatically from the recordings themselves and uses no calibration object, so no studio infrastructure or manual measurement step is involved.
+
+## 4 Experiments
+
+We organize the experiments around three questions. (Q1) Is the multi-view HOI reconstruction metrically accurate without markers or calibration targets? (Secs. 4.1–4.3). (Q2) Can the reconstructed HOIs be efectively transferred across diverse robot embodiments? (Secs. 4.4 and 4.5). (Q3) Do MiroHOI-generated demonstrations improve downstream real-world robot policy learning? (Sec. 4.6).
+
+## 4.1 Targetless Calibration
+
+The evaluation uses 18 sequences captured by four fixed stereo cameras with known intrinsics and calibrated left-to-right camera poses. All methods receive the same images from four synchronized timestamps, including the ego view. Shared masks exclude matches on people and manipulated objects; the input images remain unchanged. Comparisons include COLMAP [40] and a variant that replaces RoMa matches with MASt3R [41] matches in our pipeline. Our method combines all four timestamps to solve for one pose per fixed camera, using stereo depth to obtain distances in meters.
+
+AprilTag [42] provides reference camera poses. One camera defines the coordinate origin, leaving three cameras per sequence and 54 poses for evaluation. Rotation error $e _ { R }$ and camera-center distance e<sub>C</sub> are summarized by taking the median over valid reference frames for each camera–sequence pair, then across pairs. No alignment or scale is fitted to the references. Tag information is used only for evaluation, although the boards remain visible.
+
+Ablation. Refining camera poses and 3D points using both stereo images reduces position error from 10.42 to 7.65 cm, but increases rotation error from 0.84 to 0.95 (Table 2). Dividing right-image errors by four gives 0.87<sup>◦</sup> and 7.72 cm. The main method weights both images equally, without tuning against AprilTag results. Three sequences reach the computation limit before convergence and remain included.
+
+Comparison. COLMAP returns 11 of 54 camera poses, with median errors of $2 . 7 0 ^ { \circ }$ and 14.30 cm on those poses. Replacing RoMa with MASt3R matches in our pipeline gives 1.06<sup>◦</sup> and 8.10 cm across all 54 poses, compared with 0.95<sup>◦</sup> and 7.65 cm using RoMa (Table 2). RoMa gives lower errors under the same solver settings. Nine MASt3R-variant sequences reach the computation limit before convergence, compared with three using RoMa. COLMAP errors cover only its returned poses and cannot be directly compared with these full-dataset values.
+
+Table 3 Object motion accuracy and temporal stability. MoCap is shown as a reference; among tracking configurations, the lowest and second-lowest values for each metric are bold and underlined, respectively.
+
+<table><tr><td rowspan="2">Configuration</td><td colspan="2">Motion error</td><td colspan="4">Temporal metrics</td></tr><tr><td>Position (mm)</td><td>Rotation (°)</td><td> $a$  (m/s2)</td><td> $\alpha$  (°/s2)</td><td> $e_v$  (m/s)</td><td> $e_\omega$  (°/s)</td></tr><tr><td>MoCap</td><td>-</td><td>-</td><td>1.25</td><td>960.0</td><td>-</td><td>-</td></tr><tr><td>Multi-view FP</td><td>28.53</td><td>21.24</td><td>23.23</td><td>9566.0</td><td>0.479</td><td>215.35</td></tr><tr><td>+ Mask update</td><td>27.67</td><td>21.03</td><td>24.19</td><td>9882.0</td><td>0.494</td><td>215.60</td></tr><tr><td>+ Smoothing</td><td>23.53</td><td>19.44</td><td>2.99</td><td>1620.6</td><td>0.118</td><td>77.06</td></tr><tr><td>+ Silhouette</td><td>23.98</td><td>20.02</td><td>3.01</td><td>1626.6</td><td>0.117</td><td>77.15</td></tr><tr><td>Full</td><td>23.88</td><td>19.98</td><td>1.81</td><td>942.1</td><td>0.104</td><td>71.25</td></tr></table>
+
+## 4.2 Object Tracking
+
+Protocol. The evaluation compares 17 recordings with MoCap, using body markers to align timestamps and coordinate systems. For each 1 s interval, the tracked object poses at its endpoints determine the object’s motion. This motion transforms the starting MoCap marker center, and the resulting position is compared with the measured endpoint. Rotation changes are compared separately. All configurations use the same 11,684 valid intervals, without fitting or rescaling tracked trajectories to MoCap. Errors are averaged within each recording, then equally across recordings.
+
+All configurations use the same RGB images, depth, masks, camera poses, and ProbeSDF [34] meshes. Starting from multi-view FoundationPose (Multi-view FP), successive stages add mask-based position updates, smoothing, silhouette refinement to match masks across views, and final smoothing (Full); see Sec. 3.4. For temporal evaluation, a common point is placed at the MoCap marker center in the same starting frame. Each configuration’s tracked poses determine this point’s trajectory. Consecutive 30 Hz samples provide velocities and accelerations. Reported metrics include RMS linear and angular acceleration (a, α) and velocity errors against MoCap $( e _ { v } , e _ { \omega } )$ . Evaluation adds no smoothing or filling of missing frames.
+
+Results. Full reduces position error from 28.53 to 23.88 mm and rotation error from 21.24 to 19.98<sup>◦</sup> relative to Multi-view FP, corresponding to reductions of 16.3% and 5.9% (Table 3). The + Smoothing configuration gives the lowest motion errors, at 23.53 mm and 19.44<sup>◦</sup>. Among tracking configurations, Full has slightly higher motion errors but the lowest accelerations and velocity errors against MoCap. Smoothing provides most of the improvement, while Full improves smoothness and velocity agreement with MoCap.
+
+## 4.3 Human Motion Reconstruction
+
+Protocol. We compare MiroHOI, MAMMA [27], SAM3DBody [43], and GVHMR [44] on 49 RICH [45] sequences (24,862 frames). MAMMA and MiroHOI use four calibrated views and ground-truth person boxes; GVHMR and SAM3DBody are monocular. We evaluate 22 body joints and vertices on the common SMPL [46] mesh.
+
+Metrics. MPJPE and PVE use pelvis alignment; PA-MPJPE uses per-frame Procrustes alignment. RTE is aligned root-trajectory error normalized by ground-truth path length. Jitter measures joint jerk; foot sliding (FS) measures foot-vertex displacement during ground-truth contact.
+
+Results. MiroHOI achieves the lowest MPJPE, PVE, RTE, Jitter, and FS (Table 4), covering pelvis-aligned pose, root trajectory, and temporal quality. Relative to MAMMA, Jitter and FS decrease by 80% and 50% (72% and 1.5% relative to GVHMR). MAMMA retains a slight advantage in PA-MPJPE (22.48 vs. 22.67 mm), which removes per-frame similarity transforms. Sec. 4.4 evaluates these motions through physical tracking with a shared robot pipeline.
+
+Table 4 Body reconstruction on RICH. Pose errors and FS: mm; RTE: %. Jitter uses the evaluator’s scaling. ↓: lower is better. Best/second-best results are bold/underlined.
+
+<table><tr><td>Method</td><td>PA-MPJPE↓</td><td>MPJPE↓</td><td>PVE↓</td><td>RTE↓</td><td>Jitter↓</td><td>FS↓</td></tr><tr><td>MAMMA [27]</td><td>22.48</td><td>42.89</td><td>55.28</td><td>0.33</td><td>17.25</td><td>5.33</td></tr><tr><td>SAM3DBody [43]</td><td>38.63</td><td>83.41</td><td>102.79</td><td>1.80</td><td>27.80</td><td>25.08</td></tr><tr><td>GVHMR [44]</td><td>36.04</td><td>61.18</td><td>75.50</td><td>2.41</td><td>12.49</td><td>2.73</td></tr><tr><td>MiroHOI (ours)</td><td>22.67</td><td>39.70</td><td>49.97</td><td>0.32</td><td>3.45</td><td>2.69</td></tr></table>
+
+Table 5 Humanoid tracking on ten matched interactions per source. MoCap is a reference upper bound. The best visual-method results are bold.
+
+<table><tr><td>Source</td><td>SR ↑ (%)</td><td>MPJPE ↓ (cm)</td><td> $E_O$  ↓ (cm)</td><td>Progress ↑ (%)</td></tr><tr><td>MoCap (reference)</td><td>85.33</td><td>5.17</td><td>4.09</td><td>92.62</td></tr><tr><td>MAMMA [27]</td><td>64.94</td><td>20.86</td><td>11.70</td><td>72.21</td></tr><tr><td>MiroHOI (ours)</td><td>76.72</td><td>11.31</td><td>6.42</td><td>87.69</td></tr></table>
+
+## 4.4 Humanoid Interaction Tracking
+
+Protocol. We evaluate Unitree G1 (29 body and seven actuated joints per hand) on ten matched interactions per source: MoCap, MAMMA [27], and MiroHOI. MoCap is the reference upper bound. Both visual methods share recordings, calibration, and object trajectories, isolating human reconstruction. All sources use identical morphology adaptation, GMR retargeting, and GRAIL tracking (Sec. 3.5), with fixed assets and physical settings, initialization, and training. Each source–interaction pair uses 48 full-reference rollouts from three evaluation seeds (16 replicas each).
+
+Metrics. Following InterMimic [47], we report full-reference tracking success rate (SR), executed-duration progress, body MPJPE, and object-point error $E _ { O }$ over 480 rollouts per source. Preprocessing failures score zero SR/progress. Termination thresholds are 0.25 m root-height deviation, 1.0 rad root-orientation deviation, 0.5 m object-point error, or required contact loss beyond 0.33 s. MPJPE and $E _ { O }$ use fixed joint/surface-poin sets against each retargeted reference in world coordinates (cm), averaged over executed steps and then equally across nonempty rollouts.
+
+Results. MoCap, the reference upper bound, stays ahead on all four metrics (Table 5). Compared with MAMMA, MiroHOI increases SR from 64.94% to 76.72% and progress from 72.21% to 87.69%, while reducing MPJPE from 20.86 to 11.31 cm and $E _ { O }$ from 11.70 to 6.42 cm. Figure 6 shows an example rollout.
+
+## 4.5 Dexterous-Hand Retargeting
+
+We evaluate Dexplore [48], ManipTrans [49], and Ours on GRAB [50] and OakInk2 [4] using complete rollouts (Table 6; Fig. 7). Object tracking is measured by Acc5, the percentage of frames with objectpoint error below 5 cm, and MedADD, the median trajectory-level tracking error. Pass requires rollout completion, object-point error below 10 cm in at least 80% of frames, a temporal 95th-percentile error of at most 20 cm, and no five consecutive frames above 50 cm. These temporal constraints explicitly penalize transient deviations and sustained tracking failures, providing a demanding assessment of tracking consistency throughout robot execution. MiroHOI achieves the highest Pass and Acc5 and the lowest MedADD on both datasets, demonstrating superior full-rollout tracking accuracy and consistency.
+
+Captured interaction
+
+SMPL-X reconstruction
+
+Kinematic G1 reference
+
+Reference only
+
+Physics-based rollout
+
+Isaac Sim RTX
+
+t¡
+
+t¢
+
+t£
+
+t¤
+
+t¥
+
+t¦
+
+![](images/044d85e0745d5f25fc70781bf6351ebe6b93c0224a16124cae33c6cf9f847a57.jpg)  
+Figure 6 Humanoid interaction example. Reconstructed human motion, the retargeted humanoid reference, and the physical rollout are shown at corresponding times.
+
+Table 6 Full-duration dexterous-hand retargeting over ten evaluation runs. Entries report left and right hands unde our common evaluation protocol.
+
+<table><tr><td>Dataset</td><td>Method</td><td>Pass (%)↑</td><td>Acc5 (%)↑</td><td>MedADD (cm)↓</td></tr><tr><td rowspan="3">GRAB</td><td>Dexplore</td><td>- / 89.12</td><td>- / 60.38</td><td>- / 4.07</td></tr><tr><td>ManipTrans</td><td>3.64 / 3.05</td><td>52.63 / 42.65</td><td>20.60 / 18.70</td></tr><tr><td>Ours</td><td>92.73 / 91.16</td><td>88.19 / 92.55</td><td>1.03 / 1.10</td></tr><tr><td rowspan="2">OakInk2</td><td>ManipTrans</td><td>17.41 / 13.78</td><td>22.72 / 19.80</td><td>17.71 / 20.75</td></tr><tr><td>Ours</td><td>75.40 / 87.90</td><td>72.99 / 87.39</td><td>1.42 / 0.85</td></tr></table>
+
+![](images/ccd0b01bcb2cea6cca3eb4fcba816cc147e69ba41f1d485cd8914d186708102d.jpg)  
+Figure 7 Dexterous-hand retargeting across object geometries. Human reference (left) and robot execution (right) within each pair are shown at corresponding grasp frames from cylinder, sphere, and ring transfers. Close-up renderings show the recorded hand and object configurations.
+
+## 4.6 VLA Policy Learning
+
+Setting. For each data condition, we jointly fine-tune one $\pi _ { 0 . 5 }$ [51] policy across three tasks for an AgileX Piper robot arm, using the same training settings. Per task, Teleop-only uses 60 real-robot demonstrations, whereas Mixed uses 30 real-robot and 30 simulated trajectories generated from 30 human demonstrations. Both conditions total 180 trajectories across three tasks, while Mixed halves real-robot data collection. Evaluation uses 50 trials per task in matched layouts and 30 in OOD layouts with unseen backgrounds and object positions.
+
+Results. Mixed substantially outperforms Teleop-only across all three tasks in both regimes (Table 7). Mean success increases from 36.0% to 84.0% in matched layouts and from 24.4% to 63.3% in OOD layouts. These gains demonstrate that our generated data improves both task execution in familiar scenes and generalization to unseen backgrounds and object positions while using half as many real-world demonstrations.
+
+Table 7 Real-world robotic arm VLA task success (%).
+
+<table><tr><td>Data condition</td><td>Box in</td><td>Box out</td><td>Stack</td><td>Mean</td></tr><tr><td colspan="5">Matched layout</td></tr><tr><td>Teleop-only</td><td>36.0%</td><td>28.0%</td><td>44.0%</td><td>36.0%</td></tr><tr><td>Mixed</td><td>76.0%</td><td>92.0%</td><td>84.0%</td><td>84.0%</td></tr><tr><td colspan="5">OOD layouts (unseen backgrounds &amp; object positions)</td></tr><tr><td>Teleop-only</td><td>16.7%</td><td>33.3%</td><td>23.3%</td><td>24.4%</td></tr><tr><td>Mixed</td><td>53.3%</td><td>76.7%</td><td>60.0%</td><td>63.3%</td></tr></table>
+
+## 5 Conclusion and Future Work
+
+We have presented MiroHOI, a portable, marker-free system that bridges multi-view human–object interaction and cross-embodiment robot learning, turning marker-free human recordings into executable trajectories and training data across embodiments. Experiments across calibration, human and object reconstruction, and retargeting to humanoid, dexterous-hand, and robot-arm embodiments demonstrate the efectiveness of the system. A natural next step is to use such data to train a foundation model for whole-body loco-manipulation. Work in this direction is still at an early stage, and the amount of data it requires is well beyond what we have collected, which we regard as future work. We also plan to broaden what the system records. Human behavior is driven by more than the motion and geometry we currently observe, and capturing complementary signals such as tactile sensing and gaze would describe an interaction more completely.
+
+## References
+
+[1] Y. Liu, Y. Liu, C. Jiang, K. Lyu, W. Wan, H. Shen, B. Liang, Z. Fu, H. Wang, and L. Yi, “HOI4D: A 4D Egocentric Dataset for Category-Level Human-Object Interaction,” in CVPR, 2022.
+
+[2] B. L. Bhatnagar, X. Xie, I. A. Petrov, C. Sminchisescu, C. Theobalt, and G. Pons-Moll, “BEHAVE: Dataset and Method for Tracking Human Object Interactions,” in CVPR, 2022.
+
+[3] Z. Fan, O. Taheri, D. Tzionas, M. Kocabas, M. Kaufmann, M. J. Black, and O. Hilliges, “ARCTIC: A Dataset for Dexterous Bimanual Hand-Object Manipulation,” in CVPR, 2023.
+
+[4] X. Zhan, L. Yang, Y. Zhao, K. Mao, H. Xu, Z. Lin, K. Li, and C. Lu, “OakInk2: A Dataset of Bimanual Hands-Object Manipulation in Complex Task Completion,” in CVPR, 2024.
+
+[5] P. Rim, K. Harris, B. Copple, S. Han, X. Xie, I. Shugurov, S. An, H. Wen, A. Wong, T. Hodan, and K. He, “SHOW3D: Capturing Scenes of 3D Hands and Objects in the Wild,” arXiv:2603.28760, 2026.
+
+[6] ALOHA 2 Team, J. Aldaco, T. Armstrong, R. Baruch, J. Bingham, S. Chan, K. Draper, D. Dwibedi, C. Finn, P. Florence, S. Goodrich, W. Gramlich, T. Hage, A. Herzog, J. Hoech, T. Nguyen, I. Storz, B. Tabanpour, L. Takayama, J. Tompson, A. Wahid, T. Wahrburg, S. Xu, S. Yaroshenko, K. Zakka, and T. Z. Zhao, “ALOHA 2: An Enhanced Low-Cost Hardware for Bimanual Teleoperation,” arXiv:2405.02292, 2024.
+
+[7] C. Chi, Z. Xu, C. Pan, E. Cousineau, B. Burchfiel, S. Feng, R. Tedrake, and S. Song, “Universal manipulation interface: In-the-wild robot teaching without in-the-wild robots,” in Proceedings of Robotics: Science and Systems (RSS), 2024.
+
+[8] J. Song, C. Meng, and S. Ermon, “Denoising Difusion Implicit Models,” in ICLR, 2021.
+
+[9] G. Pavlakos, V. Choutas, N. Ghorbani, T. Bolkart, A. A. A. Osman, D. Tzionas, and M. J. Black, “Expressive Body Capture: 3D Hands, Face, and Body From a Single Image,” in CVPR, 2019.
+
+[10] T. Xie, H. Zhang, J. Park, Z. Wang, B. Wen, J. Li, X. Li, Q. Ben, H. Weng, Y. Ye, D. Minor, T. Wang, C. Jiang, S. Fidler, J. Kautz, L. Fan, Y. Zhu, Z. Luo, U. Iqbal, and Y. Yuan, “GRAIL: Generating Humanoid Loco-Manipulation from 3D Assets and Video Priors,” arXiv:2606.05160, 2026.
+
+[11] A. Allshire, H. Choi, J. Zhang, D. McAllister, A. Zhang, C. M. Kim, T. Darrell, P. Abbeel, J. Malik, and A. Kanazawa, “Visual Imitation Enables Contextual Humanoid Control,” arXiv:2505.03729, 2025.
+
+[12] J. P. Araujo, Y. Ze, P. Xu, J. Wu, and C. K. Liu, “Retargeting Matters: General Motion Retargeting for Humanoid Motion Tracking,” arXiv:2510.02252, 2025.
+
+[13] Z. Luo, Y. Yuan, T. Wang, C. Li, S. Chen, F. Castañeda, Z.-A. Cao, J. Li, D. Minor, Q. Ben, X. Da, R. Ding, C. Hogg, L. Song, E. Lim, E. Jeong, T. He, H. Xue, W. Xiao, Z. Wang, S. Yuen, J. Kautz, Y. Chang, U. Iqbal, L. Fan, and Y. Zhu, “SONIC: Supersizing Motion Tracking for Natural Humanoid Whole-Body Control,” arXiv:2511.07820, 2025.
+
+[14] S. Kareer, D. Patel, R. Punamiya, P. Mathur, S. Cheng, C. Wang, J. Hofman, and D. Xu, “EgoMimic: Scaling Imitation Learning via Egocentric Video,” arXiv:2410.24221, 2024.
+
+[15] R. Hoque, P. Huang, D. J. Yoon, M. Sivapurapu, and J. Zhang, “EgoDex: Learning Dexterous Manipulation from Large-Scale Egocentric Video,” arXiv:2505.11709, 2025.
+
+[16] R. Zheng, D. Niu, Y. Xie, J. Wang, M. Xu, Y. Jiang, F. Castañeda, F. Hu, Y. L. Tan, L. Fu, T. Darrell, F. Huang, Y. Zhu, D. Xu, and L. Fan, “EgoScale: Scaling Dexterous Manipulation with Diverse Egocentric Human Data,” arXiv:2602.16710, 2026.
+
+[17] B. Paliwal, H. Etukuru, W. Liang, P. Abbeel, N. M. M. Shafiullah, and J. Malik, “Do as I Do: Dexterous Manipulation Data from Everyday Human Videos,” arXiv:2606.19333, 2026.
+
+[18] W. Ye, F. Liu, Z. Ding, Y. Gao, O. Rybkin, and P. Abbeel, “Video2Policy: Scaling up Manipulation Tasks in Simulation through Internet Videos,” arXiv:2502.09886, 2025.
+
+[19] Y. Han, J. Qiu, L. Bai, Z. Xiao, Z. Zeng, Y. Liu, Z. Yang, S. Jain, W. Ma, J. Fu, Y. Zheng, M. Natarajan, M. Z. Irshad, K. Shaw, M. Gombolay, Z. Kira, and H. Ravichandar, “Video2Sim2Real: Full-Stack Autonomous Dexterous Skill Acquisition from a Single Human Video,” arXiv:2606.08828, 2026.
+
+[20] Y. Zhang, Z. Gao, S. Li, L.-H. Chen, K. Liu, R. Cheng, X. Lin, J. Liu, Z. Li, J. Feng, Z. He, J. Lin, Z. Huang, Z. Liu, and H. Wang, “RoboWheel: A Data Engine from Real-World Human Demonstrations for Cross-Embodiment Robotic Learning,” arXiv:2512.02729, 2025.
+
+[21] G. Wang, K. Ren, A. Morgan, Y. Chen, H. H. Qian, P. Chanrungmaneekul, and K. Hang, “EgoInfinity: A Web-Scale 4D Hand-Object Interaction Data Engine for Any-View Robot Retargeting and Video-to-Action Robot Learning,” arXiv:2606.17385, 2026.
+
+[22] C. H. Knapp and G. C. Carter, “The generalized correlation method for estimation of time delay,” IEEE Trans. Acoust., Speech, Signal Process., 1976.
+
+[23] B. Wen, M. Trepte, J. Aribido, J. Kautz, O. Gallo, and S. Birchfield, “FoundationStereo: Zero-Shot Stereo Matching,” in CVPR, 2025.
+
+[24] J. Wang, M. Chen, N. Karaev, A. Vedaldi, C. Rupprecht, and D. Novotny, “VGGT: Visual Geometry Grounded Transformer,” in CVPR, 2025.
+
+[25] J. Edstedt, D. Nordström, Y. Zhang, G. Bökman, J. Astermark, V. Larsson, A. Heyden, F. Kahl, M. Wadenbäck, and M. Felsberg, “RoMa v2: Harder Better Faster Denser Feature Matching,” arXiv:2511.15706, 2025.
+
+[26] Y. Zhou, C. Barnes, J. Lu, J. Yang, and H. Li, “On the Continuity of Rotation Representations in Neural Networks,” in CVPR, 2019.
+
+[27] H. Cuevas Velasquez, A. Yiannakidis, S. Shin, G. Becherini, M. Höschle, J. Tesch, T. Obersat, T. Alexiadis, E. Halilaj, and M. J. Black, “MAMMA: Markerless Accurate Multi-person Motion Acquisition,” in CVPR, 2026.
+
+[28] Y. Xu, J. Zhang, Q. Zhang, and D. Tao, “ViTPose: Simple vision transformer baselines for human pose estimation,” NeurIPS, vol. 35, 2022.
+
+[29] G. Tevet, S. Raab, B. Gordon, Y. Shafir, D. Cohen-Or, and A. H. Bermano, “Human Motion Difusion Model,” in ICLR, 2023.
+
+[30] N. Mahmood, N. Ghorbani, N. F. Troje, G. Pons-Moll, and M. J. Black, “AMASS: Archive of Motion Capture As Surface Shapes,” in ICCV, 2019.
+
+[31] J. Ho, A. Jain, and P. Abbeel, “Denoising Difusion Probabilistic Models,” in NeurIPS, 2020.
+
+[32] J. Song, Q. Zhang, H. Yin, M. Mardani, M.-Y. Liu, J. Kautz, Y. Chen, and A. Vahdat, “Loss-Guided Difusion Models for Plug-and-Play Controllable Generation,” in ICML, 2023.
+
+[33] D. P. Kingma and J. Ba, “Adam: A Method for Stochastic Optimization,” in ICLR, 2015.
+
+[34] B. Toussaint, D. Thomas, and J.-S. Franco, “ProbeSDF: Light Field Probes For Neural Surface Reconstruction,” in CVPR, 2025.
+
+[35] B. Wen, W. Yang, J. Kautz, and S. Birchfield, “FoundationPose: Unified 6D Pose Estimation and Tracking of Novel Objects,” in CVPR, 2024.
+
+[36] N. Carion, L. Gustafson, Y.-T. Hu, S. Debnath, R. Hu, D. Suris, C. Ryali, K. V. Alwala, H. Khedr, A. Huang, J. Lei, T. Ma, B. Guo, A. Kalla, M. Marks, J. Greer, M. Wang, P. Sun, R. Rädle, T. Afouras, E. Mavroudi, K. Xu, T.-H. Wu, Y. Zhou, L. Momeni, R. Hazra, S. Ding, S. Vaze, F. Porcher, F. Li, S. Li, A. Kamath, H. K. Cheng, P. Dollár, N. Ravi, K. Saenko, P. Zhang, and C. Feichtenhofer, “SAM 3: Segment Anything with Concepts,” arXiv:2511.16719, 2025.
+
+[37] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal Policy Optimization Algorithms,” arXiv:1707.06347, 2017.
+
+[38] E. S. L. Ho, T. Komura, and C.-L. Tai, “Spatial Relationship Preserving Character Motion Adaptation,” ACM TOG, 2010.
+
+[39] B. Sundaralingam, S. K. S. Hari, A. Fishman, C. Garrett, K. Van Wyk, V. Blukis, A. Millane, H. Oleynikova, A. Handa, F. Ramos, N. Ratlif, and D. Fox, “cuRobo: Parallelized Collision-Free Minimum-Jerk Robot Motion Generation,” arXiv:2310.17274, 2023.
+
+[40] J. L. Schönberger and J.-M. Frahm, “Structure-from-motion revisited,” in Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR), 2016, pp. 4104–4113.
+
+[41] V. Leroy, Y. Cabon, and J. Revaud, “Grounding image matching in 3D with MASt3R,” in European Conference on Computer Vision (ECCV), 2024, pp. 71–91.
+
+[42] E. Olson, “AprilTag: A robust and flexible visual fiducial system,” in ICRA, 2011.
+
+[43] X. Yang, D. Kukreja, D. Pinkus, A. Sagar, T. Fan, J. Park, S. Shin, J. Cao, J. Liu, N. Ugrinovic, M. Feiszli, J. Malik, P. Dollar, and K. Kitani, “SAM 3D Body: Robust Full-Body Human Mesh Recovery,” arXiv:2602.15989, 2026.
+
+[44] Z. Shen, H. Pi, Y. Xia, Z. Cen, S. Peng, Z. Hu, H. Bao, R. Hu, and X. Zhou, “World-Grounded Human Motion Recovery via Gravity-View Coordinates,” in SIGGRAPH Asia, 2024.
+
+[45] C.-H. P. Huang, H. Yi, M. Höschle, M. Safroshkin, T. Alexiadis, S. Polikovsky, D. Scharstein, and M. J. Black, “Capturing and Inferring Dense Full-Body Human-Scene Contact,” in CVPR, 2022.
+
+[46] M. Loper, N. Mahmood, J. Romero, G. Pons-Moll, and M. J. Black, “SMPL: A Skinned Multi-Person Linear Model,” ACM TOG, 2015.
+
+[47] S. Xu, H. Y. Ling, Y.-X. Wang, and L.-Y. Gui, “InterMimic: Towards Universal Whole-Body Control for Physics-Based Human-Object Interactions,” in CVPR, 2025.
+
+[48] S. Xu, Y.-W. Chao, L. Bian, A. Mousavian, Y.-X. Wang, L.-Y. Gui, and W. Yang, “Dexplore: Scalable Neural Control for Dexterous Manipulation from Reference-Scoped Exploration,” arXiv:2509.09671, 2025.
+
+[49] K. Li, P. Li, T. Liu, Y. Li, and S. Huang, “ManipTrans: Eficient Dexterous Bimanual Manipulation Transfer via Residual Learning,” in CVPR, 2025.
+
+[50] O. Taheri, N. Ghorbani, M. J. Black, and D. Tzionas, “GRAB: A Dataset of Whole-Body Human Grasping of Objects,” in ECCV, 2020.
+
+[51] Physical Intelligence, K. Black, N. Brown, J. Darpinian, K. Dhabalia, D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai, M. Y. Galliker, D. Ghosh, L. Groom, K. Hausman, B. Ichter, S. Jakubczak, T. Jones, L. Ke, D. LeBlanc, S. Levine, A. Li-Bell, M. Mothukuri, S. Nair, K. Pertsch, A. Z. Ren, L. X. Shi, L. Smith, J. T. Springenberg, K. Stachowicz, J. Tanner, Q. Vuong, H. Walke, A. Walling, H. Wang, L. Yu, and U. Zhilinsky, “π<sub>0.5</sub>: a vision-language-action model with open-world generalization,” arXiv preprint arXiv:2504.16054, 2025.

@@ -1,0 +1,396 @@
+# From Dive to Rise: Motion-Driven Humanoid Goalkeeping with Diving Saves and Whole-Body Recovery
+
+Shihe Zhou<sup>1\*</sup> Yichao Zhong<sup>2\*</sup> Haoguang Mai<sup>2</sup> Zhiqiang Zhang<sup>3</sup> Hongyang Li<sup>2</sup> Zhenjie Yang<sup>2†</sup>
+
+<sup>1</sup> Tsinghua University <sup>2</sup> The University of Hong Kong <sup>3</sup> Booster Robotics
+
+Equal contribution <sup>†</sup> Corresponding author
+
+Contact: zhoush23@mails.tsinghua.edu.cn, yichao.zhong@connect.hku.hk, yangzj@hku.hk [ Project Page ] [ Code ] [ Interactive Demo ]
+
+![](images/fe4174bb03c5ad2c3e6db822d41397819efd7fe4928b9ee091adc69ac841df01.jpg)  
+Figure 1. One live shot on the real Booster K1, from the dive to standing again. The ball is thrown by hand and tracked only by a LiDAR behind the goal; all policies run on the robot. (a) Stroboscopic composite of the save from a fixed camera: ready stance (1), touching the high ball (2), landing (3); the ball comes in from the top and is deflected to the side. (b) The same robot then gets up with the sensor-only get-up policy and stands again. � is the time since the robot started to move.
+
+## Abstract
+
+Humanoid goalkeeping needs fast ball prediction, dynamic whole-body saves that may end on the ground, and a way back up for the next shot. We present a goalkeeping system for the Booster K1 humanoid that dives for hand-thrown balls, gets up after the dive, and hands over to walking, without motion capture and without a camera in the loop. A LiDAR behind the goal tracks the ball and three markers on the robot. A ballistic $\chi ^ { 2 }$ test finds the moment the ball leaves the thrower’s hand, and only then does a Kalman filter predict where and when the ball will cross the save plane; this avoids the metre-level errors caused by the in-hand acceleration. The save policy is trained with PPO in simulation on shots over the whole goal, uses an adversarial motion prior built from human goalkeeper dives, and sees only the IMU, its joints and the predicted crossing point. Replaying real commands in simulation showed that the real arms reach their targets 40–100 ms later than in simulation; fine-tuning with randomized action delay, arm inertia, arm friction and PD gains reduces the goals conceded in a simulator calibrated to this lag from 21–25 to 0–1 per 200 shots. The get-up policy is a sensor-only DAgger student of a privileged world-model tracking teacher that follows six human get-up clips; motion matching selects the clip and the start frame from any post-dive pose. Through the deployed program in simulation, the robot concedes one goal in 400 shots with the calibrated lag and stands up in all 60 save-and-get-up trials; on the real robot, it saves over 70% of live shots.
+
+## 1 Introduction
+
+Humanoid robot soccer requires coupled perception, prediction, locomotion, and contact-rich whole-body control in a rapidly changing environment. Among diferent soccer tasks, goalkeeping introduces several additional challenges compared with ball striking. A striker can actively choose when and how to approach the ball, whereas a goalkeeper must react to an externally initiated shot and complete an interception before the ball crosses the goal plane. The robot must therefore make decisions within a short reaction horizon, defend the whole goal area that extends beyond its upright reachable range, and execute highly dynamic and precise motions to make contact with the ball. Some of the extreme diving saves may end with falls and entails recovery. Moreover, goalkeeping is beyond just touching the ball, for a weak contact with ball is possible to slow it down but fail to prevent it from entering the goal. Overall, a practical robot goalkeeper must not only intercept and redirect the ball out of goal, but also recover from diving motions so that it can continue defending subsequent shots.
+
+Recent humanoid soccer systems have demonstrated team coordination, dribbling skills, visual end-to-end shooting, and tracking-based accurate shooting [1, 2, 3, 4]. Together, these systems exhibit strong attacking behaviors, which motivate a wider range of defensive responses like goalkeeping. Existing goalkeeping studies have investigated protected falling for humanoids [5], learned diving interception for quadrupeds [6], and position-conditioned control for humanoid goalkeepers [7]. However, existing humanoid goalkeeping systems mainly rely on conservative standing, stepping, or reaching motions and are commonly deployed using external motion capture or privileged states. The integration of onboard ball perception, diving interception of shots directed toward the outer regions of the goal, and post-impact recovery on a humanoid robot remains underexplored.
+
+We therefore present a goalkeeping system on the Booster K1 humanoid robot. Extending an upright goalkeeper with diving is nontrivial because interception and recovery form one continuous transition. First, diving save rewards falling down, which conflicts with default body height rewards used in standing saves. Second, a dive does not end in a fixed recovery pose: the recovery policy has to be versatile across varied initial body positions after diving saves. Third, the dive has to start from a prediction made while the ball is still several metres away, so errors in the ball prediction and delays in the actuators directly decide whether the hand meets the ball.
+
+We address these coupled dificulties with a save policy that is allowed to fall, followed by a recovery policy that brings the robot back to standing. A LiDAR behind the goal, a ballistic release test, and a three-dimensional Kalman filter [8] together estimate where and when the ball will cross the save plane; filtering starts only after the ball has left the thrower’s hand, because the in-hand acceleration would otherwise corrupt the prediction. The save policy receives this prediction together with proprioception and uses an adversarial motion prior learned from human goalkeeper dives to generate jumps and dives while permitting intentional falling. Open-loop replay of real saves showed that the real arms reach their targets 40–100 ms later than in simulation, so the policy is fine-tuned with randomized actuation parameters that cover this lag. When the robot has come to rest after a dive, the recovery policy takes over control. It is distilled from a privileged teacher that tracks six human get-up motions, is trained from fallen states produced by the save policy, including poses collected on the real robot, and is started by motion matching from the current pose, which reduces the deployment distribution gap. A shot counts as saved when the ball, still in front of the robot and close to its trunk or hands, is stopped or deflected.
+
+We evaluate ball prediction on real throws, goalkeeping performance in simulation, and the complete system on the physical robot. In real-robot experiments, the release is detected a median of 100 ms after the first free-flight measurement, about 0.6 s before the ball reaches the save plane, which leaves well under one second for prediction and motion execution. In a simulator calibrated to the measured arm lag, fine-tuning reduces the goals conceded from 21–25 to 0–1 per 200 shots. On the real robot, the system saves over 70% of live hand-thrown shots without external motion capture and stood up again after diving saves.
+
+Our contributions are summarized as follows:
+
+• We develop a goalkeeping controller with recoverable diving: a single save policy that sees only the
+
+IMU, its joints, and the predicted save-plane crossing, trained with a human-goalkeeper motion prior and a jump-first curriculum, and fine-tuned against the arm lag identified by open-loop replay of real saves. In a simulator calibrated to this lag, it reduces the goals conceded from 21–25 to 0–1 per 200 shots.
+
+• We implement a humanoid goalkeeping pipeline which integrates LiDAR ball sensing with release detection, save-plane trajectory prediction, LiDAR marker-based robot localization, diving interception, post-fall recovery, and hand-over to walking without external motion capture; all policies run on the robot’s onboard computer.
+
+• We train recovery from varied post-dive body poses by distilling a privileged motion-tracking teacher into a sensor-only student with real-robot data augmentation, started by motion matching. In simulation from lying poses recorded on the real robot, it stands up at foot frictions of 0.8–1.5, where a reference-free policy gets stuck.
+
+## 2 Related Work
+
+## 2.1 Dynamic Robot Soccer and Goalkeeping
+
+Robot soccer spans bipedal play and striking [1, 2, 3, 4, 9], quadruped team play [10], humanoid table-tennis doubles with safe team coordination [11], and goalkeeping methods for protected falls, dynamic diving, and position-conditioned interception [5, 6, 7]. Their perception ranges from motion-capture state [1], external RGB-D tracking and stereo trajectory prediction [6, 12], to onboard egocentric vision [7, 9, 13] and LiDAR-based ball detection [10]. Our system uses a LiDAR behind the goal to track aerial balls and the robot itself in a fixed field frame, starts filtering only after a ballistic test detects the release from the thrower’s hand, feeds the predicted save-plane crossing directly to a single save policy, and activates a learned get-up policy after the dive.
+
+## 2.2 Motion Priors
+
+Example-guided control and AMP use motion references to encourage plausible behaviors [14, 15, 16, 17]. Position-conditioned motion priors further associate reference behaviors with goalkeeper target regions [7].
+
+## 2.3 Fall Recovery
+
+Learning-based recovery research spans low-damage falling [18], key-state initialization across biped and quadruped morphologies [19], two-phase curricula for real-world humanoid getting-up [20], multistage curricula [21], and state-dependent motion priors [22]. FR-Net [23] addresses quadrupedal recovery on challenging terrain through mass-contact prediction; broader humanoid recovery strategies are reviewed in [24]. Our get-up policy instead tracks human get-up motions, is distilled into a sensor-only student, and is trained from fallen states produced by the save policy itself, including poses recorded on the physical robot.
+
+## 2.4 Sim-to-Real Transfer and Policy Distillation
+
+Domain randomization of visual and dynamics parameters [25, 26] and learned actuator models [27] are standard tools for closing the actuation gap; ASAP [17] learns a residual correction from real data. We instead identify the gap by replaying real commands open loop and randomize exactly the parameters that the replay points to. Privileged teachers distilled with DAgger [28] are common when the best policy needs state that the robot cannot measure; our teacher is a world-model-based motion tracker [29].
+
+## 3 Method
+
+![](images/52cc6dc0029ed46b32842bc3de124c60e7cf4d08e455effc9f20c5ab22406fd2.jpg)  
+Figure 2. System overview. Save policy (top): an actor–critic trained with PPO and an adversarial motion prior (AMP) from human goalkeeper dives. The actor sees proprioception and the predicted ball crossing; the critic also sees the true ball state. Training runs in stages: ① learn to jump on high balls, ② cover the whole goal, and ③ fine-tune with actuator randomization (bottom right). Get-up policy (middle): a SuperMimic teacher tracks six human get-up clips with privileged state and is distilled with DAgger into a student that uses only IMU, joint and action history; its start states include falls produced by the save policy. On the robot, motion matching picks the clip frame closest to the settled pose, and the student tracks the clip from there. Deployment (bottom): the LiDAR behind the goal localizes the robot from three markers and predicts where the ball crosses the save plane; open-loop replay of real logs shows that the arms lag by 40–100 ms, which sets the randomization ranges of stage ③.
+
+## 3.1 Overview
+
+Figure 2 summarizes the system. It has three learned or estimated components and one program that sequences them on the robot: (i) ball prediction and robot localization from a LiDAR behind the goal (Sec. 3.2); (ii) a save policy that maps the predicted crossing point and proprioception to joint targets, trained in simulation and fine-tuned against the actuation lag of the real robot (Secs. 3.3–3.4); (iii) a get-up policy distilled from a privileged motion-tracking teacher (Sec. 3.5); and (iv) an on-robot program that fires the save, waits for the robot to settle, starts the get-up and hands over to walking (Sec. 3.6). All policies run on the robot’s own CPU at 50 Hz; the LiDAR PC only sends raw ball centres and the robot pose.
+
+Frames. All quantities are expressed in a field frame whose origin is the home spot on the floor (between the robot’s feet), with +� towards the thrower, +� to the robot’s left and +� up. The goal is 2.8 × 1.4 m, its line is at � = −0.6 m, and the save plane is $x _ { p } = 0 . 1$ m, 10 cm in front of the robot’s trunk. When the robot pose is used, the save plane moves with the robot $( x _ { p } = x _ { r } + 0 . 1 \mathrm { m } )$ .
+
+## 3.2 Ball Prediction and Robot Localization
+
+LiDAR detection. A Hesai JT128 LiDAR spinning at 20 Hz stands behind the goal line on the goal axis, about 1.8 m above the floor, so that it sees the whole flight from the thrower’s hand to the save plane and the robot from above. The ball (radius 0.115 m) is covered with retro-reflective material. On the LiDAR PC, points with reflectivity ≥ 120 inside the workspace are clustered (tolerance 8 cm); clusters with at least two points and an extent below 0.35 m are ball candidates. Because the LiDAR sees only the near surface, the ball centre is the mean of the cluster points shifted 0.10 m outward along the viewing ray. If several candidates exist, the one closest to a two-point extrapolation of the previous detections is kept. The raw centre and the scan time stamp are sent to the robot over UDP; nothing is filtered on the PC.
+
+Release detection. While the ball is still in the thrower’s hand it accelerates strongly, and a filter that is initialized on these points can be of by metres at the goal. We therefore start filtering only once the ball is in free flight. Over the newest $n \geq 4$ detections $\left( t _ { i } , \mathbf { p } _ { i } \right)$ spanning at least 0.12 s, we fit the initial position and velocity of a ballistic trajectory with known gravity g by least squares,
+
+$$
+\chi^ {2} = \sum_ {i = 1} ^ {n} \frac {\left\| \mathbf {p} _ {i} - \mathbf {p} _ {0} - \mathbf {v} _ {0} (t _ {i} - t _ {0}) - \frac {1}{2} \mathbf {g} (t _ {i} - t _ {0}) ^ {2} \right\| ^ {2}}{\sigma^ {2}}, \quad \sigma = 3 \mathrm{cm},\tag{1}
+$$
+
+and declare a release when $\chi ^ { 2 } \leq d + 3 \sqrt { 2 d }$ with $d = 3 ( n - 2 )$ degrees of freedom, the ball moves towards the goal faster than 1.5 m/s, is more than 1 m in front of the robot, and would reach the save plane within 2.5 s. The window is then extended backwards (up to 12 points) while the fit stays consistent, and the oldest point is dropped as a guard against a last in-hand sample.
+
+Kalman filter and crossing point. A six-state Kalman filter [8] with a constant-velocity-plus-gravity model is initialized from the least-squares mean and four times its covariance. A normalized innovation squared above 16.3 marks an outlier; two in a row mark a manoeuvre (a bounce or a deflection) and restart the release search. At every 50 Hz control tick the filter is propagated to the current time and the crossing with the save plane is predicted,
+
+$$
+t ^ {*} = \frac {x _ {p} - \hat {x}}{\hat {v} _ {x}}, \qquad y ^ {*} = \hat {y} + \hat {v} _ {y} t ^ {*}, \qquad z ^ {*} = \hat {z} + \hat {v} _ {z} t ^ {*} - \frac {1}{2} g t ^ {* 2},\tag{2}
+$$
+
+with standard deviations $( \sigma _ { y } , \sigma _ { z } , \sigma _ { t } )$ obtained by propagating the filter covariance through the Jacobian of (2). The crossing point is expressed in the robot’s trunk frame, which is obtained by integrating the IMU from the known home pose at the moment the save starts; the same dead reckoning, with the same bias and noise model, is simulated in training.
+
+Robot localization. A misplaced robot was the largest unknown when early real saves were missed, so the same LiDAR also localizes the robot. Three retro-reflective markers (top of the head and both shoulders) are matched to a template with a 2-D Kabsch fit over all assignments of the bright candidates, accepted when the RMS residual is below 3 cm. The robot takes the median pose over 2 s and locks it once the position and heading are steady (standard deviation $\leq 2 \mathrm { c m } \mathrm { a n d } \leq 2 ^ { \circ } )$ . The locked pose sets the anchor of the IMU dead reckoning and moves the save plane and the release gates with the robot.
+
+## 3.3 Save Policy
+
+Simulation and shots. We train in mjlab [30] (MuJoCo Warp [31]) with 4096 parallel environments, a 5 ms physics step and a 50 Hz policy. Each episode starts in the ready pose. A ball (radius 0.11 m, 0.43 kg) is launched from $x \in [ 3 , 5 ] \mathrm { m } , | y | \leq 1 . 3 \mathrm { m } , z \in [ 0 . 2 5 , 1 . 0 5 ]$ m on a ballistic trajectory without drag that crosses the save plane at a target with $| y | \leq 1 . 3 5$ m and $z \in [ 0 . 2 5 , 1 . 3 0 ] \mathrm { m } ;$ half of the shots have a flight time of 0.65–0.85 s and half 0.65–1.5 s. With probability 0.6 the shot is delayed by 0.3–2.0 s, during which the robot is held in the ready pose and the ball terms of the observation are zero, as on the real robot before a throw.
+
+Observation. The actor sees only quantities that exist on the robot (Table 1). The ball enters only through the Kalman crossing point $( y ^ { * } , z ^ { * } , t ^ { * } )$ and its uncertainty; the policy never sees the true ball state. In training, each ball measurement is the true position plus Gaussian noise whose standard deviation shrinks from 0.25 m far away to 0.02 m near the plane, $\sigma _ { m } = 0 . 0 2 + 0 . 2 3 \operatorname* { m i n } ( t / 0 . 8 5 , 1 )$ m with � the remaining flight time, and the same filter and IMU dead reckoning (with per-episode accelerometer and gyroscope bias) as on the robot produce the observation. The critic instead receives the true ball position and velocity in the trunk frame.
+
+Action and policy. The action $\mathbf { a } \in \mathbb { R } ^ { 2 2 }$ sets joint position targets $\mathbf { q } ^ { \star } = \mathbf { q } _ { 0 } + \mathbf { s } \odot \mathbf { a }$ with $s _ { j } = 0 . 2 5 \tau _ { \mathrm { m a x } , j } / k _ { p , j } ,$ tracked by PD controllers whose gains follow from the reflected rotor inertia (natural frequency 4 Hz for the legs, 10 Hz for the arms and head; arm $k _ { p } \approx 3 . 9 5 \mathrm { N }$ m/rad) and a torque–speed motor limit. The actor has two experts, one per side, each an MLP $7 8 0 \to 5 1 2 \to 2 5 6 \to 1 2 8 \to 2 2$ ; the expert is selected by the sign of $y ^ { * }$ , and a small learned router adds a residual mixture while a ball is in flight. The critic is an MLP of the same size.
+
+Table 1. Actor observation of the save policy (per frame; 10 frames are stacked, 780 inputs). Noise is uniform and additive, as in training.
+
+<table><tr><td>Term</td><td>Meaning</td><td>Dim.</td><td>Noise</td></tr><tr><td> $\omega_b$ </td><td>trunk angular velocity (IMU)</td><td>3</td><td>±0.05</td></tr><tr><td> $\mathbf{g}_b$ </td><td>gravity direction in the trunk frame</td><td>3</td><td>±0.05</td></tr><tr><td> $\mathbf{q} - \mathbf{q}_0$ </td><td>joint positions relative to the ready pose</td><td>22</td><td>±0.01</td></tr><tr><td> $\dot{\mathbf{q}}$ </td><td>joint velocities</td><td>22</td><td>±0.075</td></tr><tr><td> $\mathbf{a}_{t-1}$ </td><td>previous action</td><td>22</td><td>-</td></tr><tr><td> $(\sigma_y, \sigma_z, \sigma_t)$ </td><td>Kalman uncertainty of the crossing, scaled by (0.3, 0.3, 0.2)</td><td>3</td><td>-</td></tr><tr><td> $(y^*, z^*, t^*)$ </td><td>predicted save-plane crossing in the trunk frame</td><td>3</td><td>-</td></tr></table>
+
+Save criterion and rewards. A shot is counted as saved when the ball, still in front of the robot $( x > 0 )$ and within 0.38 m of the trunk or a hand, is either stopped $( \nu _ { x } \ge - 0 . 3 \mathrm { m / s } )$ or deflected $( \nu _ { x }$ increased by more than 2 m/s). The reward (full list in Table S1 of the supplement) has five groups: (i) a one-time save reward of +500; (ii) dive shaping: lateral trunk travel towards the shot, hand reach to the crossing point, arm extension and hand span, a pre-dive side shift, and a jump-height reward that is paid only for high balls $( z \ge 0 . 8 \mathrm { m } )$ ; (iii) style: the AMP reward and a ready-pose term before the shot; (iv) landing: penalties on stif knees, vertical impact speed and peak support force at the first landing; and (v) regularizers on foot lift, excess lateral travel, tilt, foot slip, joint limits, action rate, joint velocity and acceleration, torque, power and hand acceleration. Falling is not penalized: an episode ends 0.9 s after the shot is decided, when the trunk drops below 0.32 m, or when the robot tips over before the shot is decided.
+
+Motion prior from human goalkeepers. An AMP discriminator [15] sees the positions of the 20 body joints over six frames at a stride of two (a 0.2 s window, 120 inputs) and is trained with a least-squares GAN loss and a gradient penalty; it does not see the ball. Its reward, 20 sigmoid(2�), is added to the task reward and weighted by the phase of the shot. The reference library has 49 clips retargeted to K1 by whole-trajectory inverse kinematics with foot-contact and self-collision terms: 23 penalty dives of real goalkeepers reconstructed in 3D (FAPESP data [32]), 6 dives and jumps reconstructed from goalkeeper videos with GVHMR [33], 19 sideways stepping, crouching and stopping clips from 100STYLE [34], and one cross-over step from LAFAN1 [35], sampled with weights 0.4/0.3/0.25/0.05, played at 1.0, 1.25 and 1.5× speed, and mirrored. Curriculum. Training from scratch on the full range of heights never learns to jump (Sec. 4.3). We therefore train in two stages with PPO [36] (64 × 4096 samples per iteration). Stage 1 (iterations 0–9000) teaches jumping: ball heights start in a 0.88–1.03 m band that moves up by 5 cm, and the lateral range widens from 0.9 m to 1.35 m, each time both sides save at least 40% of the shots; smoothness and arm terms are ramped in between iterations 4000 and 6000 and the AMP reward between 7000 and 8000. Stage 2 (9000–13000) switches to the full height range 0.25–1.30 m, pays the jump reward only for high balls and turns on the foot-lift penalty. The whole run takes about 10 h on one GPU.
+
+## 3.4 Sim-to-Real Fine-Tuning against Actuation Lag
+
+On the real robot, the arm swing of the save looked smaller than in simulation. Closed-loop logs cannot be compared directly, because every save reacts to a diferent throw. We therefore replay real saves open loop: MuJoCo starts from the real joint configuration at the first save tick and receives the logged joint targets and PD gains for 0.4 s, and the simulated joint trajectories are compared with the real ones under the same commands. The lag of a joint is the time shift that best aligns the two trajectories. Over four real saves, the legs lag by about one control step (20 ms, the common command latency), whereas the arms lag by 40–100 ms (Fig. 5): the arm swing is not smaller, it arrives late, and with about 0.75 s between throw and crossing this is enough to miss the ball. A grid search over command delay, arm rotor inertia and arm friction gives a best fit of one step of delay, a ten times larger arm armature (0.01 instead of 0.001 kg m<sup>2</sup>) and 0.2 N m of arm friction, which lowers the RMS arm error from 0.117 to 0.043 rad. We use this fit as a calibrated simulator for evaluation.
+
+The original policy was trained without any randomization, and in the calibrated simulator it concedes four to twenty times more goals (Sec. 4.3). We fine-tune it with randomization of exactly the parameters the replay points to: a per-episode action delay of 0, 1 or 2 steps, an arm armature in [0.001, 0.025], an arm friction in [0, 0.35] N m, and all PD gains scaled by [0.85, 1.15] per joint. Observation and action are unchanged, so the final checkpoint warm-starts the fine-tune directly; the shot distribution is the endpoint of the curriculum, and the AMP discriminator restarts. The delay is implemented in the action term, so nothing changes on the robot. We also tried raising the arm gains on the robot together with the same randomization; it was not better, so the deployed policy keeps the nominal gains.
+
+## 3.5 Get-Up Policy
+
+Our earlier reference-free get-up policies, including a quasi-static one, learned to stand up with the feet wide apart and then slide them together. This works at the simulated foot friction of 0.8, but on the real floor the robot got stuck in the straddle. Following human get-up motions avoids this strategy.
+
+Reference clips. We use six get-up clips from the BONES-SEED motion-capture dataset [37], four starting prone and two supine (about 50 s in total). They are retargeted to K1 with GMR [38] with a per-frame contact refinement, re-grounded on our robot model and resampled to 50 Hz.
+
+Privileged teacher. The teacher is trained with the oficial SuperMimic code [29] on our robot model. SuperMimic learns a diferentiable world model of the robot (an MLP that predicts base and joint accelerations, which are integrated analytically) and trains the actor by back-propagating the tracking return through the world model. The actor observes privileged state (trunk height, gravity direction, base linear and angular velocity, joint positions and velocities) and a goal made of ten future reference frames at a stride of five (about 0.9 s ahead). Tracking rewards are Gaussian kernels on the anchor and body poses and velocities; an episode ends when the trunk height deviates by more than 0.25 m or the gravity direction by more than 0.8 from the reference. Training takes 55k environment steps with 4096 environments (1 h 55 min on one RTX 4090).
+
+Sensor-only student. The teacher needs trunk height and linear velocity, which the robot does not measure (integrating the IMU drifted on real logs). We distil it with DAgger [28] into a student whose input is a ten-frame history of IMU gravity direction, gyroscope, joint positions and velocities and previous action, plus the teacher’s goal with the reference heading re-aligned to the robot’s yaw (1220 inputs, MLP 1024 → 512 → 256). Rollouts are driven by the teacher with probability $\beta ,$ which decays linearly from 1 to 0 over the first 200 iterations, and the student regresses the teacher’s action on the aggregated data. The start states matter: 40% come from a bank of 3980 fallen states recorded after saves (3970 from running the deployed save program in simulation, 10 from the real robot), 10% from random drops, and 50% from the clips; bank and drop states are matched to the reference and placed onto the matched frame. The student also sees wider randomization than the teacher: foot friction 0.3–1.6, link masses ±15%, a trunk payload up to 1.5 kg, PD gains ±20%, joint friction, encoder bias, IMU bias, and with probability 0.5 each a one-step action delay and one-step-old joint readings.
+
+Clip selection by motion matching. After a fall, the robot is first damped $( k _ { p } = 0 )$ ) until it is still. Then the clip and frame $f$ that best match the current pose are selected [39],
+
+$$
+f ^ {\star} = \arg \min _ {f \in \mathcal {F}} 3 \left\| \mathbf {g} _ {b} - \mathbf {g} _ {\mathrm{ref}} (f) \right\| ^ {2} + \frac {1}{2 2} \left\| \mathbf {q} - \mathbf {q} _ {\mathrm{ref}} (f) \right\| ^ {2},\tag{3}
+$$
+
+where $\mathcal { F }$ contains the reference frames with the trunk below 0.25 m and at least 50 frames before the end of the clip. The reference then advances by one frame per control tick, and the goal is re-aligned to the robot’s current heading at every step, so the get-up does not depend on where the dive ended.
+
+## 3.6 On-Robot Program
+
+The robot runs one program with the states stand, save, hold, settle and get- $\cdot u p .$ . While waiting, the robot holds a PD stance with the vendor’s gains. The save fires at the first release event, without a timer relative to the predicted arrival, and ends 0.6 s after the predicted crossing once the robot has been still for 0.4 s (at most 3 s). If the robot is still upright it holds its pose; otherwise it settles for at least 1 s until it is still, checks that the IMU attitude agrees with the accelerometer, selects a clip and gets up. A lost reference (gravity direction more than 0.8 away from the reference for 10 steps), a 12 s timeout or a fall while standing restarts the settle phase, up to three attempts. Once the robot is upright and still, control is handed to the vendor walking mode. Any fall while waiting, a stale robot state (older than 0.1 s) or an exit switches to joint damping. The same program also runs against a MuJoCo backend; all deployment-path simulation results below use it with the exported ONNX policies.
+
+## 4 Experiments
+
+We evaluate ball prediction on real throws, the save policy in simulation (in the training environment and through the deployed program, with and without the calibrated arm lag), the get-up policy, and the complete system on the real robot.
+
+## 4.1 Setup
+
+Hardware. A Booster K1 (22 DoF) with stock firmware runs the program and all policies on its onboard CPU. The JT128 LiDAR is connected to an x86 PC without GPU. The goal has the training size (2.8 × 1.4 m); a person throws a size-5 ball by hand from 3–4 m in front of the robot.
+
+## Evaluation protocols.
+
+• Training-environment grid: nominal actuators, Kalman and IMU noise on; targets $y \in \{ 0 , \pm 0 . 7 , \pm 1 . 3 \}$ m $\times z \in \{ 0 . 3 , 0 . 6 , 0 . 9 , 1 . 1 , 1 . 3 \}$ m, three flight-time bands (0.65–0.85, 0.9–1.1, 1.1–1.4 s), 8 shots per point and band (600 shots per policy).
+
+• Deployment-path simulation: the exported ONNX policy inside the robot program in MuJoCo, either nominal or calibrated to the measured arm lag (arm armature 0.01, arm friction 0.2 N m, one step of delay). Two seeds, each with 200 shots in the efective region $( | y | \leq 1 . 3$ m for $z \le 0 . 9$ m and $| y | \leq 0 . 7$ m for $z \leq 1$ .1 m; half of them fast) and 500 shots from a wider distribution (start � 2.5–6 m, flight 0.55–1.8 s, targets $| y | \le 1 . 5 \mathrm { m } , z 0 . 1 5 \mathrm { - } 1 . 4 5 \mathrm { m } )$
+
+• Real robot: live hand throws with the full chain; the logged LiDAR data are also replayed ofline through the on-robot ball pipeline.
+
+## Metrics.
+
+• Save rate (↑): fraction of shots saved by the criterion of Sec. 3.3 (ball stopped or deflected in front of the robot, within 0.38 m of the trunk or a hand).
+
+• Goal rate (↓): fraction of shots in which the ball crosses the goal line inside the goal, i.e. the shots that are conceded. The remaining shots are blocked (stopped without a save event) or wide.
+
+• High-ball save rate (↑): save rate for targets at <sub>�</sub> ≥ 1.1 m in the training grid.
+
+• Crossing error (↓): 2-D distance between the predicted and the measured save-plane crossing at a given time before the ball reaches the plane; release delay (↓): time from the first free-flight measurement to the release detection.
+
+• Get-up success (↑): the program reports standing within at most three attempts and the trunk ends above 0.5 m with less than 15<sup>◦</sup> tilt; first-try rate (↑): success without a retry; time to stand (↓): median duration of the successful get-up attempt.
+
+## 4.2 Ball Prediction on the Real Robot
+
+We re-ran the robot’s ball pipeline deterministically on all logged real throws (22 logs, 25 throws that crossed the plane at goal height) and compared the crossing predicted at every control tick with the measured crossing, obtained from a ballistic fit of all free-flight points before the plane (Fig. 3, Table 2). The release is detected a median of 100 ms after the first free-flight point, when about 0.6 s of flight remain. The median crossing error is 8.6 cm 0.4 s before the plane and 4.5 cm 0.2 s before; the 90th percentile is dominated by a few throws that were deflected or bounced. In simulation with synthetic hand throws at 20 Hz, the release is found in 300 of 300 throws, 92 ms (median) after the true release, and the error 0.4 s before the plane is 6.4 cm; a filter that also uses the in-hand points is of by about 2 m.
+
+![](images/65befe0451f6a9482dd88dac4fdd2bb06b2b05ccf611a1a245c0ee04425d4268.jpg)
+
+![](images/c610c5be52de40a7329993988488cc836568cb20e8d802141c8bdb65ce081edc.jpg)  
+Figure 3. Ball prediction on real throws. (a) One throw seen by the LiDAR at 20 Hz: in-hand points (gray) are ignored; the prediction made at release detection (blue) already matches the free flight. (b) Crossing error versus the remaining time, for 25 real throws (thin lines), with median and 90th percentile. The measured crossings of these throws are shown in Fig. S1 of the supplement.
+
+Table 2. Ball prediction on 25 real throws (deterministic re-run of the on-robot pipeline on the logged LiDAR data).
+
+<table><tr><td>Metric</td><td>Median</td><td>90th pct.</td></tr><tr><td>Release delay (↓)</td><td>100 ms</td><td>151 ms</td></tr><tr><td>Remaining flight time at release detection</td><td>0.60 s</td><td>0.70 s</td></tr><tr><td>Crossing error 0.4 s before the plane (↓)</td><td>8.6 cm</td><td>24.3 cm</td></tr><tr><td>Crossing error 0.2 s before the plane (↓)</td><td>4.5 cm</td><td>17.6 cm</td></tr><tr><td>Crossing error 0.1 s before the plane (↓)</td><td>2.1 cm</td><td>17.3 cm</td></tr><tr><td>LiDAR rate / processing on the LiDAR PC / network</td><td colspan="2">19.9 Hz / 14.8 ms / &lt;1 ms (median)</td></tr></table>
+
+## 4.3 Save Performance in Simulation
+
+Figure 4 and Table 3 summarize the save policy.
+
+Jump stage. Training from scratch on the full height range from the start (w/o jump stage) saves low and middle balls but never learned to jump: in the training grid its high-ball save rate is 28.8%, with 5% at � = 1.3 m. W/jump stage, the same recipe reaches 62.5% on high balls and raises the overall grid save rate from 68.0% to 83.2% (Table 3). The same holds for random shots through the deployed program (Fig. 4d–f): w/o the jump stage the goal rate is 16.4% against 10.4% w/ it, and the gap opens above 1 m. The remaining misses are concentrated at the far corners above 1.1 m, which are mostly out of the robot’s reach.
+
+Actuator randomization. W/o actuator DR, the policy saves 93.2% of the efective-region shots in the nominal simulator but only 70.5% once the measured arm lag is added, and its goal rate rises from 1.5% to 11.5%; on the wide distribution the goal rate doubles (Fig. 4a). The losses are largest for far lateral targets, where the arms must swing farthest (Fig. 4c). W/ actuator DR, nominal and calibrated results coincide (96.0% saves and one goal in 400 shots, calibrated) and the training-grid performance is kept (82.0%). The fitted arm parameters lie inside the randomization range, so the calibrated result is in distribution for the fine-tuned policy and therefore optimistic. Raising the arm gains on the robot does not help further, and a continued fine-tune on wider shots ties the deployed policy in the deployment-path simulation, so neither was deployed.
+
+(a) w/o actuator DR (calibrated)  
+![](images/96c387996eb0b010c5e1652acdcf7ad3d682c2a75cd79acf342af16539a94004.jpg)  
+(d) w/o jump stage (nominal)
+
+(b) w/ actuator DR (ours, calibrated)  
+![](images/0e50ef2a9c74aa7c87acde205179d066f8b014aaed1c08d02a05f287c76c3fc4.jpg)
+
+(c) Save rate vs. lateral target  
+![](images/ec8b49892ff504452411cf6f9e96280486fa971283d81496745c95b8a3d9661a.jpg)  
+|Target lateral position y| (m)
+
+![](images/fe13e95d3f3ffc036722f04b565e0152008bf116f2dff7624a7617e2407ec8fa.jpg)  
+Target lateral position y (m)
+
+(f) Save rate vs. ball height  
+(e) w/ jump stage (nominal)  
+![](images/35b4c811c88b6bb7dc55853651e3c4e98e5bbe12eeaaecc44867356ad96a1d54.jpg)  
+Target lateral position y (m)
+
+![](images/ce9a7f412bb2634b2ecb6eaa73eb6893c8376e60a0bfca9c58ce9f7737f1d5aa.jpg)  
+Target height z (m)  
+Figure 4. Save performance in simulation. Top: deployment-path simulation with the calibrated arm lag, 1000 shots of the wide distribution per policy, (a) w/o and (b) w/ actuator randomization; green dots are saves, red crosses goals, gray dots blocked or wide shots, and the background is a smoothed save-probability field. (c) Save rate versus the lateral target, nominal (dashed) and calibrated (solid). Bottom: the same 1000 random shots in the nominal simulator, (d) w/o and (e) w/ the jump stage of the curriculum (both w/o actuator DR), and (f) save rate versus ball height for the three policies (nominal). The black frame is the 2.8 × 1.4 m goal.
+
+Table 3. Save policy results in simulation (%; no real-robot numbers in this table). Training env.: 600 grid shots per policy. Deployment-path simulation: 400 efective-region shots and 1000 wide-distribution shots per configuration (two seeds). Indented rows change one more thing on top of ours. –: not evaluated.
+
+<table><tr><td rowspan="2">Variant</td><td colspan="2">Training env.</td><td colspan="2">Effective, nominal</td><td colspan="2">Effective, calibrated</td><td colspan="2">Wide, calibrated</td></tr><tr><td>Save↑</td><td>High↑</td><td>Save↑</td><td>Goal↓</td><td>Save↑</td><td>Goal↓</td><td>Save↑</td><td>Goal↓</td></tr><tr><td>w/o jump stage</td><td>68.0</td><td>28.8</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr><tr><td>w/ jump stage, w/o actuator DR</td><td>83.2</td><td>62.5</td><td>93.2</td><td>1.5</td><td>70.5</td><td>11.5</td><td>47.0</td><td>23.7</td></tr><tr><td>w/ jump stage, w/ actuator DR (ours)</td><td>82.0</td><td>63.8</td><td>94.8</td><td>1.2</td><td>96.0</td><td>0.2</td><td>70.0</td><td>8.7</td></tr><tr><td>w/ arm gains ×2.5 on robot</td><td>-</td><td>-</td><td>-</td><td>-</td><td>95.0</td><td>1.5</td><td>-</td><td>-</td></tr><tr><td>w/ wider-shot fine-tune</td><td>-</td><td>-</td><td>96.2</td><td>0.2</td><td>96.2</td><td>0.2</td><td>70.8</td><td>9.8</td></tr></table>
+
+## 4.4 Sim-to-Real Gap
+
+Figure 5 shows the open-loop replay. In the replayed save, the nominal simulator moves the elbow several control steps earlier than the real arm, whereas the knee matches within one step; the calibrated simulator follows both (Fig. 5a, b). Over all joints of the four replayed saves, the median lag behind the nominal simulator is 40 ms for the arms and 20 ms for the legs (Fig. 5c), i.e. the arms are late by one to several control steps on top of the common command latency.
+
+![](images/07c7bd66d7418bc59b3aa4b6e4ed99ecf24806a7b060e216d46af73816c5a368.jpg)  
+Time after fire [s]
+
+![](images/a5e54b8b3a85c5c3d54033a0a6342e1a2380208a33bc1e45113e7c99963e6f72.jpg)
+
+![](images/5b338f1b39b953a9c9e52953d42db7963cd508c5f87e5351b63ce0b2345b5e80.jpg)  
+(8 joints) (6 joints)  
+Figure 5. Actuation gap. (a, b) Open-loop replay of one real save: the logged commands (gray) are fed to the nominal and the calibrated simulator; the real elbow (black) lags the nominal simulator, the knee does not. (c) Lag of every arm and leg joint behind the nominal simulator over four real saves (dots; bar: median; quantized to 20 ms control steps).
+
+## 4.5 Get-Up
+
+![](images/e620dc248dfa74fc92d12dada60ca974e1082181f198cf031d09a76abbf00973.jpg)
+
+![](images/f31b9f615ecff8dc86f895b5090caa644267a7a1b14daa218f752cc311c9b28a.jpg)  
+Figure 6. Get-up. (a) The SuperMimic teacher on the six BONES-SEED clips (columns), from lying to standing (rows, top to bottom); solid: policy, green: reference. (b) The deployed student on the real robot after a far dive, getting up from lying on its side, the weakest start case.
+
+Table 4. Get-up results. Training env.: success from the start distribution of the student; program: the deployed student inside the robot program in MuJoCo.
+
+<table><tr><td>Setting</td><td>Policy</td><td>Success↑</td><td>First try↑</td><td>Time to stand↓</td></tr><tr><td>Train. env., post-save falls, friction 1.0</td><td>teacher / student</td><td>97.5 / 97.3%</td><td>-</td><td>-</td></tr><tr><td>Train. env., post-save falls, wide DR</td><td>teacher / student</td><td>91.7 / 89.1%</td><td>-</td><td>-</td></tr><tr><td>Train. env., wide DR + one-step delays</td><td>student</td><td>82.1%</td><td>-</td><td>-</td></tr><tr><td>Program, random drops</td><td>student</td><td>97/100</td><td>78/100</td><td>7.2–7.8 s</td></tr><tr><td>Program, prone / supine starts</td><td>student</td><td>30/30 / 30/30</td><td>30/30 / 30/30</td><td>8.7 / 6.2 s</td></tr><tr><td>Program, save followed by get-up</td><td>student</td><td>60/60</td><td>59/60</td><td>6.4–7.1 s</td></tr><tr><td>Real lying poses, friction 0.8–1.5</td><td>reference-free</td><td>6/18</td><td>6/18</td><td>2.3 s</td></tr><tr><td>Real lying poses, friction 0.8–1.5</td><td>student (ours)</td><td>18/18</td><td>18/18</td><td>8.2 s</td></tr></table>
+
+The teacher tracks all six clips from their first frame without a single failure in 600 deterministic rollouts (mean body position error 2.5 cm). Table 4 summarizes the student. In the training environment it matches the teacher from post-save fallen states (97.3% vs. 97.5%) and stays close under wide randomization. Through the deployed program it stands up after 97 of 100 random drops (78 at the first try), after all prone and supine starts, and in all 60 save-and-get-up trials. To test the failure seen on the real robot, we started both policies in simulation from the six lying poses recorded after real falls (IMU attitude and joints) at foot frictions of 0.8, 1.2 and 1.5: the reference-free quasi-static policy stands up only at 0.8 and gets stuck in the straddle at 1.2 and 1.5, reproducing the real failure, whereas the tracking student stands up in all 18 cases at the first try, also with an extra step of actuation delay. It is slower (median 8.2 s against 2.3 s) because it follows the human clip to the end.
+
+![](images/c955fd67e25f8f2d5cb00ae155cecb486f12bfd648866a06f4c21d30e90650b3.jpg)  
+Figure 7. Real saves, each a stroboscopic composite of one throw from a fixed camera (robot poses about 0.2–0.4 s apart; the ball is shown at several instants). The robot dives to both sides, for high, low and far balls, and drops onto a close low ball.
+
+## 4.6 Real-Robot Experiments
+
+Protocol. Each trial is one run of the on-robot program (Sec. 3.6). The robot is placed in front of the goal, facing the thrower, and holds its PD stance while the LiDAR PC fits the three markers (Sec. 3.2). In the 16 runs with localization, the pose was locked after about 20 marker fits over 1.9 s, with a fit residual of 5 mm and a spread of the locked position and heading of 2.6 mm and 0.8<sup>◦</sup> (medians; at most 1.2 cm and 1.5<sup>◦</sup>). A person then throws one ball, and the program runs the save, the settling, the get-up and the hand-over by itself. Every run logs, at 50 Hz, the IMU, the joint positions, velocities and torques, the commanded targets and gains, the policy actions and the ball estimate, together with every raw ball centre received from the LiDAR PC and its time stamp. These logs are the data of Sec. 4.2, of the open-loop replay in Sec. 4.4 and of the comparison with simulation below.
+
+Results. With the full chain (LiDAR ball prediction, marker localization, save, get-up and hand-over), the robot saves over 70% of the live hand-thrown shots, and the dive starts less than 0.2 s after the throw. Figure 1 and Fig. 7 show saves to both sides, for high, low and far balls, and one miss. In Fig. 8 the LiDAR data of one throw are replayed through the same program in simulation: the simulated robot starts at the pose locked in the real run, with the calibrated arms of Sec. 4.4, and the logged ball centres, including the in-hand phase, are fed in at their recorded times, so that the release detection, the Kalman filter and the save fire as on the robot; the simulated ball follows the filter estimate until it is within 0.8 m of the trunk and then collides with the robot. The dive direction, the contact with the ball, the landing and the get-up agree; the most visible diference is that the real trunk tips into the dive earlier.
+
+![](images/db9e17d7e44bae4ccb71d980ec5773a30ca78a73813902d796990a6f590b5b7e.jpg)
+
+![](images/e91354a07270cfd6b4ffe3e3ede4311561847bfcf9e6fa199a7d9a8fa4b9419a.jpg)
+
+![](images/37d4ecb5b544643405aa7e765eace209f6b4d454b52e4c41fc9fcfb81b29da2d.jpg)
+
+![](images/9804d4e643a92db55642f8a1fc328f03855bc22e71419a9088265cb54838f9e1.jpg)
+
+![](images/07de4d593f94a460f5351f47709aee6d5515ce0cc3b65ecef4ea3869534a2f78.jpg)
+
+![](images/d72367a9c74e9e4f82767653f13c0d6833dc9942f3829d694addc7d28be42b65.jpg)  
+Figure 8. The same throw on the real robot and in simulation, where the logged LiDAR data of this throw are fed to the same program and policies; � is the time since the save fired. Top: frames (real above, simulation below). Bottom: (a–c) three joints and (d, e) trunk tilt and pitch, real (solid) and simulation (dashed). The joint motion matches closely through the save, the lying phase and the get-up; the largest diference is that after the dive the real trunk goes down to the ground about 1.2 s earlier (tilt above 60 at 0.9 s against 2.0 s), whereas the simulated robot first stays crouched.
+
+Failure cases and limits. (i) High balls to the far corners are mostly out of reach, in simulation (Fig. 4) as on the robot. (ii) Some balls pass beside the arm although the dive goes the right way; in replayed real throws the arm often reaches only a few centimetres into the ball. (iii) Before the shot the robot holds its stance with a plain PD controller; on soft ground it sometimes tips forward while waiting. (iv) All human clips start prone or supine, so getting up from lying on the side is the weakest case and can take a second attempt (Fig. 6b).
+
+## 5 Conclusion and Limitations
+
+We presented a humanoid goalkeeper that dives for hand-thrown balls, gets up after the dive and returns to play, driven by a LiDAR behind the goal and without motion capture. Three choices made the system work on hardware: starting the ball filter only after a ballistic release test, so that the save can fire about 0.6 s before the ball arrives with a prediction that is accurate to a few centimetres near the plane; identifying the actuation gap by open-loop replay and randomizing exactly those parameters during fine-tuning; and getting up by tracking human motions with a sensor-only student trained from the save policy’s own fallen states, instead of reference-free policies that relied on foot sliding.
+
+Limitations. The ball must be retro-reflective and in view of a fixed LiDAR, so occlusion by players and other reflective objects are not handled. The save policy sees only the predicted crossing point and cannot use the ball’s spin or late deflections. The real save rate is measured on hand throws in one indoor test area; harder and faster shots, other floors and repeated shots in a row remain to be evaluated. The waiting stance is not learned, and the get-up from lying on the side needs more reference motions.
+
+## Acknowledgments
+
+This work was done at the School of Computing and Data Science, The University of Hong Kong, and Booster Robotics. It is in part supported by the JC STEM Lab of Autonomous Intelligent Systems funded by The Hong Kong Jockey Club Charities Trust. We thank the HKU Summer Research Programme for supporting this project. We are especially grateful to Yidan Lu and Zilong Tian for their great help with this work.
+
+## References
+
+[1] Tuomas Haarnoja, Ben Moran, Guy Lever, Sandy H. Huang, Dhruva Tirumala, Jan Humplik, Markus Wulfmeier, Saran Tunyasuvunakool, Noah Y. Siegel, Roland Hafner, Michael Bloesch, Kristian Hartikainen, Arunkumar Byravan, Leonard Hasenclever, Yuval Tassa, Fereshteh Sadeghi, Nathan Batchelor, Federico Casarini, Stefano Saliceti, Charles Game, Neil Sreendra, Kushal Patel, Marlon Gwira, Andrea Huber, Nicole Hurley, Francesco Nori, Raia Hadsell, and Nicolas Heess. Learning agile soccer skills for a bipedal robot with deep reinforcement learning. Science Robotics, 9(89):eadi8022, April 2024. doi: 10.1126/scirobotics.adi8022.
+
+[2] Zhuoheng Wang, Jinyin Zhou, and Qi Wu. Dribble Master: Learning Agile Humanoid Dribbling through Legged Locomotion, May 2025.
+
+[3] Zifan Xu, Myoungkyu Seo, Dongmyeong Lee, Hao Fu, Jiaheng Hu, Jiaxun Cui, Yuqian Jiang, Zhihan Wang, Anastasiia Brund, Joydeep Biswas, and Peter Stone. Learning Agile Striker Skills for Humanoid Soccer Robots from Noisy Sensory Input, December 2025.
+
+[4] Yichao Zhong, Yidan Lu, Yuhang Lu, Tianyang Tang, Haoguang Mai, Yixuan Pan, Tianyu Li, Li Chen, Jingbo Wang, Zhongyu Li, Peng Lu, and Hongyang Li. RoboNaldo: Accurate, Stable and Powerful Humanoid Soccer Shooting via Motion-Guided Curriculum Reinforcement Learning, 2026.
+
+[5] Marcell Missura, Tobias Wilken, and Sven Behnke. Designing Efective Humanoid Soccer Goalies In Javier Ruiz-del-Solar, Eric Chown, and Paul G. Ploger, editors,¨ RoboCup 2010: Robot Soccer World Cup XIV, pages 374–385, Berlin, Heidelberg, 2011. Springer. ISBN 978-3-642-20217-9. doi: 10.1007/978-3-642-20217-9 32.
+
+[6] Xiaoyu Huang, Zhongyu Li, Yanzhen Xiang, Yiming Ni, Yufeng Chi, Yunhao Li, Lizhi Yang, Xue Bin Peng, and Koushil Sreenath. Creating a Dynamic Quadrupedal Robotic Goalkeeper with Reinforcement Learning. In 2023 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), pages 2715–2722, October 2023. doi: 10.1109/IROS55552.2023.10341936.
+
+[7] Junli Ren, Junfeng Long, Tao Huang, Huayi Wang, Zirui Wang, Feiyu Jia, Wentao Zhang, Jingbo Wang, Ping Luo, and Jiangmiao Pang. Humanoid Goalkeeper: Learning from Position Conditioned Task-Motion Constraints, 2025.
+
+[8] R. E. Kalman. A New Approach to Linear Filtering and Prediction Problems. Journal of Basic Engineering, 82(1):35–45, March 1960. ISSN 0021-9223. doi: 10.1115/1.3662552.
+
+[9] Yushi Wang, Changsheng Luo, Penghui Chen, Jianran Liu, Weijian Sun, Tong Guo, Kechang Yang, Biao Hu, Yangang Zhang, and Mingguo Zhao. Learning vision-driven reactive soccer skills for humanoid robots. Science Robotics, 11(117):eaed1152, August 2026. doi: 10.1126/scirobotics.aed1152.
+
+[10] Zhi Su, Yuman Gao, Emily Lukas, Yunfei Li, Jiaze Cai, Faris Tulbah, Fei Gao, Chao Yu, Zhongyu Li, Yi Wu, and Koushil Sreenath. Toward Real-World Cooperative and Competitive Soccer with Quadrupedal Robot Teams, May 2025.
+
+[11] Haoran Jiang, Yichao Zhong, Kai Zhang, Cheng Liu, Yixuan Pan, Zhenjie Yang, Jingbo Wang, Tianyu Li, and Li Chen. PingpongDuo: Agile Humanoid Table Tennis Doubles with Safe Team Coordination, October 2026.
+
+[12] Qinghua Yu, Kaihong Huang, Huimin Lu, and Hongwu Guo. Object motion estimation and interception based on stereo vision for soccer robots in 3D space. In Proceedings of the 32nd Chinese Control Conference, pages 5943–5948, July 2013.
+
+[13] Dhruva Tirumala, Markus Wulfmeier, Ben Moran, Sandy Huang, Jan Humplik, Guy Lever, Tuomas Haarnoja, Leonard Hasenclever, Arunkumar Byravan, Nathan Batchelor, Neil Sreendra, Kushal Patel, Marlon Gwira, Francesco Nori, Martin Riedmiller, and Nicolas Heess. Learning Robot Soccer from Egocentric Vision with Deep Reinforcement Learning, May 2024.
+
+[14] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel van de Panne. DeepMimic: Example-guided deep reinforcement learning of physics-based character skills. ACM Transactions on Graphics (TOG), 37(4):143:1–143:14, July 2018. ISSN 0730-0301. doi: 10.1145/3197517.3201311.
+
+[15] Xue Bin Peng, Ze Ma, Pieter Abbeel, Sergey Levine, and Angjoo Kanazawa. AMP: Adversarial motion priors for stylized physics-based character control. ACM Transactions on Graphics (TOG), 40(4): 144:1–144:20, July 2021. ISSN 0730-0301. doi: 10.1145/3450626.3459670.
+
+[16] Xuxin Cheng, Yandong Ji, Junming Chen, Ruihan Yang, Ge Yang, and Xiaolong Wang. Expressive Whole-Body Control for Humanoid Robots. In Robotics: Science and Systems XX, volume 20, July 2024. ISBN 979-8-9902848-0-7.
+
+[17] Tairan He, Jiawei Gao, Wenli Xiao, Yuanhang Zhang, Zi Wang, Jiashun Wang, Zhengyi Luo, Guanqi He, Nikhil Sobanbabu, Chaoyi Pan, Zeji Yi, Guannan Qu, Kris Kitani, Jessica K. Hodgins, Linxi Fan, Yuke Zhu, Changliu Liu, and Guanya Shi. ASAP: Aligning Simulation and Real-World Physics for Learning Agile Humanoid Whole-Body Skills. In Robotics: Science and Systems XXI, volume 21, June 2025. ISBN 979-8-9902848-1-4.
+
+[18] J. Ruiz-del-Solar, R. Palma-Amestoy, R. Marchant, I. Parra-Tsunekawa, and P. Zegers. Learning to fall: Designing low damage fall sequences for humanoid soccer robots. Robotics and Autonomous Systems, 57(8):796–807, July 2009. ISSN 0921-8890. doi: 10.1016/j.robot.2009.03.011.
+
+[19] C. Yang, C. Pu, G. Xin, J. Zhang, and Z. Li. Learning Complex Motor Skills for Legged Robot Fall Recovery. IEEE Robotics and Automation Letters, 8(7):4307–4314, July 2023. ISSN 2377-3766.
+
+[20] Xialin He, Runpei Dong, Zixuan Chen, and Saurabh Gupta. Learning Getting-Up Policies for Real-World Humanoid Robots. In Robotics: Science and Systems XXI, volume 21, June 2025. ISBN 979-8-9902848-1-4.
+
+[21] Penghui Chen, Yushi Wang, Changsheng Luo, Wenhan Cai, and Mingguo Zhao. HiFAR: Multi-Stage Curriculum Learning for High-Dynamics Humanoid Fall Recovery, February 2025.
+
+[22] Yidan Lu, Yichao Zhong, Liu Zhao, Wanyue Li, and Peng Lu. Unified Walking, Running, and Recovery for Humanoids via State-Dependent Adversarial Motion Priors, 2026.
+
+[23] Yidan Lu, Yinzhao Dong, Jiahui Zhang, Ji Ma, and Peng Lu. FR-Net: Learning Robust Quadrupedal Fall Recovery on Challenging Terrains through Mass-Contact Prediction, September 2025.
+
+[24] Boya Zhang and Ming Jia. Fall Recovery Strategies in Humanoid Robots: A Brief Survey. In 2023 8th International Conference on Control, Robotics and Cybernetics (CRC), pages 68–72, December 2024. doi: 10.1109/CRC60659.2023.10488587
+
+[25] Josh Tobin, Rachel Fong, Alex Ray, Jonas Schneider, Wojciech Zaremba, and Pieter Abbeel. Domain randomization for transferring deep neural networks from simulation to the real world. In 2017 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), pages 23–30, Vancouver, BC, September 2017. IEEE. ISBN 978-1-5386-2682-5. doi: 10.1109/IROS.2017.8202133.
+
+[26] Xue Bin Peng, Marcin Andrychowicz, Wojciech Zaremba, and Pieter Abbeel. Sim-to-Real Transfer of Robotic Control with Dynamics Randomization. In 2018 IEEE International Conference on Robotics and Automation (ICRA), pages 3803–3810, Brisbane, QLD, May 2018. IEEE. ISBN 978-1-5386-3081-5. doi: 10.1109/ICRA.2018.8460528.
+
+[27] Jemin Hwangbo, Joonho Lee, Alexey Dosovitskiy, Dario Bellicoso, Vassilios Tsounis, Vladlen Koltun, and Marco Hutter. Learning agile and dynamic motor skills for legged robots. Science Robotics, 4(26): eaau5872, January 2019. ISSN 2470-9476. doi: 10.1126/scirobotics.aau5872.
+
+[28] Stephane Ross, Geofrey J. Gordon, and J. Andrew Bagnell. A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning, March 2011.
+
+[29] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka, Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath. SuperMimic: Scaling Humanoid Whole-Body Control with One Diferentiable World Model, October 2026.
+
+[30] Kevin Zakka, Qiayuan Liao, Brent Yi, Louis Le Lay, Koushil Sreenath, and Pieter Abbeel. Mjlab: A Lightweight Framework for GPU-Accelerated Robot Learning, February 2026.
+
+[31] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A physics engine for model-based control. In 2012 IEEE/RSJ International Conference on Intelligent Robots and Systems, pages 5026–5033, October 2012. doi: 10.1109/IROS.2012.6386109.
+
+[32] Rafael Luiz Martins Monteiro, Carlos Cesar Arruda Dos Santos, Patrick Blauberger, Daniel Link, Tiago Guedes Russomanno, Ariany Klein Tahara, Abel Gonc¸alves Chinaglia, and Paulo Roberto Pereira Santiago. Enhancing soccer goalkeepers penalty dive kinematics with instructional video and laterality insights in field conditions. Scientific Reports, 14(1):10225, May 2024. ISSN 2045-2322. doi: 10.1038/s41598-024-60074-x.
+
+[33] Zehong Shen, Huaijin Pi, Yan Xia, Zhi Cen, Sida Peng, Zechen Hu, Hujun Bao, Ruizhen Hu, and Xiaowei Zhou. World-Grounded Human Motion Recovery via Gravity-View Coordinates. In SIGGRAPH Asia 2024 Conference Papers, SA ’24, pages 1–11, New York, NY, USA, December 2024. Association for Computing Machinery. ISBN 979-8-4007-1131-2. doi: 10.1145/3680528.3687565.
+
+[34] Ian Mason, Sebastian Starke, and Taku Komura. Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases. Proceedings of the ACM on Computer Graphics and Interactive Techniques, 5(1):1–18, May 2022. ISSN 2577-6193. doi: 10.1145/3522618.
+
+[35] Felix G. Harvey, Mike Yurick, Derek Nowrouzezahrai, and Christopher Pal. Robust motion in-´ betweening. ACM Transactions on Graphics, 39(4), August 2020. ISSN 0730-0301, 1557-7368. doi: 10.1145/3386569.3392480
+
+[36] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal Policy Optimization Algorithms, July 2017.
+
+[37] Bones Studio. BONES-SEED: Skeletal Everyday Embodied Dataset. https://bones.studio/ datasets/seed, 2026. Hugging Face: bones-studio/seed.
+
+[38] Joao Pedro Araujo, Yanjie Ze, Pei Xu, Jiajun Wu, and C. Karen Liu. Retargeting Matters: General Motion Retargeting for Humanoid Motion Tracking, October 2025.
+
+[39] Daniel Holden, Oussama Kanoun, Maksym Perepichka, and Tiberiu Popa. Learned motion matching. ACM Transactions on Graphics, 39(4), August 2020. ISSN 0730-0301, 1557-7368. doi: 10.1145/ 3386569.3392440.
+
+## A Save Policy Details
+
+## A.1 Rewards
+
+All terms are multiplied by the control period (0.02 s). Several terms are weighted by the phase of the shot (pre-decision while the true time to the plane exceeds 0.45 s, action until 15 steps after the shot is decided, post afterwards) and by the lateral need max $( | y _ { \mathrm { t a r g e t } } | - 0 . 5 \mathrm { m } , 0 )$
+
+Table S1. Reward terms of the save policy (final weights, identical for the curriculum endpoint and the fine-tune).
+
+<table><tr><td>Term</td><td>Weight</td><td>Definition</td></tr><tr><td colspan="3">Task</td></tr><tr><td>save</td><td>+500</td><td>one-time pulse at the first save event (Sec. 3.3)</td></tr><tr><td>lateral dive</td><td>+25</td><td>lateral trunk travel towards the shot divided by the need (clamped to 0.10–0.45 m); saves only</td></tr><tr><td>hand reach</td><td>+8</td><td>exp(-8d2), d: ball-side hand to the commanded crossing point</td></tr><tr><td>hand extension</td><td>+3</td><td>straight elbow and raised shoulder roll, larger when airborne</td></tr><tr><td>hand span</td><td>+2.5</td><td>hand spread and far-hand offset, scaled by the need</td></tr><tr><td>pre-dive shift</td><td>+10</td><td>lateral speed towards the shot (capped at 0.6 m/s) before the dive, up to half the need</td></tr><tr><td>jump height</td><td>+5, +8</td><td>trunk rise above 5 cm towards an 8 cm target, and a bonus above it; airborne saves of balls above 0.8–1.0 m</td></tr><tr><td colspan="3">Style</td></tr><tr><td>AMP</td><td>+20</td><td>sigmoid(2D), phase weights (0, 0.5, 1, 1), reduced for large lateral need</td></tr><tr><td>ready pose</td><td>+2</td><td>exp(-Δq2/0.252) before and early in the shot</td></tr><tr><td colspan="3">Landing (first ground contact)</td></tr><tr><td>knee flexion</td><td>-15</td><td>knee angle deficit below 0.45 rad</td></tr><tr><td>impact speed</td><td>-15</td><td>(|vz| - 2)/2</td></tr><tr><td>support force</td><td>-60</td><td>(Fmax/1100 N - 1)2+</td></tr><tr><td colspan="3">Regularization</td></tr><tr><td>foot lift</td><td>-50</td><td>feet above a height allowance that grows with ball height and lateral need</td></tr><tr><td>excess lateral</td><td>-20</td><td>lateral travel beyond need +0.15 m, before the save</td></tr><tr><td>tilt / feet slip</td><td>-0.5 / -0.5</td><td>||gxy||2; foot speed above 0.2 m/s in contact</td></tr><tr><td>joint limits</td><td>-10</td><td>soft joint-limit violation</td></tr><tr><td>action rate</td><td>-0.008, -0.1</td><td>global and phase-weighted</td></tr><tr><td>joint vel. / acc.</td><td>-0.01 / -10-6</td><td>phase weights (1, 0.3, 0.05, 0.5)</td></tr><tr><td>torque / power</td><td>-2 · 10-4/ -2 · 10-3</td><td>Στ2; Σ max(τq, 0)</td></tr><tr><td>arm acc. / arm action rate</td><td>-10-5/ -1.5</td><td>arms only, relaxed for large lateral need</td></tr><tr><td>hand acceleration</td><td>-0.003</td><td>hand acceleration in the trunk frame</td></tr></table>
+
+## A.2 Actuators and Policy Optimization
+
+## A.3 Randomization
+
+Table S2. PD gains of the simulated actuators. $k _ { p } = I ( 2 \pi f ) ^ { 2 } , k _ { d } = 2 \zeta I ( 2 \pi f )$ with reflected rotor inertia �. Action scale $s _ { j } = 0 . 2 5 \tau _ { \mathrm { m a x } , j } / k _ { p , j } .$
+
+<table><tr><td>Joint group</td><td> $k_p$  [N m/rad]</td><td> $k_d$  [N m s/rad]</td><td> $τ_{\text{max}}$  [N m]</td><td>f,ζ</td><td>Action scale</td></tr><tr><td>Hip pitch</td><td>30.20</td><td>3.61</td><td>68</td><td>4 Hz, 1.5</td><td>0.563</td></tr><tr><td>Hip roll</td><td>21.45</td><td>2.56</td><td>76</td><td>4 Hz, 1.5</td><td>0.886</td></tr><tr><td>Hip yaw</td><td>17.85</td><td>2.13</td><td>38.3</td><td>4 Hz, 1.5</td><td>0.537</td></tr><tr><td>Knee</td><td>60.40</td><td>4.81</td><td>112</td><td>4 Hz, 1.0</td><td>0.464</td></tr><tr><td>Ankle pitch / roll</td><td>35.69</td><td>4.26</td><td>38.3</td><td>4 Hz, 1.5</td><td>0.268</td></tr><tr><td>Shoulder, elbow</td><td>3.95</td><td>0.25</td><td>14</td><td>10 Hz, 2.0</td><td>0.887</td></tr><tr><td>Head</td><td>3.95</td><td>0.25</td><td>6</td><td>10 Hz, 2.0</td><td>0.380</td></tr></table>
+
+Table S3. PPO and network settings of the save policy.
+
+<table><tr><td>Parameter</td><td>Value</td></tr><tr><td>Environments × steps per iteration</td><td>4096 × 64</td></tr><tr><td>Learning rate</td><td>3 · 10-4, adaptive (target KL 0.01)</td></tr><tr><td>γ / λ / clip</td><td>0.99 / 0.95 / 0.2</td></tr><tr><td>Entropy coefficient / value coefficient</td><td>5 · 10-4/ 1.0</td></tr><tr><td>Epochs / mini-batches</td><td>5 / 4</td></tr><tr><td>Action std</td><td>initial 0.4, clamped to [0.1, 0.4]</td></tr><tr><td>Actor</td><td>2 side experts, MLP 780 → 512 → 256 → 128 → 22, ELU</td></tr><tr><td>Critic</td><td>MLP 78 → 512 → 256 → 128 → 1, ELU (true ball state, no history)</td></tr><tr><td>AMP discriminator</td><td>MLP 120 → 256 → 256 → 1, ReLU; LSGAN, grad. penalty 10, lr 3 · 10-5</td></tr><tr><td>Iterations</td><td>13000 (curriculum) + 1500 (actuator DR, deployed checkpoint)</td></tr></table>
+
+Table S4. Randomization and noise of the save policy. Fine-tune: only in the actuator-DR fine-tune.
+
+<table><tr><td>Quantity</td><td>Range</td><td>When</td></tr><tr><td>Ball measurement noise (before the Kalman filter)</td><td> $\sigma_m = 0.02 + 0.23 \text{ min}(t/0.85, 1) \text{ m}$ </td><td>always</td></tr><tr><td>Accelerometer / gyroscope bias (dead reckoning)</td><td> $\mathcal{N}(0, 0.05 \text{ m/s}^2) / \mathcal{N}(0, 0.2^\circ/\text{s})$ </td><td>per episode</td></tr><tr><td>Pre-shot wait</td><td> $p = 0.6: 0.3–2.0 \text{ s}$ </td><td>per episode</td></tr><tr><td>Action delay</td><td> $\{0, 1, 2\} \text{ steps}$ </td><td>fine-tune, per episode</td></tr><tr><td>Arm armature</td><td> $[0.001, 0.025] \text{ kg m}^2$ </td><td>fine-tune, per environment</td></tr><tr><td>Arm friction loss</td><td> $[0, 0.35] \text{ N m}$ </td><td>fine-tune, per environment</td></tr><tr><td>PD gains  $k_p, k_d$ </td><td> $\times [0.85, 1.15] \text{ per joint}$ </td><td>fine-tune, per environment</td></tr></table>
+
+## B Get-Up Details
+
+Table S5. Get-up teacher and student.
+
+<table><tr><td></td><td>Teacher (SuperMimic)</td><td>Student (DAgger)</td></tr><tr><td>Observation</td><td>privileged state (54): trunk height, gravity, base linear and angular velocity,  $q$ ,  $\dot{q}$ </td><td>10-frame history of gravity, gyroscope,  $q - q_0$ ,  $\dot{q}$ ,  $a_{t-1}$  (720)</td></tr><tr><td>Goal</td><td>10 reference frames, stride 5:  $q$ ,  $\dot{q}$ , relative orientation (500)</td><td>same, heading re-aligned to the robot (500)</td></tr><tr><td>Network</td><td>goal encoder → 32-d latent, decoder (2048, 1024, 512, 256); world model 3×2048</td><td>MLP 1220 → 1024 → 512 → 256 → 22, ELU</td></tr><tr><td>Training</td><td>BPTT through the world model, horizon 32; 55k env. steps, 4096 envs</td><td> $\beta$  1→0 over 200 iterations; 24k iterations, 4096 envs, lr  $5 \cdot 10^{-4}$  →  $5 \cdot 10^{-5}$ </td></tr><tr><td>Start states</td><td>clip frames</td><td>40% post-save falls, 10% random drops, 50% clips</td></tr><tr><td>Randomization</td><td>foot friction 0.3–1.2, trunk CoM, encoder bias ±0.01 rad</td><td>foot friction 0.3–1.6, masses ±15%, payload 0–1.5 kg,  $k_p$ ,  $k_d$  ±20%, effort ×0.75–1.05, joint friction 0–0.2, encoder bias ±0.02 rad, IMU bias, one-step action / sensor delay ( $p = 0.5$  each)</td></tr><tr><td>Control</td><td>50 Hz,  $q^{\star} = q_0 + s \odot a$ </td><td>same</td></tr></table>
+
+Table S6. The six BONES-SEED get-up clips (50 Hz after retargeting).
+
+<table><tr><td>Clip</td><td>Start</td><td>Frames</td><td>Duration</td></tr><tr><td>stand_up_lying_stomach_R_002_A474</td><td>prone</td><td>437</td><td>8.74 s</td></tr><tr><td>stand_up_lying_stomach_R_002_A475</td><td>prone</td><td>469</td><td>9.38 s</td></tr><tr><td>stand_up_lying_R_002_A472</td><td>supine</td><td>309</td><td>6.18 s</td></tr><tr><td>stand_up_lying_stomach_R_002_A473</td><td>prone</td><td>459</td><td>9.18 s</td></tr><tr><td>stand_up_lying_R_002_A475</td><td>supine</td><td>435</td><td>8.70 s</td></tr><tr><td>stand_up_lying_stomach_R_002_A472</td><td>prone</td><td>389</td><td>7.78 s</td></tr></table>
+
+## C Ball Pipeline Parameters
+
+Table S7. Parameters of the on-robot ball pipeline (identical in the deployment-path simulation).
+
+<table><tr><td>Parameter</td><td>Value</td></tr><tr><td>Detection</td><td>reflectivity ≥ 120, cluster tolerance 0.08 m, ≥ 2 points, extent ≤ 0.35 m</td></tr><tr><td>Centre correction</td><td>0.10 m outward along the LiDAR ray</td></tr><tr><td>Release window</td><td>≥ 4 points over ≥ 0.12 s, extended backwards up to 12 points</td></tr><tr><td>Release gates</td><td> $\chi^{2} \leq d + 3\sqrt{2d}; v_{x} < -1.5 \text{ m/s}; x > x_{r} + 1.0 \text{ m}; \text{time to plane} \leq 2.5 \text{ s}$ </td></tr><tr><td>Measurement noise</td><td>σ = 0.03 m</td></tr><tr><td>Process noise</td><td>position  $10^{-6}$ , velocity  $10^{-4}$  per 0.02 s</td></tr><tr><td>Outlier / manoeuvre</td><td>NIS &gt; 16.3 / two consecutive outliers</td></tr><tr><td>Track reset</td><td>gap &gt; 0.6 s</td></tr></table>
+
+## D Real Throws Used for the Perception Evaluation
+
+![](images/84ef50863d4d122f8e4eb1f49ec2a46b2419bc88294171a046e8b802fe3e281e.jpg)  
+Figure S1. Measured save-plane crossings of the 25 real throws in Table 2 (field frame; the frame is the $2 . 8 \times 1$ .4 m goal).

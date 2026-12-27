@@ -1,0 +1,268 @@
+# WBC-Agent: Scaling Self-Improving Agents for Humanoid Whole-Body Control
+
+Siheng Zhao<sup>∗</sup>, Toan Nguyen<sup>∗</sup>, Ting-Hsuan Chen, Louison Lu, Daniel Seita<sup>†</sup>, Yue Wang<sup>†</sup> University of Southern California <sup>∗</sup>Equal Contribution <sup>†</sup>Equal Advising
+
+ wbc-agent.github.io
+
+![](images/c309ce1c5d4f74e8d578a2ffb0f3916e256bc75bd254d811a193af85d1173ce7.jpg)
+
+![](images/b08e339d8661993628b696ea0cbd1f99449b85713443798bc373aecb4a694b41.jpg)
+
+![](images/2b0609bd4b631b90f8223d6935703ed23ef7a76683f81abc7e0cc9f5dbe9b585.jpg)  
+Fig. 1. Real-world whole-body execution and capability scaling with WBC-Agent. On a Unitree G1, orange rows show two long-horizon tasks: crawling under a bar to pick up and deliver a box to a person, and using a foot pedal to open a trash can before throwing a bottle inside. Blue panels show bottle pickup from the floor, drawer opening, button pressing, and chair pushing. Bottom left: skill accumulation by category. Bottom right: WBC-Bench success versus LLM time per episode for WBC-Agent at successive self-improvement stages and LLM baselines controlling ScaleBFM directly.
+
+Abstract—Scaling autonomous self-improvement offers a path toward general-purpose humanoids whose capabilities continually expand through experience. Existing agentic frameworks developed primarily for robotic manipulation struggle to bridge the gap between agent reasoning and the real-time, high-dimensional demands of whole-body control. We introduce WBC-Agent, a framework for scaling humanoid self-improvement through openended exploration. A Skill Development Agent uses simulation feedback to develop and refine skill programs that selectively specify body-part goals, while a promptable whole-body foundation policy provides real-time coordination. The evolving skill library guides an Exploration Agent to generate new learning challenges, simulation environments, and success criteria for the Skill Development Agent. To deploy these skills in the real world, we propose Agentic Grounding, in which a Grounding Agent iteratively adapts privileged-state skill programs to perception-based execution using simulation feedback. We also explore Programto-Policy Distillation, using skill programs to generate data for training deployable policies. To evaluate the agents’ evolving capabilities, we build WBC-Bench, a comprehensive benchmark spanning whole-body locomotion and manipulation, including tasks that require long-horizon reasoning. Over 1,300 agent-hours of self-improvement, WBC-Agent acquires around 200 individual and long-horizon skills. Real-world demonstrations on a Unitree G1 illustrate perception-based execution of whole-body skills and long-horizon tasks.
+
+## I. INTRODUCTION
+
+Developing general-purpose humanoids requires continual expansion and refinement of whole-body capabilities. Reinforcement learning and imitation learning have advanced humanoid whole-body control [11, 32]. Recent vision-languageaction (VLA) and world action models (WAMs) learn from demonstrations to execute tasks from visual observations and language instructions [24, 39]. Expanding these capabilities, however, typically requires additional task design, demonstrations, or policy optimization. Autonomous self-improvement calls for a process in which acquired skills enable increasingly diverse and demanding tasks, whose requirements in turn drive further capability development. Self-improvement thus becomes an open-ended process in which capabilities and exploration goals evolve together. We ask how this co-evolution shapes the scaling of humanoid whole-body capabilities.
+
+Recent work in agentic robotics has shown that coding agents can acquire and refine manipulation skills through program synthesis and execution feedback [5, 14, 29]. Extending this paradigm to humanoids, however, requires addressing the real-time and high-dimensional demands of whole-body control. The robot must continuously maintain balance through changes in support, even while agent reasoning unfolds over much longer timescales. At the same time, end-effector specifications that often suffice for fixed-base manipulation leave essential whole-body coordination unspecified, whereas dense motion references place the burden of synthesizing that coordination on the agent. We hypothesize that allowing agents to select task-relevant body-part goals for existing control policies improves skill-development efficiency while preserving the expressiveness needed across whole-body tasks.
+
+We introduce WBC-Agent, a framework for scaling humanoid self-improvement through open-ended exploration. To reduce the burden of motion specification, we build executable skill programs on the configurable body-part interface of a pretrained behavior foundation model [33], instead of a general motion tracker [15]. A Skill Development Agent synthesizes, repairs, and composes these programs using simulation feedback, while the pretrained policy provides real-time wholebody coordination. Verified programs update an evolving skill library, which guides an Exploration Agent to generate subsequent learning challenges. We further hypothesize that selfimprovement guided by an evolving skill library produces a broader repertoire of reliable whole-body behaviors and more complex skill compositions at a given LLM-token budget.
+
+To deploy these skills in the real world, we propose Agentic Grounding, in which a Grounding Agent iteratively adapts privileged-state programs to perception-based execution using simulation feedback. At deployment, an Execution Agent composes grounded programs and optional external policies such as vision-language-action models through a unified execution harness. We also explore Program-to-Policy Distillation, using skill programs as behavioral teachers to generate demonstrations for training or fine-tuning deployable policies.
+
+To evaluate the breadth of acquired capabilities, we introduce WBC-Bench, a comprehensive benchmark of 100 tasks spanning whole-body locomotion and manipulation, including tasks requiring long-horizon reasoning. Over 1300 agent-hours of self-improvement, WBC-Agent accumulates 168 individual skills and 20 long-horizon compositions. Evaluation on WBC-Bench tasks shows higher task success across successive library snapshots. Real-world demonstrations on a Unitree G1 further illustrate perception-based execution of both individual skills and long-horizon whole-body tasks.
+
+Our main contributions are:
+
+• WBC-Agent: A unified framework for scaling humanoid self-improvement through the co-evolution of whole-body capabilities and exploration goals.
+
+• Agentic Grounding: An agent-driven approach for transferring whole-body capabilities acquired in privileged simulation to perception-based real-world execution.
+
+• WBC-Bench: A comprehensive humanoid benchmark spanning whole-body locomotion and manipulation, including tasks requiring long-horizon reasoning, with preliminary evaluations of capability scaling on a task subset.
+
+## II. RELATED WORK
+
+Humanoid whole-body control. Humanoid control has advanced across locomotion [17, 28, 34, 37], whole-body manipulation [27, 31, 36], collision avoidance [10, 16, 30], and navigation [2, 3, 22], but these capabilities are commonly developed within individual task families. Generalist policies such as $\Psi _ { 0 }$ [24] and MotionWAM [39] seek broader coverage through large-scale pretraining on human and robot data. Their reported downstream adaptation uses in-domain demonstrations and policy fine-tuning, with evaluations centered on manipulation-oriented routines. Our work instead aims to establish a unified agentic framework for general-purpose humanoids with a broader repertoire of whole-body behaviors and their composition.
+
+Agentic robotics. Recent work in agentic robotics uses coding agents to develop robot skills through program synthesis and execution feedback, with skill libraries preserving reusable experience across tasks [5, 14, 29]. Concurrent work investigates online exploration scaling and simulation-based skill improvement for robotic manipulation [8, 23]. However, these manipulation-oriented approaches do not readily extend to humanoid whole-body control, which demands realtime balance regulation and high-dimensional coordination. Concurrent work advances humanoid agentic control through policy-code refinement in HuGo [4], human motion adaptation in ATLAS [18], and cross-deployment skill consolidation in WB-RSI [35]. WBC-Agent goes beyond specified tasks by autonomously generating new tasks, simulation environments, and success criteria based on its evolving skill library. Unlike ATLAS, it requires no human motion priors. Its configurable body-part control further enables substantially more challenging whole-body skills than those explored in WB-RSI, including dexterous manipulation with multi-fingered hands. We study how this co-evolution of skills and challenges expands the breadth and complexity of reliable whole-body capabilities as self-improvement compute increases.
+
+![](images/2553121609ffe6c8c42cc855c21e1c8322b65699bd21c26b67b4887d28885cc0.jpg)  
+Fig. 2. Overview of WBC-Agent. (a) Library-conditioned exploration and feedback-driven skill development form an open-ended self-improvement loop with a frozen whole-body controller providing real-time execution. (b) Agentic Grounding enables perception-based deployment, with the execution agent composing grounded programs and external policies through a unified execution harness
+
+Humanoid benchmarks. Robot benchmarks such as LIBERO [12] and RoboDojo [1] evaluate diverse manipulation capabilities, but their fixed-base setups do not capture the mobility and balance requirements of legged humanoids. HumanoidBench [19] established an early testbed for humanoid locomotion and manipulation, with its original evaluation centered on state-based reinforcement learning. More recent benchmarks emphasize visual interaction: HumanoidArena [21] evaluates a focused suite of egocentric tasks requiring lower-body coordination, while SIMPLE [25] provides photorealistic simulation for indoor loco-manipulation. WBC-Bench is designed to jointly evaluate perceptually grounded whole-body control and long-horizon reasoning across diverse locomotion and manipulation tasks, targeting comprehensive evaluation of general-purpose humanoid agents.
+
+## III. WBC-AGENT
+
+WBC-Agent comprises four agents for open-ended selfimprovement and deployment: an Exploration Agent, a Skill Development Agent, a Grounding Agent, and an Execution Agent (Fig. 2). We first define the executable whole-body skill interface built on a pretrained behavior foundation model (Sec. III-A). We then present the open-ended self-improvement loop centered on an evolving skill library (Sec. III-B). Next, we present Agentic Grounding and Program-to-Policy Distillation routes for deploying acquired skills (Sec. III-C). Finally, we introduce WBC-Bench for evaluating humanoid wholebody capabilities (Sec. III-D).
+
+## A. Executable Whole-Body Skills
+
+Humanoid skill development must accommodate both the latency of agent reasoning and the dimensionality of wholebody motion. We separate program synthesis from execution: the Skill Development Agent writes and revises executable skill programs, whose runtime logic generates motion goals and coordinates task stages without requiring language-model inference at every control step. The remaining design question is how these programs should specify whole-body behavior.
+
+A dense reference interface to a general motion tracker [15] places the burden of constructing coordinated whole-body motion references on the skill program, and consequently on the agent synthesizing it. To reduce this burden while preserving expressive whole-body control, we use the masked Cartesian interface of ScaleBFM, a pretrained behavior foundation model [33]. This interface allows skill programs to choose which body parts to constrain and assign a target pose to each. The policy uses these goals to coordinate the full body, including parts not explicitly targeted by the program. This division allows the Skill Development Agent to improve task behavior through program-level changes while the pretrained whole-body controller remains fixed.
+
+Let p denote an executable skill program, g its task goal, and  the skill library. At control step t, the program specifies the body parts to constrain and their Cartesian pose goals:
+
+![](images/356d4302b279d5a97c113ace885600f78ce400eef73e7b2e32ea5c3fcda02fb3.jpg)  
+Fig. 3. Illustration of Agentic Grounding on a drawer-opening skill. Left: execution stages, head-camera observations, and traces of drawer opening and contact. Right: perception and proprioception replace privileged inputs through a shared observation interface, allowing the skill program to run unchanged.
+
+$$
+(\mathcal {B} _ {t}, \mathcal {G} _ {t}) = p (o _ {\leq t}, g; \mathcal {L}), \quad a _ {t} = \pi_ {\mathrm{BFM}} (h _ {t}, \mathcal {B} _ {t}, \mathcal {G} _ {t}),\tag{1}
+$$
+
+where $O { \le } t$ is the program’s observation history, $B _ { t }$ the $\mathrm { s e - }$ lected body parts, and $\mathcal { G } _ { t }$ their Cartesian pose goals over the controller’s preview window. Policy inputs encode $B _ { t }$ as a link-wise mask and $\mathcal { G } _ { t }$ in root-relative form. The pretrained policy $\pi _ { \mathrm { B F M } }$ combines these goals with robot feedback and action history $h _ { t }$ to produce full-body joint targets $a _ { t }$
+
+## B. Open-Ended Self-Improvement
+
+Let ${ \mathcal { L } } _ { n }$ denote the library at exploration iteration n, containing acquired programs together with their interfaces, performance records, and known limitations. The skill library serves two complementary roles: it provides reusable programs for skill development and an empirical basis for generating subsequent learning challenges.
+
+Library-conditioned exploration. The Exploration Agent $\mathcal { P }$ uses ${ \mathcal { L } } _ { n }$ to formulate challenges that advance the robot’s current capabilities. It also has access to web search, which it can use to identify tasks humanoids are expected to perform. A challenge may require acquiring a missing skill, improving an existing skill under conditions where it fails, or composing acquired skills into a more demanding behavior. For each, the agent defines a goal $g _ { n }$ , constructs a simulation environment $\mathcal { E } _ { n } .$ and specifies a success predicate $C _ { n }$
+
+$$
+\tau_ {n} = (g _ {n}, \mathcal {E} _ {n}, C _ {n}) = \mathcal {P} (\mathcal {L} _ {n}).\tag{2}
+$$
+
+For an execution trajectory $\zeta , \ C _ { n } ( \zeta ) \ \in \ \{ 0 , 1 \}$ indicates whether the proposed objective has been achieved.
+
+Feedback-driven skill development. Given the proposed task $\tau _ { n } .$ , the Skill Development Agent develops candidate skill programs using ${ \mathcal { L } } _ { n }$ and the body-part interface introduced above. It executes each candidate in ${ \mathcal { E } } _ { n }$ and evaluates task success $C _ { n }$ . Let $p _ { n } ^ { ( k ) }$ denote the candidate program after revision k, and let $\mathcal { F } _ { n } ^ { ( k ) }$ denote the simulation feedback accumulated through its evaluation. The next revision is
+
+$$
+p _ {n} ^ {(k + 1)} = \mathcal {A} \left(\tau_ {n}, \mathcal {L} _ {n}, p _ {n} ^ {(k)}, \mathcal {F} _ {n} ^ {(k)}\right).\tag{3}
+$$
+
+The feedback $\mathcal { F } _ { n } ^ { ( k ) }$ combines outcomes of $C _ { n }$ and its individual criteria, per-step state and tracking logs, and rendered keyframes. The agent uses these outcomes to assess each revision and selectively inspects logs and images to localize failures to task stages or body parts.
+
+Revisions can change the selected body parts and their Cartesian pose goals, the conditions governing stage transitions, or how library skills are called and composed. Privileged simulator state is available during development to support motion-goal construction and failure diagnosis.
+
+Independent verification. Candidate programs are reexecuted and checked against $C _ { n }$ in a verification stage separate from the Skill Development Agent’s refinement loop. Verified skills and compositions enter the library with corresponding regression tests. Subsequent updates are accepted only if every affected test, identified through code-dependency analysis, matches or exceeds its recorded pass count.
+
+Retained skills are further tested under observation noise, action delays, dynamics variations, and external disturbances. These tests are diagnostic instead of retention criteria: failure conditions are recorded in $\mathcal { L } _ { n + 1 }$ as known limitations that guide repair challenges proposed by the Exploration Agent.
+
+## C. Deploying Acquired Skills
+
+Skill programs acquired through exploration may rely on privileged simulator state to specify motion goals and evaluate intermediate conditions. To deploy these skills using observations available on physical robots, we pursue two complementary routes. Agentic Grounding adapts the programs to robot perception while preserving their executable form. We also explore Program-to-Policy Distillation, using the acquired programs as behavioral teachers whose executions generate demonstrations for training or fine-tuning deployable policies.
+
+![](images/8578e943b7279ad138476784dbad72299e0574a7e5d7582d1d672f9e744b58d7.jpg)  
+Fig. 4. Snapshots from WBC-Agent executions on representative WBC-Bench tasks across five categories, illustrating the benchmark’s coverage and the agent’s whole-body capabilities. Labels report the total and long-horizon task counts for each category.
+
+Agentic Grounding. The Grounding Agent iteratively adapts acquired state-dependent programs through perceptionbased execution in simulation. Execution feedback guides revisions to their perception queries, motion-goal construction, and stage-transition logic, and the revised programs are re-executed to evaluate the changes. Grounded programs use a shared perception interface that exposes stereo depth estimation, open-vocabulary detection [13], promptable segmentation [9], and agent-trained task-specific models trained on its own simulated rollouts, e.g., to estimate grasp contact. Note that we completely leave the choice of utility models to the Grounding Agent, which searches for suitable models and installs them as needed. Rather than pairing rendered simulator depth during adaptation with native sensor depth at deployment, we use Fast-FoundationStereo [26] to estimate depth from stereo images in both settings, significantly reducing the sim2real gap for depth observation. For the drawer-opening skill example in Fig. 3, the observation interface estimates handle pose and drawer opening from vision and stereo depth, hand pose from proprioception and forward kinematics, and contact using an agent-trained model. Grounding these observation sources allows the skill program to execute unchanged in this example.
+
+TABLE I  
+SIMULATION RESULTS ON WBC-BENCH.
+
+<table><tr><td>Method / Task group</td><td>Success</td><td>LLM time (s)</td><td>Cost ($)</td><td>Steps</td></tr><tr><td>Haiku 5.5 (medium)</td><td>0% (0/240)</td><td>19.2</td><td>0.002</td><td>4.5</td></tr><tr><td>Opus 5.5 (medium)</td><td>3.3% (8/240)</td><td>50.3</td><td>0.118</td><td>8.4</td></tr><tr><td>Opus 5.5 (max)</td><td>3.3% (8/240)</td><td>61.1</td><td>0.143</td><td>9.1</td></tr><tr><td>Opus 5.5 (medium, pause)</td><td>6.7% (16/240)</td><td>116.2</td><td>0.286</td><td>16.5</td></tr><tr><td>Opus 5.5 (max, pause)</td><td>8.8% (21/240)</td><td>1,200.0</td><td>3.513</td><td>19.6</td></tr><tr><td>WBC-Agent (overall)</td><td>67% (161/240)</td><td>13.0</td><td>0.033</td><td>3.4</td></tr><tr><td>Locomotion &amp; navigation</td><td>96% (46/48)</td><td>9.1</td><td>0.022</td><td>2.8</td></tr><tr><td>Whole-body manipulation</td><td>56% (45/80)</td><td>13.8</td><td>0.034</td><td>3.6</td></tr><tr><td>Tabletop manipulation</td><td>60% (24/40)</td><td>17.4</td><td>0.046</td><td>4.2</td></tr><tr><td>Articulated manipulation</td><td>78% (25/32)</td><td>6.5</td><td>0.016</td><td>1.6</td></tr><tr><td>Cross-category</td><td>52% (21/40)</td><td>17.1</td><td>0.041</td><td>4.4</td></tr></table>
+
+On the robot, an Execution Agent composes skills to execute tasks specified in natural language. At each step, it processes current observations and either invokes a library skill with arguments or terminates execution. The execution harness exposes external policies, such as VLA and WAM models, as callable skills alongside grounded programs. The Execution Agent can compose these skills across task stages, such as invoking a pretrained policy for local contact-rich interaction and program-based skills for the surrounding stages.
+
+Program-to-Policy Distillation. We use agent-developed skill programs as behavioral teachers to bootstrap deployable visuomotor policies. During simulation rollouts, the programs use privileged state to specify body-part goals, which the pretrained whole-body controller converts into joint actions. Executions across simulated task instances provide demonstrations pairing RGB observations and robot proprioception with the resulting actions, at the cost of simulation alone. We train one student per skill with Action Chunking with Transformers [38], using an ImageNet-pretrained ResNet-18 [7] image encoder, one-second action chunks, and temporal ensembling during execution. The students predict joint actions solely from RGB and proprioception, transferring behaviors developed with privileged simulator access into perception-based wholebody policies. These demonstrations could also be used to fine-tune compatible pretrained models, such as whole-body VLAs or WAMs. We do not explore this direction in this work due to limited computational resources.
+
+## D. WBC-Bench
+
+Evaluating general-purpose humanoids requires assessing whole-body capabilities across diverse tasks. We introduce WBC-Bench, a comprehensive benchmark for humanoid agents and control policies, with 100 tasks spanning wholebody locomotion and manipulation, including 36 that require long-horizon reasoning (Fig. 4).
+
+Task coverage and simulation. Tasks span locomotion and navigation, whole-body collision avoidance, whole-body manipulation, tabletop manipulation, articulated-object manipulation, and cross-category compositions. Long-horizon tasks further assess agents’ ability to select and compose these capabilities across dependent stages. Representative tasks, such as retrieving an object from beneath a bed and picking up a box then carrying it up stairs, demand coordinated whole-body control and remain underrepresented in existing benchmarks.
+
+TABLE II  
+GROUNDING VERSUS DISTILLATION: SKILL SUCCESS RATES.
+
+<table><tr><td>Skill</td><td>Privileged</td><td>Grounded</td><td>Distilled</td></tr><tr><td>box_pickup</td><td>100% (64/64)</td><td>100% (64/64)</td><td>100% (64/64)</td></tr><tr><td>openDrawer</td><td>100% (64/64)</td><td>95.3% (61/64)</td><td>100% (64/64)</td></tr><tr><td>place_bottle</td><td>98.4% (63/64)</td><td>82.8% (53/64)</td><td>76.6% (49/64)</td></tr><tr><td>press_button</td><td>100% (64/64)</td><td>71.9% (46/64)</td><td>32.8% (21/64)</td></tr><tr><td>Average</td><td>99.6%</td><td>87.5%</td><td>77.3%</td></tr></table>
+
+Each task is specified as ${ \boldsymbol { \tau } } _ { i } ~ = ~ ( g _ { i } , \mathcal { E } _ { i } , C _ { i } )$ , comprising a natural-language goal, an environment, and a success criterion. Success criteria must capture each task’s physical requirements. Under-table passage, for example, requires traversing beneath the table without colliding with surrounding furniture.
+
+To support contact-rich whole-body interaction and perception-based evaluation, we use MuJoCo [20] for physical simulation and Isaac Sim [6] for photorealistic rendering [25]. A shared scene description aligns visual and collision geometry across the two simulators. Each task has approximately five scene variants on average (Fig. 5).
+
+Evaluation protocol. We reserve WBC-Bench for evaluation and do not explicitly provide its task specifications or success predicates to the agents during exploration. A robustness suite tests task execution under observation noise, action delays, dynamics variations, and external disturbances.
+
+## IV. EXPERIMENTS
+
+Our experiments address two central questions: how humanoid whole-body capabilities scale through open-ended self-improvement, and how well these capabilities transfer to perception-based execution. We study capability scaling on WBC-Bench, compare Agentic Grounding with Programto-Policy Distillation, and evaluate real-world execution on a Unitree G1. Ablation studies examine the roles of the whole-body control interface and regression protection, while case studies illustrate capabilities that emerge during selfimprovement.
+
+## A. Experiment Setup and Baselines
+
+Implementation. We use the Unitree G1 embodiment in simulation and on hardware. The Exploration and Skill Development Agents use Claude Opus 5.5, while the Grounding and Execution Agents use GPT-6.1 Sol. Skill programs execute through a pretrained ScaleBFM controller, whose weights remain fixed throughout self-improvement.
+
+Baselines. We compare WBC-Agent with direct-control baselines in which an LLM specifies ScaleBFM control modes and body-part goals. These baselines use Haiku 5.5 with medium reasoning effort and Opus 5.5 with medium or max effort. For both Opus settings, we additionally evaluate a condition that pauses simulation during each LLM call, removing the need to act while language-model inference is in progress. WBC-Agent and the remaining baselines run with simulation continuing during planning.
+
+![](images/7bdccc8a9aff9bbf37fd3b4cbd331991c428cf066a88f782ffcf9202803d4998.jpg)  
+Fig. 5. Scene variants in WBC-Bench include procedural and manually crafted layouts.
+
+![](images/59e54f73b44f2e750f248a1ae1f3b8d4ab7508545b37982ac05f18cbb9455431.jpg)  
+Fig. 6. Whole-body control ablation: ScaleBFM versus dense and three-point SONIC.
+
+![](images/526452a65804429914ecbba650679ce65ea74b6aeedfab235643400182a6857e.jpg)  
+Fig. 7. Regression protection ablation: cumulative number of broken skills w/ and w/o the gate.
+
+Evaluation protocol. We evaluate WBC-Agent at successive stages of self-improvement on 60 WBC-Bench tasks, with 4 seeds per task. We report task success, LLM time and cost per episode, and the number of planning steps. To evaluate capability retention through deployment, we separately compare privileged-state programs, grounded programs, and distilled policies on four skills, with 64 episodes per skill and condition.
+
+## B. Scaling Open-Ended Self-Improvement
+
+Growth of the skill library. Over 1,300 agent-hours of self-improvement, WBC-Agent accumulates 168 individual skills and 20 long-horizon compositions (Fig. 1, bottom left). The repertoire expands across locomotion and manipulation, with long-horizon compositions integrating acquired skills into multi-stage behaviors.
+
+Capability scaling on WBC-Bench. Success on WBC-Bench increases from 15% at 175 agent-hours to 67% at 1,372 agent-hours (Fig. 1, bottom right). At the latter checkpoint, WBC-Agent achieves higher success with less LLM time per episode than all direct-control baselines, including those that pause simulation during planning. Mean LLM time is 13 seconds per episode, illustrating how accumulated skills translate additional self-improvement compute into stronger task execution while keeping online reasoning costs low.
+
+## C. Perception-Based Execution and Sim-to-Real Transfer
+
+Perception-based benchmark execution. Figure 4 shows perception-based execution of diverse whole-body tasks after Agentic Grounding. WBC-Agent achieves 67% overall success on WBC-Bench, reaching 96% on locomotion and navigation tasks (Table I). Manipulation and cross-category tasks remain more challenging. Failures mainly involve objects larger or heavier than those encountered during self-improvement, targets beyond the skills’ reach, and unreliable contact-rich interactions.
+
+Grounding versus distillation. Across four acquired skills, mean success rates are 99.6% for privileged-state programs, 87.5% for grounded programs, and 77.3% for distilled policies (Table II). Each student is trained on 1,000 program-generated demonstrations and predicts joint actions from RGB and proprioception. Distillation matches privileged performance on box pickup and drawer opening, while grounding performs substantially better on button pressing, achieving 71.9% success compared with 32.8% for distillation.
+
+Real-world execution. We deploy the grounded programs on a physical Unitree G1, demonstrating four individual skills and two long-horizon tasks that combine locomotion, posture changes, and object interaction (Fig. 1). Using the head camera’s infrared stereo pair, Fast-FoundationStereo yields 95th-percentile floor-plane residuals of 10–15 mm on open floor 1–2 m ahead, compared with 31 mm for native depth. It also recovers 38% of the image as floor, versus 23–26% for native depth. Differences in object appearance between self-improvement and physical deployment remain a source of failure.
+
+## D. Ablation Studies
+
+Whole-body controller and interface. We compare ScaleBFM’s configurable body-part goals with SONIC’s dense references and three-point targets across five skills (Fig. 6). ScaleBFM achieves a 100% pass rate on corner cases at a development cost of \$9.1 per skill, compared with 78% at \$19.2 for dense SONIC and 28% at \$22.4 for three-point SONIC. These results support our choice of ScaleBFM and its configurable interface for developing reliable whole-body skills with lower development cost.
+
+Regression protection. Updates to skills and shared code can disrupt previously acquired behaviors. We compare continued development with and without the regression gate, which checks affected tests before retaining an update. Across six development rounds, the cumulative number of broken skills reaches 12 without protection, while no regressions are recorded with the gate enabled (Fig. 7). This comparison illustrates the importance of protecting accumulated capabilities as the library evolves.
+
+## E. Emergent Capabilities
+
+As we scale self-improvement, we observe the emergent capabilities of WBC-Agent in active perception, interactiondriven adaptation, control-mode switch, and self-calibration.
+
+Active perception. Through self-improvement, WBC-Agent repurposes acquired motion skills for active perception. When the ledge edge was not visible from a standing pose, the agent composed crouching and posture-reset skills into a viewing step that lowers the camera. The grounded skill’s success rate improved from 50% to 100% with active perception.
+
+Interaction-driven adaptation. Through self-improvement, WBC-Agent develops the ability to infer load or object mass from interaction feedback and adapt its carrying strategy. Its lifting program uses the hands’ height-tracking error early in the lift as a load indicator and carries heavier boxes lower. The grounded skill’s success rate improved from 38% to 94% with this adaptation.
+
+Dynamic control-mode switch. WBC-Agent learns to compose and switch between ScaleBFM control modes within a single skill program. For stair hopping, the program uses a pelvis-only mode for takeoff and switches to a mode that also constrains the ankles before touchdown. The skill’s success rate improved from 80% to 99% with this dynamic switch.
+
+Camera self-calibration. WBC-Agent develops a reusable self-calibration procedure using the robot’s geometry and proprioception. Under camera-mount randomization, it estimates a six-DoF correction by aligning arm meshes, posed using measured joint angles, with their image silhouettes. The grounded skill’s success rate improved from 13% to 94%.
+
+## V. CONCLUSION
+
+We presented WBC-Agent, a unified framework for scaling humanoid self-improvement through co-evolution of wholebody skills and exploration goals. Results on WBC-Bench show that continued self-improvement over a fixed wholebody controller expands the skill repertoire and improves task success while keeping online reasoning costs low. Agentic Grounding enables perception-based execution on a physical Unitree G1, while Program-to-Policy Distillation produces visuomotor policies from program-generated demonstrations. Remaining challenges include limited object and scene coverage, unreliable contact-rich interactions, and visual generalization. Future work will scale the self-improvement loop to larger budgets and more diverse tasks, objects, and environments, and further explore agent-trained models and external policies to improve reliability and sim-to-real transfer.
+
+## ACKNOWLEDGMENTS
+
+We thank Weiduo Yuan for helping with hardware debugging. Siheng Zhao is supported by an Amazon ML PhD Fellowship from the USC + Amazon Center on Secure & Trusted Machine Learning. The USC Physical Superintelligence Lab acknowledges generous support from Toyota Research Institute, Dolby, Google DeepMind, Capital One, Nvidia, Bosch, VinMotion, Meta, and Qualcomm, and from NSF grant #2434460. Yue Wang is also supported by a Powell Research Award. Daniel Seita acknowledges generous support from Samsung Research America and from NSF grant #2447397.
+
+[1] Tianxing Chen, Yue Chen, Zixuan Li, et al. RoboDojo: A unified sim-and-real benchmark for comprehensive evaluation of generalist robot manipulation policies. arXiv:2607.04434, 2026.
+
+[2] An-Chieh Cheng, Yandong Ji, Zhaojing Yang, Zaitian Gongye, Xueyan Zou, Jan Kautz, Erdem Bıyık, Hongxu Yin, Sifei Liu, and Xiaolong Wang. NaVILA: Legged robot vision-language-action model for navigation. In RSS, 2025.
+
+[3] An-Chieh Cheng, Isabella Liu, Edmund Bu, Johan Bjorck, Hongxu Yin, Zhengyi Luo, Jan Kautz, Linxi ”Jim” Fan, Yuke Zhu, and Sifei Liu. Asena: Selfevolving agents for embodied navigation, 2026. URL https://arxiv.org/abs/2609.39207.
+
+[4] Seoyeon Choi, Shizhao Ye, Nicholas Bui, Aayushi Shrivastava, Kanghyun Ryu, Dhruva Tirumala, Markus Wulfmeier, and Negar Mehr. Hugo: Llms as whole-body policy code designers for humanoid loco-manipulation, 2026. URL https://arxiv.org/abs/2609.30594.
+
+[5] Letian Fu, Justin Yu, Karim El-Refai, Ethan Kou, Haoru Xue, Huang Huang, Wenli Xiao, Guanzhi Wang, Dantong Niu, Fei-Fei Li, Guanya Shi, Jiajun Wu, Shankar Sastry, Yuke Zhu, Ken Goldberg, and Linxi Jim Fan. CaP-X: A framework for benchmarking and improving coding agents for robot manipulation. ICML, 2026.
+
+[6] Sicong Gao, Maurice Pagnucco, Tomasz Bednarz, and Yang Song. Nvidia isaac sim: Enabling scalable, gpuaccelerated simulation for robotics. arXiv preprint arXiv:2606.03551, 2026.
+
+[7] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual learning for image recognition. In CVPR, 2016.
+
+[8] Runhan Huang, Xiangcheng Zhang, Haoyu Chen, Yitong Li, Yen-Jen Wang, Bohan Lyu, Haotian Ye, Chuye Hong, Yixuan Wang, Chloe Su, Haoyu Xiong, Yangzhen Wu, Enze Xie, Travis Manderson, Stefano Ermon, Pieter Abbeel, Antonio Torralba, Dawn Song, Weirui Ye, and Yilun Du. Scaling online exploration for robot agents. arXiv:2610.22496, 2026.
+
+[9] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao, Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer Whitehead, Alexander C. Berg, Wan-Yen Lo, Piotr Dollar, and Ross Girshick. Segment anything. In´ ICCV, 2023.
+
+[10] Anqi Li, Yuxin Chen, Zhaobo Li, Zhuo Cao, Junli Ren, Masayoshi Tomizuka, and Dhruv Shah. Tango: Humanoid navigation in cluttered environments with a whole-body vision-language-action model, 2026. URL https://arxiv.org/abs/2609.09158.
+
+[11] Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman Gao, Guy Tevet, Koushil Sreenath, and C. Karen Liu. Beyondmimic: From motion tracking to versatile humanoid control via guided diffusion, 2025. URL https://arxiv.org/abs/2508.08241.
+
+[12] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking knowledge transfer for lifelong robot learning. In NeurIPS, 2023.
+
+[13] Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao Zhang, Jie Yang, Qing Jiang, Chunyuan Li, Jianwei Yang, Hang Su, Jun Zhu, and Lei Zhang. Grounding DINO: Marrying DINO with grounded pre-training for open-set object detection. In ECCV, 2024.
+
+[14] Runyu Lu, Yubo Wu, Ethan Kou, Haotian Lin, Letian Fu, Wenli Xiao, Ajay Mandlekar, Yinzhen Xu, Guanya Shi, Ken Goldberg, Ang Chen, Mosharaf Chowdhury, Jan Kautz, Yuke Zhu, Linxi Jim Fan, and Guanzhi Wang. ASPIRE: Agentic /skills discovery for robotics. CoRL Workshop, 2026.
+
+[15] Zhengyi Luo, Ye Yuan, Tingwu Wang, et al. SONIC: Supersizing motion tracking for natural humanoid wholebody control. Science Robotics, 2026.
+
+[16] Toan Nguyen, Weiduo Yuan, Siheng Zhao, Yue Wang, and Daniel Seita. Hotice: Whole-body humanoid object transportation in cluttered environments, 2026. URL https://arxiv.org/abs/2609.25363.
+
+[17] Ilija Radosavovic, Tete Xiao, Bike Zhang, Trevor Darrell, Jitendra Malik, and Koushil Sreenath. Real-world humanoid locomotion with reinforcement learning. Science Robotics, 2024.
+
+[18] Junli Ren, Kaixiang Yao, Junfeng Long, Tao Huang, Huayi Wang, Yuxiao Chen, Wenhao Ding, Yan Wang, Wenjie Luo, Boris Ivanovic, Ping Luo, Masayoshi Tomizuka, Pieter Abbeel, Marco Pavone, Yuxin Chen, and Ran Tian. Atlas: Agentic harness for whole-body intelligence from human video, 2026. URL https://arxiv. org/abs/2611.39194.
+
+[19] Carmelo Sferrazza, Dun-Ming Huang, Xingyu Lin, Youngwoon Lee, and Pieter Abbeel. HumanoidBench: Simulated humanoid benchmark for whole-body locomotion and manipulation. In RSS, 2024.
+
+[20] Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A physics engine for model-based control. In IROS, 2012.
+
+[21] Taowen Wang, Zikang Xie, Bin Yang, Yunheng Wang, Zizhao Yuan, Yuetong Fang, Yixiao Feng, Yichi Wang, Xingyu Chen, Haodong Chen, Qiwei Wu, Weisheng Xu, Lihan Chen, Lusong Li, Zecui Zeng, and Renjing Xu. HumanoidArena: Benchmarking egocentric hierarchical whole-body learning. arXiv:2606.17833, 2026.
+
+[22] Weizhuo Wang, Yanjie Ze, C. Karen Liu, and Monroe Kennedy III. Learning humanoid navigation from human data, 2026. URL https://arxiv.org/abs/2604.00416.
+
+[23] Yen-Jen Wang, Haozhe Jiang, Shuying Deng, Haoru Xue, Weirui Ye, Rocky Duan, Nika Haghtalab, S. Shankar Sastry, Pieter Abbeel, and Haozhi Qi. Reconstruct, practice, go real: Guided self-improvement for embodied agents. arXiv:2610.02204, 2026.
+
+[24] Songlin Wei, Hongyi Jing, Boqian Li, Zhenyu Zhao, Jiageng Mao, Zhenhao Ni, Sicheng He, Jie Liu, Xiawei Liu,
+
+Kaidi Kang, Sheng Zang, Weiduo Yuan, Marco Pavone, Di Huang, and Yue Wang. Ψ : An open foundation model towards universal humanoid loco-manipulation. RSS, 2026.
+
+[25] Songlin Wei, Zhenhao Ni, Jie Liu, Zhenyu Zhao, Junjie Ye, Hongyi Jing, Junkai Xia, Xiawei Liu, Michael Leong, Liang Heng, Di Huang, and Yue Wang. SIMPLE: Simulation-based policy learning and evaluation for humanoid loco-manipulation. CoRL, 2026.
+
+[26] Bowen Wen, Shaurya Dewan, and Stan Birchfield. Fast-FoundationStereo: Real-time zero-shot stereo matching. In CVPR, 2026.
+
+[27] Haoyang Weng, Yitang Li, Nikhil Sobanbabu, Zihan Wang, Zhengyi Luo, Tairan He, Deva Ramanan, and Guanya Shi. Hdmi: Learning interactive humanoid whole-body control from human videos, 2025. URL https://arxiv.org/abs/2509.16757.
+
+[28] Zhen Wu, Xiaoyu Huang, Lujie Yang, Yuanhang Zhang, Xi Chen, Pieter Abbeel, Rocky Duan, Angjoo Kanazawa, Carmelo Sferrazza, Guanya Shi, and C. Karen Liu. Perceptive humanoid parkour: Chaining dynamic human skills via motion matching, 2026. URL https://arxiv.org/ abs/2602.15827.
+
+[29] Wenli Xiao, Jia Xie, Tonghe Zhang, Haotian Lin, Letian Fu, Haoru Xue, Jalen Lu, Yi Yang, Cunxi Dai, Zi Wang, Jimmy Wu, Guanzhi Wang, S. Shankar Sastry, Ken Goldberg, Linxi Jim Fan, Yuke Zhu, and Guanya Shi. Enpire: Agentic robot policy self-improvement in the real world. CoRL, 2026.
+
+[30] Han Xue, Sikai Liang, Zhikai Zhang, Zicheng Zeng, Yun Liu, Yunrui Lian, Jilong Wang, Qingtao Liu, Xuesong Shi, and Yi Li. Collision-free humanoid traversal in cluttered indoor scenes. RA-L, 2026.
+
+[31] Lujie Yang, Xiaoyu Huang, Zhen Wu, Angjoo Kanazawa, Pieter Abbeel, Carmelo Sferrazza, C. Karen Liu, Rocky Duan, and Guanya Shi. Omniretarget: Interactionpreserving data generation for humanoid whole-body loco-manipulation and scene interaction, 2026. URL https://arxiv.org/abs/2509.26633.
+
+[32] Yanjie Ze, Siheng Zhao, Weizhuo Wang, Angjoo Kanazawa, Rocky Duan, Pieter Abbeel, Guanya Shi, Jiajun Wu, and C. Karen Liu. Twist2: Scalable, portable, and holistic humanoid data collection system, 2025. URL https://arxiv.org/abs/2511.02832.
+
+[33] Weishuai Zeng, Kangning Yin, Xiaojie Niu, Shunlin Lu, Weixiang Zhong, Jiahe Chen, Feiyu Jia, Xiao Chen, Zirui Wang, Furui Xu, Ming Zhou, Kailin Li, Weinan Zhang, He Wang, Li Yi, Dahua Lin, Jiangmiao Pang, and Jingbo Wang. Scaling behavior foundation model for humanoid robots. arXiv:2607.15163, 2026.
+
+[34] Yuanhang Zhang, Younggyo Seo, Juyue Chen, Yifu Yuan, Koushil Sreenath, Pieter Abbeel, Carmelo Sferrazza, Karen Liu, Rocky Duan, and Guanya Shi. Rpl: Learning robust humanoid perceptive locomotion on challenging terrains. arXiv preprint arXiv:2602.03002, 2026.
+
+[35] Yutian Zhang, Siyuan Ma, Runhan Huang, Hanyu Zhu, Yudong Gao, Boshi Zhang, Fenghua Zhang, Yuhang Ming, Haozhen Chi, Dibo Hou, Xiaojin Huang, and Qiaojun Yu. Wb-rsi: Recursive self-improvement for humanoid whole-body manipulation through world-model planning and active perception, 2026. URL https://arxiv. org/abs/2611.41697.
+
+[36] Siheng Zhao, Yanjie Ze, Yue Wang, C. Karen Liu, Pieter Abbeel, Guanya Shi, and Rocky Duan. ResMimic: From general motion tracking to humanoid whole-body locomanipulation via residual learning. Humanoids, 2026.
+
+[37] Siheng Zhao, Yuanhang Zhang, Ziqi Lu, Pieter Abbeel, Rocky Duan, Koushil Sreenath, Yue Wang, C. Karen Liu, and Guanya Shi. Ladderman: Learning humanoid perceptive ladder climbing, 2026. URL https://arxiv.org/ abs/2606.05873.
+
+[38] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea Finn. Learning fine-grained bimanual manipulation with low-cost hardware. In RSS, 2023.
+
+[39] Jia Zheng, Teli Ma, Yudong Fan, Zifan Wang, Shuo Yang, and Junwei Liang. MotionWAM: Towards foundation world action models for real-time humanoid locomanipulation. arXiv:2606.09215, 2026.

@@ -1,0 +1,802 @@
+![](images/8dbe0f795e826ebf9e8e05beeca98d451df4af33374e9d43794fe07b9ecd34d1.jpg)
+
+# YanLing: Contact-Centric Humanoid Skill Learning from Language and Human Demonstrations
+
+Minghua Liu<sup>1,∗</sup>, Bingqing Zhao<sup>2,∗</sup>, Han Yu<sup>3,∗</sup>, Yuchen Huang<sup>4,∗</sup>, Yifan Wang<sup>5,∗</sup>, LingTak Chung<sup>∗</sup>, Jintao Xu<sup>3,∗</sup>, Xinzhou Wang<sup>∗</sup>
+
+<sup>1</sup>University of Chinese Academy of Sciences <sup>2</sup>Karlsruhe Institute of Technology <sup>3</sup>Beijing Institute of Technology <sup>4</sup>University of Science and Technology Beijing <sup>5</sup>Harbin Institute of Technology <sup>∗</sup>ForgeAI
+
+![](images/26a23db45078ae175900198a4982e6fafa2a35271c741e60d74cdfe8fad30857.jpg)
+
+## <sup>“</sup>Press t<sup>h</sup>e pe<sup>d</sup>a<sup>l</sup> an<sup>d</sup> <sup>d</sup>rop t<sup>h</sup>e paper <sup>i</sup>n t<sup>h</sup>e <sup>bi</sup>n.<sup>”</sup>
+
+Human video  
+![](images/a915011891dcf016114aed83539c780baecc6ba83e24c0d3c0636645aa3472cd.jpg)  
+Retarget<sup>i</sup>ng
+
+Pol<sup>i</sup>cy learn<sup>i</sup>ng  
+![](images/94546d449eb2c1c624d0a102cde016080a2467808f1b6afe21402147423d7d8e.jpg)  
+Real G1  
+Figure 1: Whole-body skill transfer in YanLing. Human video, simulation and a mirrored G1 recording show how hand and foot contacts work together in a paper disposal task.
+
+## Abstract
+
+YanLing turns language requests and human demonstrations into whole-body humanoid skills. It represents each interaction through contacts between the robot and moving surfaces. These contacts guide dexterous retargeting, let a single demonstration support multiple approaches and layouts, and provide targets for object-conditioned control. Across 47 object types in GRAB, YanLing completes 84.5% of guided tabletop replays (153 of 181). On 400 layout requests, contact-aware search and trajectory refinement produce 325 motor demonstrations that pass independent free-base replay, 6.5 times the yield of direct command transfer. In 204 paired trials with a pedal bin displaced by 4 cm, the controller opens the lid beyond one radian in 98.0% of trials with object feedback and 21.6% without it. On a physical Unitree G1, we demonstrate coordinated reaching, grasping and stepping in refrigerator opening, can retrieval and paper disposal.
+
+Keywords humanoid loco-manipulation, hand–body coordination, learning from demonstrations
+
+## 1 Introduction
+
+Human demonstrations show how to move a chair, lift a jug or open a refrigerator. Each example also contains information that a humanoid can reuse in a diferent scene. The hands must stay on the chair as it rolls, support the jug as it rises and follow the door as it swings. YanLing uses these contacts to turn language requests and human demonstrations into whole-body robot skills.
+
+A single skill can require many diferent motions. A taller shelf changes the reach, a longer approach adds steps and a heavier object changes the forces that a grasp must sustain. Collecting robot demonstrations for every combination of stance, layout and object would require substantial operator time. Teleoperation captures whole-body coordination directly on the robot [1, 2]. Human video ofers a complementary source of demonstrations across diverse objects and envi ronments [3, 4, 5].
+
+Language gives us a way to find or generate a demonstration of the desired interaction [6, 7]. Translating that interaction into motor commands requires reasoning about the geometry of the robot and its surroundings [8, 9, 10]. A hand that reaches the right place at the start of a push can lose contact as the chair moves. A grasp that looks plausible in a video can slip when the object leaves its support. Both outcomes depend on how the whole body moves during contact. Recent systems address diferent parts of this problem. HumanX expands demonstrated interactions across layouts [8]. CHORD uses object-centric guidance to resolve dexterous contact [11]. SuperMimic learns a predictive model for tracking humanoid motion [12]. YanLing connects these stages through a description of which body part touches which surface, where it touches and how long the contact lasts.
+
+This description makes the demonstration editable. A contact point expressed in the local frame of a door follows the handle as the door turns. A contact interval tells the planner how to adapt a grasp when the robot starts farther away. For a jug on the floor, extra steps delay the grasp. For an object already in hand, the same steps extend the grasp. The robot can therefore change its approach while preserving the interaction that defines the skill.
+
+We use this flexibility to generate training data. For each new layout, YanLing adjusts the approach and contact targets, refines motor commands and tests whether the robot can complete the task and finish upright in simulation. During policy learning, a dynamics model predicts how the robot and the objects it touches respond to motor commands. At execution time, the controller combines a motion preview with measured object state to adjust its actions as the scene changes.
+
+We evaluate the system across 47 object types in GRAB, 400 scene layouts and 204 paired trials of articulated object control. YanLing completes 153 of 181 guided tabletop replays and produces 325 independently verified motor demonstrations across the layout study. On a physical Unitree G1, we demonstrate three forms of coordination through refrigerator opening, can retrieval and paper disposal (Figure 1).
+
+## Contributions
+
+1. Language-guided acquisition. YanLing converts retrieved video, generated footage and 4D animation into a shared representation of human motion and surface contacts.
+
+2. Whole-body retargeting. We fit the stance, reach and fingers around moving contact targets and rank grasps by the load they can support.
+
+3. Interaction-preserving augmentation. We vary the approach and scene layout while preserving grasp continuity and contact order, then verify balance through motor replay.
+
+4. Object-conditioned control. We predict how motor commands move the robot and its environment and train a controller that responds to measured object motion.
+
+## 2 Related Work
+
+## 2.1 Human demonstrations for robot learning
+
+Teleoperation provides robot actions aligned with observations [13, 14, 1, 2]. Human video expands the pool of available demonstrations, often with language that helps locate the relevant motion [3, 4, 5]. Language can also condition an interaction generator [6, 7] or a policy during execution [15, 16]. RIGVid uses generated footage [17], while GRAIL incorporates robot and scene geometry into generation [10]. YanLing uses retrieved footage directly or constrains synthesis with the visible joints in a recording.
+
+## 2.2 Humanoid loco-manipulation
+
+VideoMimic recovers human movement in a reconstructed scene [18]. HumanX expands reconstructed interactions across layouts [8], and HDMI tracks object and body motion jointly [9]. A reusable whole-body controller such as SONIC [19] provides a motion prior. We preserve grasps already active when the approach begins.
+
+## 2.3 Dexterous human–object interaction
+
+DexMV, ManipTrans and SPIDER address the transfer of human manipulation to robot hands [20, 21, 22]. Interaction synthesis also constrains the relationship between fingers and objects [23, 24]. Multi-view capture in BEHAVE and ARCTIC illustrates how much of this relationship a single camera can miss [25, 26]. Table 1 distinguishes hand interfaces from the physical platforms used in each project.
+
+Table 1: Demonstration sources, commands and hardware scope. Hardware columns refer to documented trials within each project, which may use diferent policies.
+
+<table><tr><td rowspan="2">Work</td><td colspan="2">Demonstration source</td><td colspan="2">Policy outputs</td><td colspan="2">Physical evaluation</td></tr><tr><td>Text-guided retrieval</td><td>Human motion reference</td><td>Whole-body targets</td><td>Finger commands</td><td>Hinged object</td><td>Bipedal robot</td></tr><tr><td>HumanX [8]</td><td>-</td><td>√</td><td>√</td><td>-</td><td>-</td><td>√</td></tr><tr><td>GRAIL [10]</td><td>-</td><td>√</td><td>√</td><td>DEx3-1</td><td>-</td><td>√</td></tr><tr><td>CHORD [11]</td><td>-</td><td>√</td><td>√</td><td>Sharpa Wave</td><td>√</td><td>-</td></tr><tr><td>Weave [27]</td><td>-</td><td>√</td><td>√</td><td>Inspire</td><td>-</td><td>-</td></tr><tr><td>Shen et al. [28]</td><td>-</td><td>√</td><td>√</td><td>A3 Ultra</td><td>√</td><td>-</td></tr><tr><td>HuScale [29]</td><td>-</td><td>-</td><td>√</td><td>DEx3-1</td><td>√</td><td>√</td></tr><tr><td>YanLing</td><td>√</td><td>√</td><td>√</td><td>O6</td><td>√</td><td>√</td></tr></table>
+
+CHORD uses object-centric wrench guidance and tests Sharpa Wave hands on a stationary physical platform [11]. Weave jointly controls the body and Inspire fingers in simulation [27]. GRAIL maps hand opening and closing to DEx3-1 joints [10]. HuScale uses calibrated keyframes and whole-body inverse kinematics with a separate generator for navigation [29]. With the O6 hand, a coupled finger fit must remain feasible as the stance changes the wrist pose.
+
+## 2.4 Model-based humanoid control
+
+Object-relative demonstrations support transfer across arrangements [30, 31]. Physical imitation and diferentiable motion tracking address the subsequent control problem [32, 12]. Closely related work by Shen et al. [28] transfers contact regions and optimizes residual control through predicted dynamics. We use moving surfaces in both the actor observation and dynamics prediction to connect retargeted contacts to the resulting object motion.
+
+## 3 YanLing
+
+## 3.1 System overview and problem formulation
+
+YanLing accepts an instruction ℓ or a demonstration. An instruction triggers retrieval or synthesis. Both paths produce a reference for a skill controller $\pi _ { \ell } ( a _ { t } \mid o _ { \leq t } )$ that observes the robot, the scene and a motion preview (Figure 2).
+
+![](images/1877fb29529521ecc3eef81f32b624de6597a6df1fb1d606e0489e929f3fbec3.jpg)  
+Figure 2: From language to a physical skill. YanLing acquires or generates human demonstrations, reconstructs whole-body and hand contacts, builds robot references, augments the interaction, learns a dynamics-aware policy and executes the resulting motor commands on G1. We evaluate the object-conditioned motor policy. The diagram also shows compatible VLA and world-action interfaces.
+
+Task objective. Let ω be a rollout from an initial scene $s _ { 0 }$ under physical conditions b. A task specification $\mathcal { G } _ { \ell }$ defines the desired object outcome $G ,$ the required event order E and a terminal stability check B. Our objective is
+
+$$
+J _ {\ell} (\pi) = \mathbb {E} _ {(s _ {0}, b) \sim P, \omega \sim \pi_ {\ell}} \big [ G _ {\ell , b} (\omega) E _ {\ell , b} (\omega) B (\omega) \big ].
+$$
+
+For example, retrieving a can requires the fingers to secure the can before lifting it over the shelf rim and the robot to retain the can as it stabilizes. The task specification supplies the contact surfaces, measurable tolerances and available scene assets.
+
+Contact representation. We represent the demonstration as $\mathcal { T } _ { H } = ( X _ { H } , X _ { O } , \mathcal { C } , \mathcal { S } , \mathcal { G } _ { \ell } )$ $X _ { H }$ contains the synchronized body and hands, $X _ { O }$ the available object states and S the scene geometry, joints and supports. Each event associates an efector $e _ { i }$ with a link $o _ { i }$ over an interval $I _ { i }$ . For an anchor $p _ { i }$ expressed in that link’s frame and a confidence $\alpha _ { i } ,$
+
+$$
+c _ {i} = \left(e _ {i}, o _ {i}, I _ {i}, p _ {i}, \alpha_ {i}\right) \in \mathcal {C}, \quad y _ {i} (t) = R _ {o _ {i}, t} p _ {i} + r _ {o _ {i}, t}, \quad t \in I _ {i}.
+$$
+
+The anchor follows the link. Overlapping intervals describe simultaneous contacts. When geometry is uncertain, timing alone can still constrain the fit.
+
+Table 2: How a contact guides the robot from video to execution.
+
+<table><tr><td>Stage</td><td>Use of the contact record</td></tr><tr><td>Acquisition</td><td>Identify the object, effector and intended interaction.</td></tr><tr><td>Reconstruction</td><td>Register the moving link and estimate its contact interval.</td></tr><tr><td>Retargeting</td><td>Fit fingers, wrists and feet to surface-relative targets.</td></tr><tr><td>Augmentation</td><td>Extend an active grasp or shift a future contact.</td></tr><tr><td>Learning</td><td>Use object motion in observations and task rewards.</td></tr><tr><td>Execution</td><td>Use measured object state to time the next action.</td></tr></table>
+
+## 3.2 Text2Video
+
+Text2Video retrieves human footage or generates a demonstration from an instruction. We retain both the video V and its origin r, together with the native tracks $X _ { r }$ when available,
+
+$$
+\mathcal {D} _ {r} (\ell) = (V, r, X _ {r}), \qquad X _ {r} = \left\{ \begin{array}{l l} (X _ {H}, X _ {O}) & \text {structured animation}, \\ \varnothing & \text {retrieved or generated RGB}. \end{array} \right.
+$$
+
+The route determines which variables Video2Sim must recover (Figure 3).
+
+## <sup>“</sup>Press t<sup>h</sup>e pe<sup>d</sup>a<sup>l</sup> an<sup>d</sup> <sup>d</sup>rop t<sup>h</sup>e paper <sup>i</sup>n t<sup>h</sup>e <sup>bi</sup>n.<sup>”</sup>
+
+![](images/66821986a5e1e4805e008bd3cbd50340400e042db4c1271e56b29f6927a3b88b.jpg)  
+Figure 3: Three ways to obtain a demonstration. A retrieved recording can also constrain synthesis through its visible joints. The structured route retains body, finger and object trajectories. Video generation provides pixels that require the same reconstruction as retrieved footage.
+
+Human video retrieval. We score available candidates by $\begin{array} { r } { S _ { \mathrm { r e t } } ( V , \ell ) = \sum _ { j } w _ { j } s _ { j } ( V , \ell ) } \end{array}$ , where $j$ indexes agreement with the action and object, camera framing and visibility of the contact. For candidates without these scores we use keyword overlap with titles and available descriptions. We require a unique positive match for local selection. A recording can supply the entire interaction or only the observable part of a body fit.
+
+4D interaction synthesis. For supported actions the planner specifies object links and contact phases. We fit an SMPL-X body [33], hands and object states on a shared clock. When a partial recording is available, GVHMR estimates joint positions $\hat { j } _ { k t }$ and ViTPose supplies visibility weights $v _ { k t }$ [34, 35]. We penalize $\begin{array} { r } { \sum _ { k , t } v _ { k t } \| j _ { k } ( X _ { H , t } ) - \hat { j } _ { k t } \| ^ { 2 } } \end{array}$ . Unseen joints receive no direct observation penalty. Support, reach and contact constraints restrict their completion. A conditional difusion model proposes finger rotations [7]. The deposit operator interpolates fitted endpoints and checks clearance during release (Appendix A).
+
+RGB video generation. We request a continuous third-person shot showing the person, hands and target object. We pass a playable clip to reconstruction and accept a robot reference only after scene registration and contact validation.
+
+## 3.3 Video2Sim
+
+A humanoid can reproduce a person’s elbow angle and still miss a handle. We therefore fit limb directions in the pelvis frame and contact points in the frame of the surface that moves with them (Figure 4).
+
+Body, hand and object registration. For RGB input, we associate GVHMR body estimates with projected wrists from the ViPE and Dyn-HaMR front end [34, 36, 11]. For structured animation we use the native body, finger and object tracks. We reuse registered assets.
+
+## (a) Body and hand tracking
+
+![](images/a137c397d529129c3ae46ff30b5d8b8459e6f477f36a1de88e761b5cfd40a424.jpg)  
+Figure 4: Reconstructing a coordinated interaction. The contact bars illustrate a release during pedal contact. We fit the G1 limbs and O6 fingers before refining support. The hand insets project the fitted MANO joints onto the source video.
+
+For a new object, the Astra scene analysis module uses a vision-language model to propose links, joints and contacts from images. We fit the proposed geometry to landmarks and check it on withheld observations before assigning contact anchors. Missing observations retain a visibility flag.
+
+Reach and grasp fitting. Unified Motion Retargeting [37] initializes the body trajectory. We refine limb directions over the clip while limiting changes to the palms and ankles. A palmrelative fingertip fit initializes the six independent drives of each O6 hand. A linkage map M propagates drive changes to the follower joints. For a joint correction u, the predicted signed distance to surface i is $\tilde { d } _ { i } = d _ { i } + J _ { i } M u$ . The contact residuals are
+
+$$
+r _ {\mathrm{gap}} (t) = \mathbf {1} [ t \in I _ {c} ] [ \tilde {d} _ {\mathrm{near}} ] _ {+}, \qquad r _ {\mathrm{pen}, i} (t) = [ - \tilde {d} _ {i} - \epsilon ] _ {+}.
+$$
+
+Here $[ x ] _ { + } = \operatorname* { m a x } ( x , 0 )$ . Gap closure ends with the contact interval. Penetration checks continue through the opening motion so the fingers can withdraw without being pulled back toward the object.
+
+Whole-body support. We distinguish a planted sole from a foot moving with a link. From the prescribed acceleration and estimated interaction loads we compute the ground wrench and check the zero moment point against the current support region. A capture-point check includes upcoming footholds. If the fit fails, we refit the body while keeping the finger trajectory and event times fixed.
+
+Load-aware grasp selection. At the highest object position in a proposed lift, we estimate the required wrench w from gravity, inertia and the reference motion. The columns of A are friction-cone wrenches built from contact points and normals. We scale moments in both by the same inverse object length. We solve
+
+$$
+\lambda^ {\star} \in \arg \min _ {\lambda \geq 0} \big (\| A \lambda - w \| _ {1} + 1 0 ^ {- 3} \| \lambda \| _ {1} \big), \quad D _ {\text {load}} = \frac {\| A \lambda^ {\star} - w \| _ {1}}{\max (\| w \| _ {1} , 1 0 ^ {- 6})}.
+$$
+
+Smaller $D _ { \mathrm { l o a d } }$ means less unsupported load. We assign $D _ { \mathrm { l o a d } } = 1$ for fewer than two contacts or a failed solve. Guided replay tests the ranked candidates with the object free to move (Appendix B).
+
+## 3.4 Interaction-aware data augmentation
+
+We edit the approach or the scene relative to a fitted trajectory $Q ^ { \star } = ( q _ { 0 } , \ldots , q _ { T } )$ . Moving both together preserves their relative pose, $( G T _ { b } ) ^ { - 1 } ( G T _ { o } ) = T _ { b } ^ { - 1 } T _ { o }$
+
+Approach variation. We sample the initial distance, heading and stance width while keeping the scene fixed. We plan foot placements back from the demonstrated entry stance, fit the legs by bounded inverse kinematics and adjust the pelvis and swing duration to satisfy the support checks. For a prefix $A ^ { \xi }$ of length n,
+
+$$
+Q ^ {\xi} = A _ {0: n - 1} ^ {\xi} \parallel Q ^ {\star}, \qquad q _ {n + i} ^ {\xi} = q _ {i}, \quad t _ {n + i} ^ {\xi} - t _ {n} ^ {\xi} = t _ {i} - t _ {0}.
+$$
+
+A contact interval $[ s , e )$ normally becomes $[ n + s , n + e )$ . When the robot already holds an object at the start, its grasp must instead span $[ 0 , n + e )$ . We attach the carried reference to the torso during the added approach and check velocity continuity at the join.
+
+(a) Vary the start, keep the bin fixed  
+![](images/fc9cd56470dc60ee61d72a00a51f9115a57b663e5f7d7d8b5bb66abd111cf785.jpg)
+
+(b) Keep the start, move the bin  
+![](images/01da8da8bcff5175b868e409f4d73480d8cdd663610d0fca0930467efc5abe71.jpg)
+
+(c) Extend a grasp that <sup>i</sup>s already act<sup>i</sup>ve  
+![](images/19bd73e73f86199de14c18da3bbcad988cc15ad7e9931df37c23f0542cb1b2ce.jpg)  
+Figure 5: Augmenting a contact sequence. (a) New starts converge on one entry stance. (b) A displaced bin changes the stance and pedal target. Paired marks denote feet in plan view. (c) Added steps extend the initial grasp in light purple. The press, release and recovery shift together. Timing and positions are schematic.
+
+Scene variation. A layout transform H moves the object, support and destination relative to a fixed robot start (Figure 5). For an active link, $H T _ { o _ { i } , t } p _ { i }$ initializes the new target in homogeneous coordinates. We refit stance, reach and fingers around this target. Once the robot makes contact, the simulated link determines where the surface moves.
+
+For a layout edit, let $\mathcal { F }$ contain motions satisfying joint limits, support, clearance and the event order. A useful formulation of the refit is
+
+$$
+Q _ {H} ^ {\star} \in \arg \min _ {Q \in \mathcal {F}} \sum_ {i} \sum_ {t \in I _ {i}} \alpha_ {i} \| f _ {e _ {i}} (q _ {t}) - H \cdot y _ {i} (t) \| ^ {2} + \lambda D (Q, Q ^ {\star}).
+$$
+
+Here $H \cdot y$ transforms a point, $f _ { e _ { i } }$ gives the efector position and D penalizes motion changes. We fit the stance, wrist and fingers in stages.
+
+Training signals. References specify motion and timing. Free-base motor replay tests contact, object motion and recovery (Appendix C).
+
+## 3.5 Object-conditioned policy learning
+
+A motion preview tells the controller where to aim. The state of the object reveals what the previous command achieved. We extend the SuperMimic training procedure [12] by giving the actor a robot-relative description of the interacting links and training the dynamics model to predict their response jointly with the robot (Figure 6).
+
+From a surface to an observation. We express a point p relative to the pelvis position $p _ { b }$ and heading $R _ { \psi }$ as $u ( p ) = R _ { \psi } ^ { \top } ( p - p _ { b } )$ . For each relevant object we choose measurable coordinates
+
+$$
+z _ {t} = \left[ u (p _ {o}), \chi (R _ {o}), q _ {t} ^ {O}, \{u (y _ {i} (t)) \} _ {i \in \mathcal {A}} \right], \qquad a _ {t} = \pi_ {\theta} (h _ {t}, g _ {t}, z _ {t}, f _ {t}).
+$$
+
+The rotation encoding $\chi$ describes orientation relative to the robot heading, $q _ { t } ^ { O }$ contains observable joint angles and A indexes task surfaces. A separate free object can contribute just its center. The task fixes the fields and their order before training. Finger states, targets and phase cues enter through $f _ { t }$ when the skill uses the hands. The state for prediction, $\boldsymbol { x } _ { t } = ( x _ { t } ^ { R } , x _ { t } ^ { O } )$ may include additional velocities and passive joints available in simulation.
+
+Example of an articulated mechanism. For a bin with center $p _ { o }$ , relative heading α, pedal angle $\eta _ { p } .$ , lid angle $\eta _ { l }$ and pedal surface point $p _ { s }$ , the actor receives
+
+$$
+z _ {t} ^ {\mathrm{bin}} = [ u (p _ {o}), \cos \alpha , \sin \alpha , \eta_ {p}, \eta_ {l}, u (p _ {s}) ] \in \mathbb {R} ^ {1 0}.
+$$
+
+We compute $p _ { s }$ by rotating the contact surface about the pedal hinge. This gives the controller a target that moves during a press. The disposal policy appends $u ( p _ { \mathrm { p a p e r } } )$ for a total of 13 scene coordinates. The predictor also uses hinge velocities, passive finger motion and, for disposal, paper orientation and velocity.
+
+Motion controller adaptation. We initialize the actor from the BONES-SEED reproduction [38]. Let $h _ { t }$ be ten observations of the robot and $g _ { t }$ a ten-frame motion preview. In the enlarged decoder, the input to the first hidden layer has the form
+
+$$
+v _ {t} = W _ {\mathrm{body}} b (h _ {t}, g _ {t}) + W _ {\mathrm{task}} [ z _ {t}, f _ {t} ] + b _ {0}.
+$$
+
+Here b denotes the original decoder inputs. We initialize the new columns of $W _ { \mathrm { t a s k } }$ to zero so the added channels initially leave the pretrained body outputs unchanged. We optimize the actor, including these columns. The recovery branch freezes the tracker and learns a residual (Table 4). The pedal task uses 29 body commands. In the disposal task $f _ { t }$ contains the 12 driven finger positions and velocities, the next finger targets and two reference phase flags. Each O6 hand has six independent drives. The left hand follows its reference. The right hand follows the grasp target through the hold, after which a bounded learned correction ramps in over six ticks. The reference thus sets the release window, and the actor adjusts finger motion within it.
+
+Dynamics prediction. We collect transitions from the free-base simulator with the applied commands and sampled physical parameters ξ. Given the joint robot and scene state $x _ { t }$ , the model predicts increments in a heading-aligned frame. We train on eight-step replay windows,
+
+$$
+(\hat {x} _ {t + k + 1} ^ {R}, \hat {x} _ {t + k + 1} ^ {O}) = F _ {\phi} (\hat {x} _ {t + k}, a _ {t + k}, \xi), \qquad \mathcal {L} _ {\mathrm{dyn}} = \frac {1}{8} \sum_ {k = 1} ^ {8} \left[ \| e _ {k} \| _ {2} ^ {2} + \mathrm{BCE} (\hat {d} _ {k}, d _ {k}) \right].
+$$
+
+We start at $\hat { x } _ { t } = x _ { t }$ and feed predictions back through the window. The vector $e _ { k }$ contains scaled errors in robot and object state. A separate head estimates the termination label $d _ { k }$ This loss penalizes a missed hinge rotation even if the predicted body motion is accurate.
+
+Actor optimization. We freeze $\phi$ during each actor update. At each predicted state we recompute the observation and action. Gradients from the discounted return pass through 32 predicted steps, with survival probabilities weighting future rewards and a critic estimating the remaining return. We alternate these updates with simulator collection and model fitting. The task reward combines motion tracking with hinge travel and, for disposal, grasp, release, containment and balance.
+
+(a) Adapt the motion controller in free-base simulation  
+![](images/9f0b2ae3f60d6ef03f9bb0e60942e0bc887fdc1b0d650d50365d57148624d602.jpg)  
+Figure 6: Learning from the robot and the mechanism. (a) The pretrained actor is adapted to issue motor targets in a free-base simulator. (b) The dynamics model predicts state changes and termination from recorded transitions. (c) During each actor update, the dynamics parameters stay fixed while gradients propagate through the predicted states. At execution time the actor maps observations directly to motor targets.
+
+Contact rewards. During a press, a foot near the surface can still leave the mechanism almost stationary. For the pedal-only task we scale the measured lid travel by the desired opening phase,
+
+$$
+r _ {t} ^ {\mathrm{press}} = \operatorname{clip} \left(\eta_ {l, t} ^ {\mathrm{ref}} / 0. 1 5, 0, 1\right) \operatorname{clip} (\eta_ {l, t} / 0. 6 5, 0, 1).
+$$
+
+For disposal we also score contact geometry and the smaller of the normalized pedal and lid motions. During continued training, the leg receives this signal independently of grasp quality. We score the palm relative to the opening near the release and the paper relative to the container during the final rest. This separates reaching the right location from leaving the object there. Realized events in the simulator guide the relative weights during continued training. Appendix D gives the objective, schedule and selection rule.
+
+Release interlock. The disposal reference supplies the earliest release time. The robot can reach this phase before the lid clears the opening. We therefore test an optional interlock outside the learned policy. Let $t _ { r }$ denote the first permitted release and $\tilde { \eta } _ { l }$ the measured lid angle. The interlock permits opening at
+
+$$
+t _ {\mathrm{allow}} = \min \{t \geq t _ {r}: \min _ {j = 0, 1, 2} \tilde {\eta} _ {l} (t - j) \geq 0. 6 5 \}.
+$$
+
+Until this event, the right hand retains its closed targets. Once release begins the interlock disengages. We test the contribution of this execution rule by blocking the lid during evaluation.
+
+## 4 Experiments
+
+## 4.1 Experimental setup
+
+We study how YanLing transfers human grasps, expands a demonstration across layouts and controls an object during whole-body motion (Table 3). The simulated robot uses the G1 body and O6 hands. Guided replay isolates grasping with external support. Free-base replay tests balance and object motion under fitted motor commands. Closed-loop trials measure the controller’s response to object motion. We apply the fitting and replay methods in Section 3 to the body and hand estimates listed in Table 16.
+
+Language-guided demonstration selection. The instruction identifies an action and the objects involved. For example, we match Press the pedal and drop the paper in the bin against manual descriptions of three recordings. The terms pedal, paper and bin select a recording from which we reconstruct a calibrated 191-frame reference. We use this reference and its 50 variants for training, checkpoint selection and evaluation. Each rollout starts at the first frame (Appendix D).
+
+Table 3: Evaluation tasks, outcomes and sample sizes.
+
+<table><tr><td>Study</td><td>Outcome</td><td>Evaluation unit</td></tr><tr><td>Tabletop transfer</td><td>Complete every pickup in the clip</td><td>181 GRAB clips</td></tr><tr><td>Layout variation</td><td>Reach the goal and finish upright</td><td>400 layout requests</td></tr><tr><td>Object feedback</td><td>Change in peak lid angle</td><td>204 paired starts</td></tr><tr><td>Disposal</td><td>Deposit, align and stand</td><td>51 reference motions</td></tr><tr><td>Target tracking</td><td>Lift the bag or press the target</td><td>94 simulated trials</td></tr><tr><td>Physical G1</td><td>Skill-specific outcome and stable finish</td><td>10 attempts per skill</td></tr></table>
+
+Controller interfaces. Both controllers run at 50 Hz. The press uses 29 body motors. Disposal adds six drives per O6 hand. We adapt the pretrained actor for both tasks and train the recovery branch on paired nominal and recovery demonstrations (Table 4).
+
+Table 4: Training configurations for the adapted actor and the recovery branch.
+
+<table><tr><td></td><td>Adapted actor</td><td>Recovery branch</td></tr><tr><td>Body tracker</td><td>Updated during training</td><td>Frozen</td></tr><tr><td>Command</td><td>Body and hand targets</td><td>Bounded residual</td></tr><tr><td>Optimization</td><td>Predicted robot and object motion</td><td>PPO and model rollouts</td></tr><tr><td>Training examples</td><td>Press and disposal references</td><td>Nominal and recovery pairs</td></tr></table>
+
+Evaluation across stages. For a collection of N rollouts, the empirical task completion rate is
+
+$$
+\widehat {J} _ {\ell} = \frac {1}{N} \sum_ {i = 1} ^ {N} G _ {i} E _ {i} B _ {i}.
+$$
+
+The three indicators capture the object outcome, event order and final balance. A pickup, for example, requires the grasp to support the object through the lift. For a moving mechanism we also report continuous measurements such as peak hinge angle. These measurements distinguish two actions that both meet the opening criterion but produce diferent amounts of clearance.
+
+Evaluation sets. We compare grasp proposals on the same 181 clips, augmentation procedures on the same 400 layouts and feedback policies on matched motion and displacement pairs. We score physical trials by task, with ten attempts per skill (Section 5).
+
+## 4.2 Whole-body and dexterous motion retargeting
+
+Whole-body reference motion. We align human and G1 motions by contact events. The arms extend during the push, the torso rises after grasping the jug, and the hand opens during pedal contact (Figure 7).
+
+![](images/f6698e14180d18197b3fddf762e152f6f6e7154cbc96caf99035c0bad574667d.jpg)  
+Figure 7: Hand and body contacts in fitted motions. Time advances from left to right. Each pair shows the human demonstration and its fitted G1 reference along the prescribed object trajectory.
+
+Finger and support corrections. Keeping the video clock and object path fixed, we substitute the source finger angles into the fitted reach or take the trajectory just before support fitting.
+
+Table 5: Peak collision depth (mm) and frames with the zero-moment point (ZMP) or capture point outside the current or preview support region, respectively.
+
+<table><tr><td rowspan="2">Configuration</td><td colspan="3">Pedal (191 frames)</td><td colspan="3">Jug (266 frames)</td></tr><tr><td>Depth</td><td>ZMP</td><td>Preview</td><td>Depth</td><td>ZMP</td><td>Preview</td></tr><tr><td>Aligned proposal</td><td>8.76</td><td>165</td><td>119</td><td>29.00</td><td>210</td><td>163</td></tr><tr><td>Source finger angles</td><td>4.27</td><td>0</td><td>0</td><td>20.20</td><td>0</td><td>0</td></tr><tr><td>Before support fitting</td><td>4.08</td><td>112</td><td>82</td><td>2.94</td><td>217</td><td>159</td></tr><tr><td>Full fit</td><td>4.06</td><td>0</td><td>0</td><td>3.05</td><td>0</td><td>0</td></tr></table>
+
+Efect of finger refinement. The source fingers stay within 3 mm of the jug throughout the grasp, yet their peak collision depth reaches 20.20 mm. Refitting reduces the peak to 3.05 mm. Fitting the stance also brings the estimated support measures inside their bounds in both recordings.
+
+Grasp transfer across 47 object types. We use one rendered view per GRAB clip [39], with known camera, masks and mesh. The 181 clips span 47 object types and eight participants. A clip passes when the robot completes every pickup. We vary the body adapter and share the cached estimates, O6 solver, contact windows and sole anchors.
+
+![](images/48f7e41bace6e87ca2fa678c423f55852bd49d8a5460fb02d9561f67287604b9.jpg)  
+Figure 8: Grasping across object shapes. Twelve guided replays from GRAB. Each view shows the O6 hand at the highest recorded object position in the first accepted YanLing replay for that clip.
+
+Table 6: Completed GRAB clips by proposal budget. Each row uses the same grasp search.
+
+<table><tr><td>Body adapter</td><td>1</td><td>3</td><td>9</td><td>13</td><td>Full search</td></tr><tr><td>GMR</td><td>30</td><td>67</td><td>88</td><td>101</td><td>137</td></tr><tr><td>GRAIL body adapter</td><td>27</td><td>62</td><td>89</td><td>107</td><td>145</td></tr><tr><td>YanLing</td><td>33</td><td>68</td><td>94</td><td>112</td><td>153</td></tr></table>
+
+Whole-body stance fitting. Stance fitting succeeds on 181, 176 and 169 clips for YanLing, GRAIL and GMR. At full search YanLing gains 16 completions over GMR $( p = 0 . 0 0 1 )$ and eight over GRAIL $( p = 0 . 1 5 2 )$ . Appendix B reports the comparison on shared feasible stances.
+
+Load-aware grasp ranking. Ranking by peak load deficit raises first-replay completions from 33 to 43, a 30.3% relative gain over geometric ordering. All three orderings reach 94 clips after testing every feasible candidate in the initial bank of up to nine proposals per clip.
+
+Table 7: Candidate ordering on 181 clips with the same body fit and initial proposal bank.
+
+<table><tr><td>Ordering</td><td>First replay</td><td>First three</td><td>All feasible</td></tr><tr><td>Default geometric order</td><td>33</td><td>68</td><td>94</td></tr><tr><td>Peak load deficit</td><td>43</td><td>75</td><td>94</td></tr><tr><td>Flash CHORD terms on O6</td><td>25</td><td>68</td><td>94</td></tr></table>
+
+![](images/a913bc0ec266f474db71d88efcab2835143cdb88f688d8f37bc2d77a1e1afbd9.jpg)  
+Figure 9: Diferent starts, shared interaction. Top views show pelvis paths from sampled starts to the purple entry point. Below, a fixed start and three chair layouts require diferent commands at the same phase.
+
+## 4.3 Interaction-preserving data augmentation
+
+Grasp continuity across starts. For the jug and bin, all 24 approach edits preserve the fitted interaction and its relative timing after entry. Added steps postpone the jug grasp and extend the paper grasp.
+
+Motor replay under layout changes. We move the object, support and goal together while keeping the robot start fixed. Four clips from three HOI-M3 recordings [40] supply 100 layouts each, with ofsets up to 30 cm and yaw changes up to 30<sup>◦</sup>. Of the 400 layouts, 379 satisfy the initial collision constraints.
+
+Table 8: Accepted motor demonstrations by task and displacement band.
+
+<table><tr><td>Source clip</td><td>Easy</td><td>Medium</td><td>Hard</td><td>All</td></tr><tr><td>Push chair</td><td>30/30</td><td>40/40</td><td>30/30</td><td>100/100</td></tr><tr><td>Align and dock chair</td><td>30/30</td><td>39/40</td><td>21/30</td><td>90/100</td></tr><tr><td>Pull and turn chair</td><td>21/30</td><td>16/40</td><td>9/30</td><td>46/100</td></tr><tr><td>Lift and return keyboard</td><td>30/30</td><td>38/40</td><td>21/30</td><td>89/100</td></tr><tr><td>All requests</td><td>111/120</td><td>133/160</td><td>81/120</td><td>325/400</td></tr></table>
+
+Table 9: Motor demonstration coverage across 400 layouts with increasing search efort.
+
+<table><tr><td>Procedure</td><td>Accepted</td><td>Coverage</td></tr><tr><td>Direct reference tracking</td><td>14</td><td>3.50%</td></tr><tr><td>Transfer of calibrated commands</td><td>50</td><td>12.50%</td></tr><tr><td>Contact-event search</td><td>206</td><td>51.50%</td></tr><tr><td>YanLing (full search and refinement)</td><td>325</td><td>81.25%</td></tr></table>
+
+Independent verification. Full search and refinement yield 6.5 times as many demonstrations as direct command transfer. All 325 replay without falls in a separate MuJoCo process. The 95th percentiles of peak torso tilt and high-frequency leg oscillation are 23.0<sup>◦</sup> and 0.61<sup>◦</sup> RMS (Appendix C).
+
+## 4.4 Object-conditioned policy learning
+
+Control of an articulated object. Starting from BONES-SEED, the pedal actor learns to open the lid on all 51 nominal starts. At a threshold of 1 rad, 50 starts pass with object feedback and seven pass with the actor’s object inputs masked. Appendix D gives the training budgets.
+
+Response to displacement. We train two pedal controllers with the same motion previews and object inputs to both predictors. One actor receives the measured object state and the paired actor uses the same motion preview without that feedback. We move the bin 4 cm forward, back, left or right, beyond the 2.5 cm training jitter per axis. Each of 51 motions therefore yields four paired comparisons.
+
+![](images/e16a7b2dfca84f1ecea41705b6e03d60e77a7d20683aa272513fa53c9fbb9f8e.jpg)
+
+![](images/21e2587c4e1f5dfd8722fa86ca23c522496a570009e148f4d2b889fbf681c1ac.jpg)
+
+![](images/198bb44b08e717392072bd6e5c70a5b2251284e1169ac6fb0e6b12c09ea717fb.jpg)  
+Figure 10: Lid travel with and without object feedback. (a) Peak angles in 0.05 rad bins. (b) Fraction exceeding each threshold. Dots mark 1 rad. (c) Each point compares the same motion and ofset. Horizontal bars mark medians.
+
+Figure 11 shows one matched example per direction. The object-aware actor contacts the pedal on every start and increases peak lid angle in 200 of 204 paired tests. Mean peak angle rises from 0.970 to 1.151 rad and the median paired gain is 0.187 rad. Peak angles exceed 1 rad in 98.0% of trials with feedback (200/204) and 21.6% without it (44/204). The full actor exceeds 1 rad in every direction for 50 of 51 motions, compared with two for the paired actor (Figure 10).
+
+![](images/671291337d4ffc287542f10c63d8983a86bd2a602af24210e8615c2a13f3296e.jpg)  
+Figure 11: Peak lid angles in matched trials. For each 4 cm displacement we show the motion with the median paired gain among 51 starts. Headers give the displacement and motion ID. Rays show measured peak angles in radians relative to the closed lid.
+
+Eight-step motion prediction. We predict eight steps (160 ms) ahead using recorded onpolicy commands. Across 153 windows with lid travel of at least 0.05 rad, the model reduces final-angle mean absolute error by 98.7% relative to holding the current angle constant (0.0048 vs. 0.3644 rad). At the 0.65 rad threshold it identifies 100 of 101 open endpoints and all 52 closed endpoints. The actor uses measured angles during execution.
+
+## 4.5 Coordinated hand and foot control
+
+The disposal task combines sustained grasping, single-leg support and timed release. The selected policy opens the hand above the bin at or after a foot-driven opening and finishes upright on 47 of 51 starts. On 35 starts the paper also meets the full deposit criterion (Table 10).
+
+Table 10: Whole-body coordination on the 51 disposal references used for training and selection. Each row counts starts that satisfy the indicated conditions.
+
+<table><tr><td>Outcome</td><td>Required events</td><td>Starts</td></tr><tr><td>Stable finish B</td><td>Upright and slow over the final 15 control ticks</td><td>51/51</td></tr><tr><td>Lid opening</td><td>Foot drives the lid open</td><td>50/51</td></tr><tr><td>Aligned opening EB</td><td>Hand opens over the mouth with lid opening established, stable finish</td><td>47/51</td></tr><tr><td>Settled deposit GB</td><td>Paper held during opening, released and settled inside, stable finish</td><td>36/51</td></tr><tr><td>Joint completion GEB</td><td>Both aligned opening and settled deposit</td><td>35/51</td></tr></table>
+
+Lid clearance at hand opening. In all 35 joint completions the lid angle exceeds 1 rad when the fingers cross the opening threshold. The minimum angle is 1.230 rad and the median is 1.271 rad. We use flexor angles to detect hand opening and simulated contact to locate separation (Appendix D).
+
+Release timing and geometry. Across three repeats with 34, 35 and 32 joint completions, the paper center was above the bin mouth at final right-hand contact in all 101 completions. The median delay from last contact to the finger-opening threshold ranged from 0.38 to 0.40 seconds across repeats. In 70 completions the paper entered the bin before the fingers reached that threshold.
+
+Initial grasp registration. We replay the same weights and starts under seven conditions (Table 23). A body perturbation at reset can displace the palm relative to the paper. Applying the corresponding transform to the paper restores contact during opening on 44 starts and yields 26 joint completions. With dynamics randomization and pushes added, this registration recovers 19 joint completions.
+
+Release interlock under obstruction. At or after the reference release, the interlock checks that the last three lid readings each reach 0.65 rad. We score palm alignment separately. We block the lid and replay the same previews. Without the interlock, the hand opens on every start. With the interlock, the hand stays closed on all 51 starts. When the lid moves freely, the interlock permits opening on all 50 starts with a foot-driven opening.
+
+Table 11: Hand opening under a blocked lid. Counts use the selected disposal policy on 51 starts per condition.
+
+<table><tr><td>Mechanism</td><td>Interlock</td><td>Lid opens</td><td>Hand opens</td></tr><tr><td>Free</td><td>Off</td><td>50</td><td>51</td></tr><tr><td>Free</td><td>On</td><td>50</td><td>50</td></tr><tr><td>Blocked</td><td>Off</td><td>0</td><td>51</td></tr><tr><td>Blocked</td><td>On</td><td>0</td><td>0</td></tr></table>
+
+Hinge measurement latency. With the interlock active, replaying recorded hinge delays gives 31 joint completions, compared with 35 with current measurements. Both runs open the lid on 50 starts (Table 22).
+
+Release
+
+Rest
+
+Press
+
+Reach
+
+Hold
+
+Stand
+
+## 4.6 Sustained grasping and precise fingertip control
+
+Bag lifting and button pressing. We estimate dimensions from supplementary photographs and register the contact intervals in one RGB recording each of a bag lift and a button press. In MuJoCo, external support stabilizes the robot while the objects move freely under contact. In Figure 12, the bag moves less than 2 mm vertically before closure and rises 23.0 cm during the lift. Only the distal link of the right index finger touches button 5. The button travels 6.77 mm and returns to within 0.04 mm of its rest position.
+
+(a) Lift a shopping bag  
+Lift  
+![](images/42933d6aaeea2bf35279fb04922412624671e2eb5086718e17f6225945184ace.jpg)
+
+(b) Press the fifth-floor button  
+![](images/ccc57bd66f7dab9735d4edc379208ccc649ec16d81672824e78154cbf5ffab04.jpg)  
+Figure 12: Bag lifting and button pressing. Each column pairs a human observation with a synchronized, supported G1 replay in MuJoCo. Insets enlarge the O6 hand before, during and after contact onset.
+
+Target-conditioned control. In closed-loop simulation a separate controller for each task adjusts a frozen body tracker using the measured target position. The handle moves with the bag, while the button target remains fixed at its unpressed center. The controllers pass 27 of 31 bag trials and 55 of 63 button trials. Training includes all nominal targets and nine of the twelve layout variants per task (Section C.3).
+
+Table 12: Closed-loop simulation checks by condition. Each entry counts passed trials over attempted trials. The layout column includes the original bag placement.
+
+<table><tr><td>Task</td><td>Nominal</td><td>Shift</td><td>Bias</td><td>Layout</td><td>Total</td></tr><tr><td>Lift a bag</td><td>6/6</td><td>4/6</td><td>6/6</td><td>11/13</td><td>27/31</td></tr><tr><td>Press a button</td><td>17/17</td><td>13/17</td><td>14/17</td><td>11/12</td><td>55/63</td></tr></table>
+
+Transferring recorded commands. Across two calibrated replays the jug rises 40.1 cm and the lid reaches 1.42 rad at paper release (Appendix C).
+
+## 5 Real-world deployment
+
+## 5.1 Whole-body manipulation on G1
+
+We evaluate three physical skills that place diferent demands on hand motion and balance (Table 13). Each skill starts from its own setup and runs for ten attempts.
+
+Opening a refrigerator. The hand follows the arc of the handle as the door swings outward. The robot must adjust its reach throughout the pull and stay balanced as the door clears the retrieval path.
+
+Retrieving a can. With the door open, the robot reaches into the refrigerator, closes its fingers around a can and lifts it above the shelf rim. The grasp must support the can as the arm withdraws.
+
+Coordinating a press and release. The robot carries the paper in one hand while shifting its weight to operate the pedal. A successful deposit requires the foot to open the lid before release and the paper to settle inside.
+
+Table 13: Physical G1 trials. Success requires the indicated event and an unassisted stable finish.
+
+<table><tr><td>Skill</td><td>Capability</td><td>Required outcome</td><td>Success</td></tr><tr><td>Open refrigerator</td><td>Hinge control</td><td>Door clears the retrieval path.</td><td>6/10 (60%)</td></tr><tr><td>Retrieve can</td><td>Grasp retention</td><td>Can clears the rim and remains held.</td><td>4/10 (40%)</td></tr><tr><td>Deposit paper</td><td>Hand-body coordination</td><td>Foot opens lid before release and paper settles inside.</td><td>7/10 (70%)</td></tr></table>
+
+## 5.2 Object feedback during physical interaction
+
+The disposal task illustrates how YanLing connects measurements to motor commands. A calibrated external camera tracks markers on the pelvis, bin housing, pedal and lid. We express the bin pose and linkage state in the robot frame. A palm ofset estimates the paper position during the grasp, followed by free fall after release. The actor combines these 13 scene coordinates with robot observations and a motion preview to issue 29 body and 12 hand targets (Figure 13).
+
+![](images/c7771a9349662c911073a6ea821abf0bf2ba032e159afd5d47d10d279507a854.jpg)  
+Figure 13: State feedback for disposal. The log records the age of each hinge measurement.
+
+Control timing. The median control interval is 19.95 ms. Pedal and lid measurements reach the controller with median ages of 178 and 189 ms. We replay these delays in simulation to evaluate their efect on coordination (Table 22). Appendix E describes pose estimation and synchronization.
+
+(a) Refrigerator door rotation
+
+## Independent G1 recording
+
+![](images/aeba45855bd88b71f7d0b1c4ee43cdf50b9e4ae45d5bba3804f5860d8ed0c8f5.jpg)  
+Figure 14: Contact events in simulation and on G1. Timestamps are local to each recording. The rows show door rotation, shelf clearance and hand opening during a pedal press.
+
+Contact sequences on G1 and in simulation. Figure 14 aligns the views by physical events. The hand follows the door as it rotates. The retrieval clips show clearance of the shelf rim with two cans in simulation and one on G1. In disposal the lid rises before the fingers open. Appendix E describes the recordings and trial counts.
+
+## 6 Discussion
+
+A common representation for whole-body skills. Opening a door and pushing a chair involve diferent joint motions, yet both require the hand to follow a surface as the object moves. A surface anchor specifies where the hand should go. Its active interval tells the planner when the feet can change position while the hand stays in contact. This division lets the same fitting procedure handle a brief button press and a sustained two-handed lift.
+
+Expanding the training set from a few demonstrations. Four source clips yield 325 verified motor demonstrations across 400 layouts. The largest gains come from adapting the interaction to the new geometry. Contact-event search raises coverage from 50 to 206 layouts over direct command transfer. Refining the trajectories increases coverage to 325. Independent replay gives each accepted sequence a physical test of task completion and balance before it enters the training set.
+
+Learning from object motion. A motion preview describes the intended action. Object feedback reveals how much of that action has taken efect. With the same previews, the feedback policy opens the lid beyond one radian in all four displacement directions for 50 of 51 motions, compared with two for the masked policy. The distinction matters whenever the next action depends on the clearance created by the preceding one.
+
+## 7 Conclusion
+
+YanLing connects language-guided demonstration acquisition, whole-body retargeting, data augmentation and policy learning through a shared description of contact. A single demonstration can generate many approaches to an object, each checked for task completion and balance. The controller then uses object motion to adapt its actions during execution. Across tabletop grasps, moving mechanisms and physical G1 tasks, these results show how contact geometry and timing can turn human demonstrations into reusable training data for humanoid manipulation.
+
+## References
+
+[1] Qingwei Ben, Feiyu Jia, Jia Zeng, Junting Dong, Dahua Lin, and Jiangmiao Pang. HOMIE: Humanoid Loco-Manipulation with Isomorphic Exoskeleton Cockpit. arXiv:2502.13013, 2025.
+
+[2] Yanjie Ze, Zixuan Chen, João Pedro Araújo, Zi ang Cao, Xue Bin Peng, Jiajun Wu, and C. Karen Liu. TWIST: Teleoperated Whole-Body Imitation System. arXiv:2505.02833, 2025.
+
+[3] Antoine Miech, Dimitri Zhukov, Jean-Baptiste Alayrac, Makarand Tapaswi, Ivan Laptev, and Josef Sivic. HowTo100M: Learning a text-video embedding by watching hundred million narrated video clips. In IEEE/CVF International Conference on Computer Vision, 2019. Project page.
+
+[4] Suraj Nair, Aravind Rajeswaran, Vikash Kumar, Chelsea Finn, and Abhinav Gupta. R3M: A Universal Visual Representation for Robot Manipulation. arXiv:2203.12601, 2022.
+
+[5] Jiageng Mao, Siheng Zhao, Siqi Song, Tianheng Shi, Junjie Ye, Mingtong Zhang, Haoran Geng, Jitendra Malik, Vitor Guizilini, and Yue Wang. Learning from Massive Human Videos for Universal Humanoid Pose Control. arXiv:2412.14172, 2024.
+
+[6] Jiaman Li, Alexander Clegg, Roozbeh Mottaghi, Jiajun Wu, Xavier Puig, and C. Karen Liu. Controllable Human-Object Interaction Synthesis. arXiv:2312.03913, 2024.
+
+[7] Zhen Wu, Jiaman Li, Pei Xu, and C. Karen Liu. Human-object interaction from human-level instructions. In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV), October 2025. Author implementation.
+
+[8] Yinhuai Wang, Qihan Zhao, Yuen Fui Lau, Runyi Yu, Hok Wai Tsui, Qifeng Chen, Jingbo Wang, Jiangmiao Pang, and Ping Tan. HumanX: Toward Agile and Generalizable Humanoid Interaction Skills from Human Videos. arXiv:2602.02473, 2026.
+
+[9] Haoyang Weng, Yitang Li, Nikhil Sobanbabu, Zihan Wang, Zhengyi Luo, Tairan He, Deva Ramanan, and Guanya Shi. HDMI: Learning Interactive Humanoid Whole-Body Control from Human Videos. arXiv:2509.16757, 2025.
+
+[10] Tianyi Xie, Haotian Zhang, Jinhyung Park, et al. GRAIL: Generating Humanoid Loco-Manipulation from World Models. arXiv:2606.05160v2, 2026
+
+[11] Xinghao Zhu, Zixi Liu, Shalin Jain, et al. Learning Dexterous Manipulation Using Contact Wrench Guidance From Human Demonstration. arXiv:2607.00033v1, 2026.
+
+[12] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka, Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath. SuperMimic: Scaling Humanoid Whole-Body Control with One Diferentiable World Model. arXiv:2610.28480, 2026.
+
+[13] Alexander Khazatsky, Karl Pertsch, Suraj Nair, et al. DROID: A Large-Scale In-The-Wild Robot Manipulation Dataset. arXiv:2403.12945, 2025.
+
+[14] ALOHA 2 Team, Jorge Aldaco, Travis Armstrong, et al. ALOHA 2: An Enhanced Low-Cost Hardware for Bimanual Teleoperation. arXiv:2405.02292, 2024.
+
+[15] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, et al. OpenVLA: An Open-Source Vision-Language-Action Model. arXiv:2406.09246, 2024.
+
+[16] NVIDIA, Johan Bjorck, Fernando Castañeda, Nikita Cherniadev, et al. GR00T N1: An open foundation model for generalist humanoid robots. arXiv:2503.14734, 2025.
+
+[17] Shivansh Patel, Shraddhaa Mohan, Hanlin Mai, Unnat Jain, Svetlana Lazebnik, and Yunzhu Li. Robotic Manipulation by Imitating Generated Videos Without Physical Demonstrations. arXiv:2507.00990, 2026.
+
+[18] Arthur Allshire, Hongsuk Choi, Junyi Zhang, David McAllister, Anthony Zhang, Chung Min Kim, Trevor Darrell, Pieter Abbeel, Jitendra Malik, and Angjoo Kanazawa. Visual Imitation Enables Contextual Humanoid Control. arXiv:2505.03729, 2025.
+
+[19] Zhengyi Luo, Ye Yuan, Tingwu Wang, et al. SONIC: Supersizing Motion Tracking for Natural Humanoid Whole-Body Control. arXiv:2511.07820, 2026.
+
+[20] Yuzhe Qin, Yueh-Hua Wu, Shaowei Liu, Hanwen Jiang, Ruihan Yang, Yang Fu, and Xiaolong Wang. DexMV: Imitation Learning for Dexterous Manipulation from Human Videos. arXiv:2108.05877, 2022.
+
+[21] Kailin Li, Puhao Li, Tengyu Liu, Yuyang Li, and Siyuan Huang. ManipTrans: Eficient Dexterous Bimanual Manipulation Transfer via Residual Learning. arXiv:2503.21860, 2025.
+
+[22] Chaoyi Pan, Changhao Wang, Haozhi Qi, et al. SPIDER: Scalable Physics-Informed Dexterous Retargeting. arXiv:2511.09484, 2026.
+
+[23] Quanzhou Li, Jingbo Wang, Chen Change Loy, and Bo Dai. Task-Oriented Human-Object Interactions Generation with Implicit Neural Representations. arXiv:2303.13129, 2023.
+
+[24] Hui Zhang, Sammy Christen, Zicong Fan, Luocheng Zheng, Jemin Hwangbo, Jie Song, and Otmar Hilliges. ArtiGrasp: Physically Plausible Synthesis of Bi-Manual Dexterous Grasping and Articulation. arXiv:2309.03891, 2024.
+
+[25] Bharat Lal Bhatnagar, Xianghui Xie, Ilya A. Petrov, Cristian Sminchisescu, Christian Theobalt, and Gerard Pons-Moll. BEHAVE: Dataset and Method for Tracking Human Object Interactions. arXiv:2204.06950, 2022.
+
+[26] Zicong Fan, Omid Taheri, Dimitrios Tzionas, Muhammed Kocabas, Manuel Kaufmann, Michael J. Black, and Otmar Hilliges. ARCTIC: A Dataset for Dexterous Bimanual Hand-Object Manipulation. arXiv:2204.13662, 2023.
+
+[27] Liu Cao, Xingze Wu, Jingzhi Cui, Botian Xu, Mingzhi Pei, Ruoqu Chen, and Mengdi Xu. Weave: Learning whole-body dexterous loco-manipulation from human-object interactions. arXiv:2609.16683, 2026.
+
+[28] Weijie Shen, Yitian Liu, Zhixuan Liang, Yiming Meng, Yusen Qin, Yichao Yan, XiaoKang Yang, Feng Yang, Lei Xu, Xinping Guan, and Yao Mu. Human, Meta-Human, Humanoid: One small step toward scaling whole-body dexterous humanoid data from third-person videos. arXiv preprint arXiv:2612.23185v1, 2026.
+
+[29] Guanyu Cai, Zheng Cao, Quanbao Lin, Tengjie Zhu, Guanzhu Ren, Yu Zhang, Tianchen Deng, and Yao Mu. HuScale: Scalable task-level data generation for humanoid loco-manipulation with KeypointVLA. arXiv:2611.36260, 2026.
+
+[30] Bowen Wen, Wenzhao Lian, Kostas Bekris, and Stefan Schaal. You Only Demonstrate Once: Category-Level Manipulation from Single Visual Demonstration. arXiv:2201.12716, 2022.
+
+[31] Soroush Nasiriany, Abhiram Maddukuri, Lance Zhang, Adeet Parikh, Aaron Lo, Abhishek Joshi, Ajay Mandlekar, and Yuke Zhu. RoboCasa: Large-Scale Simulation of Everyday Tasks for Generalist Robots. arXiv:2406.02523, 2024.
+
+[32] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel van de Panne. DeepMimic: Example-Guided Deep Reinforcement Learning of Physics-Based Character Skills. arXiv:1804.02717, 2018.
+
+[33] Georgios Pavlakos, Vasileios Choutas, Nima Ghorbani, Timo Bolkart, Ahmed A. A. Osman, Dimitrios Tzionas, and Michael J. Black. Expressive Body Capture: 3D Hands, Face, and Body from a Single Image. arXiv:1904.05866, 2019.
+
+[34] Zehong Shen, Huaijin Pi, Yan Xia, Zhi Cen, Sida Peng, Zechen Hu, Hujun Bao, Ruizhen Hu, and Xiaowei Zhou. World-Grounded Human Motion Recovery via Gravity-View Coordinates. arXiv:2409.06662, 2024.
+
+[35] Yufei Xu, Jing Zhang, Qiming Zhang, and Dacheng Tao. ViTPose: Simple Vision Transformer Baselines for Human Pose Estimation. arXiv:2204.12484, 2022.
+
+[36] Jiahui Huang, Qunjie Zhou, Hesam Rabeti, et al. ViPE: Video Pose Engine for 3D Geometric Perception. arXiv:2508.10934, 2025.
+
+[37] Hanyang Cao, Yuetong Fang, Taesoo Kwon, Runyi Yu, Ji Ma, Jing Tan, Yangchen Zhou, Baoze Du, Yi Gu, Yukang Gao, Ruoli Dai, Lei Han, and Renjing Xu. Unified motion retargeting for humanoids with learned point cloud correspondence. arXiv preprint arXiv:2609.02134, 2026.
+
+[38] CuboiLeo. SuperMimic-Reproduced, BONES-SEED 100k release. Software and model weights, 2026.
+
+[39] Omid Taheri, Nima Ghorbani, Michael J. Black, and Dimitrios Tzionas. GRAB: A Dataset of Whole-Body Human Grasping of Objects. arXiv:2008.11200, 2020.
+
+[40] Juze Zhang, Jingyan Zhang, Zining Song, Zhanhe Shi, Chengfeng Zhao, Ye Shi, Jingyi Yu, Lan Xu, and Jingya Wang. HOI-M<sup>3</sup>: Capture multiple humans and objects interaction within contextual environment. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, pages 516–526, 2024.
+
+[41] Javier Romero, Dimitrios Tzionas, and Michael J. Black. Embodied hands: Modeling and capturing hands and bodies together. ACM Transactions on Graphics, 36(6):245:1–245:17, 2017. Publisher record.
+
+[42] Jinglei Zhang, Jiankang Deng, Chao Ma, and Rolandos Alexandros Potamias. HaWoR: World-Space Hand Motion Reconstruction from Egocentric Videos. arXiv:2501.02973, 2025.
+
+[43] Georgios Pavlakos, Dandan Shan, Ilija Radosavovic, Angjoo Kanazawa, David Fouhey, and Jitendra Malik. Reconstructing hands in 3d with transformers. In CVPR, 2024.
+
+[44] Xinyue Wei, Minghua Liu, Zhan Ling, and Hao Su. Approximate convex decomposition for 3d meshes with collision-aware concavity and tree search. ACM Transactions on Graphics, 41(4), 2022.
+
+## A Demonstration acquisition and prompts
+
+We use the same instruction across calls (Table 14).
+
+Table 14: Example task and excerpts from the English prompts. The final column specifies the information consumed by the next stage.
+
+<table><tr><td>Source</td><td>Prompt excerpt</td><td>Use</td></tr><tr><td>Task</td><td>Drop paper in a pedal bin</td><td>Desired outcome</td></tr><tr><td>Search</td><td>You find existing public videos to use as references for whole-body robot imitation.</td><td>Candidate clips and provenance</td></tr><tr><td>Video model</td><td>One adult human, full body in view from head to both feet throughout.</td><td>Body and contact visibility</td></tr><tr><td>Contact analysis</td><td>Distinguish ordinary ground support from task-object contact.</td><td>Active effector and target part</td></tr><tr><td>Scene proposal</td><td>Do not invent hidden observations as measurements.</td><td>Candidate geometry and uncertainties</td></tr><tr><td>Registration</td><td>Do not output world positions, yaw, camera parameters, tools, or executable content.</td><td>Image landmarks for metric fitting</td></tr></table>
+
+Selecting a source. For fully scored clips the retrieval score is a weighted sum (Table 15). Missing scores trigger a keyword-overlap fallback. If footage is unavailable, the result remains a candidate list. A video model must return a playable shot before reconstruction begins. In the local audit the fallback extracts distinct English words of at least three letters, removes five stopwords and scores the fraction found as substrings of the title and description. We keep the three filenames fixed across both conditions. The additional descriptions and all six requests are included in the evidence archive.
+
+A failed enclosure triggers a new grasp. A missed target triggers a phase or reach revision. For the illustrated release a quintic phase controls spherical interpolation at each joint. The object follows the hand until detachment, then a prescribed ballistic path.
+
+## A.1 Structured animation and partial observation
+
+The structured route in Section 3.2 retains the motion parameters alongside the rendered clip. Figure 15 separates the hand proposal from the endpoint interpolation used in the deposit sequence.
+
+Table 15: Retrieval weights and constraints for local synthesis. The weights apply only to the retrieval route.
+
+<table><tr><td>Criterion Weight</td><td>Action 0.55</td><td>Object 0.20</td><td>Framing 0.15</td><td>Contact 0.10</td></tr><tr><td colspan="2">Interaction</td><td colspan="2">Fitted variables</td><td>Checks or repair</td></tr><tr><td colspan="2">Deposit</td><td colspan="2">SMPL-X pose, root, foot support and hand targets</td><td>Enclosure, penetration, reach, release clearance and containment</td></tr><tr><td colspan="2">Irregular grasp</td><td colspan="2">Object-relative grasp and fitted open pose</td><td>Retain the FingerNet [7] proposal and interpolate the fitted poses</td></tr><tr><td colspan="2">FingerNet input</td><td colspan="2">100 wrist-local distances to the nearest object vertices per frame, encoded by an MLP</td><td>Condition on the encoded distances and two endpoint poses. Mask interior frames</td></tr><tr><td colspan="2">Denoising</td><td colspan="2">Four transformer layers, four heads, width 512</td><td>Predict 15 joint rotations in 6D over 30 samples. Keep the raw proposal</td></tr><tr><td colspan="2">Cylinder</td><td colspan="2">Object pose within a parallel O6-compatible grasp</td><td>Opposing palm and finger contact, collision-free opening</td></tr><tr><td colspan="2">Open-palm push</td><td colspan="2">Reach to a moving slider or hinged face</td><td>Foot anchors, finite surface, elbow, forearm and wrist posture</td></tr></table>
+
+![](images/10fe67f111ff7744e06d139a6570125e8e84cf16e49d32ef523bf41d127b1d66.jpg)  
+Figure 15: Synthesizing a 4D interaction. (a–b) The request supplies contact phases. An optional recording constrains visible joints. (c) A frozen FingerNet [7] denoises rotations condi tioned on endpoint poses and wrist-relative basis point set distances. (d) The illustrated release uses interpolated endpoints and a clearance check. The difusion sample is retained separately.
+
+We encode distances to the object in wrist coordinates to condition a pretrained difusion transformer [7]. A sample proposes finger rotations. The deposit operator uses a smooth schedule between the fitted endpoints, allowing us to inspect wrist placement and opening clearance independently of the sampled motion.
+
+Completing a partially observed interaction Incomplete framing removes spatial constraints even when the clip contains the entire action. Let <sup>ˆ</sup>j<sub>kt</sub> be joint k reconstructed by GVHMR [34] and v<sub>kt</sub> its visibility weight from ViTPose [35]. The observation term in the SMPL-X [33] fit has the form
+
+$$
+L _ {\mathrm{obs}} (X _ {H}) = \frac {1}{T | \mathcal {K} |} \sum_ {t = 1} ^ {T} \sum_ {k \in \mathcal {K}} v _ {k t} \| j _ {k} (X _ {H, t}) - \hat {j} _ {k t} \| ^ {2}.
+$$
+
+Here K indexes fitted joints, and $j _ { k }$ denotes the registered joint position. When ground support is unobserved, we remove horizontal pelvis translation from the fitted joints for this comparison. A separate torso-axis term constrains lean. A joint outside the image contributes no direct evidence. Contact phases, body kinematics and support constrain its completion. These constraints also afect observed joints through the kinematic chain. A change to the supporting foot can move the shoulder and alter the reach. We inspect visible-joint agreement together with task geometry.
+
+Fitting an unseen stance. A partial third-person view is completed by keeping the observed hand and object events fixed while the support fit solves the missing lower-body state. The corrected sequence is accepted only after the task-geometry and balance checks agree with the visible landmarks.
+
+## A.2 Demonstration selection and observation protocols
+
+Retrieval example. The initial filename query Press the pedal and throw the rubbish into the bin precedes caption-based retrieval. We provide one manual description per clip. In the caption search, the words pedal, paper and bin identify the corresponding recording, and the selector passes its digest to reconstruction.
+
+Source selection across five requests. We evaluate source selection on five language requests with separate retry budgets for search, structured animation and video generation. The selector records a source digest and passes the chosen clip to the common reconstruction front end.
+
+Hand observation protocol. We process each 720p clip at 30 Hz with the static-camera setting and a common intermediate Dyn-HaMR fit at iteration 78. We include local HaMeR recovery and exclude frames filled by carrying forward a previous estimate. Tracker outputs are stored with the source digest for replay.
+
+Joint visibility in video. We run the same ViTPose detector on 30 Hz frames and count a joint when its score reaches 0.45 and its distance from the crop boundary exceeds a margin of 1.5% of the shorter image side. The twelve landmarks comprise both shoulders, elbows, wrists, hips, knees and ankles. This image test runs before camera estimation and is stored with the source digest.
+
+## B Reconstruction and contact checks
+
+The RGB overlays in Figure 4 use GVHMR with ViPE and $\mathrm { D y n \mathrm { - } H a M R }$ hand estimates [34, 36, 11]. We project the fitted MANO joints [41] onto the recording. The disposal reference uses GVHMR and HaWoR (Table 16). Native animation supplies SMPL-X tracks directly.
+
+Table 16: Inputs to the reconstruction and replay studies.
+
+<table><tr><td>Study</td><td>Input to the reported stage</td></tr><tr><td>Disposal reference</td><td>GVHMR body and HaWoR hands [42] on the calibrated recording.</td></tr><tr><td>HOI-M3 layouts</td><td>GVHMR in static-camera mode, HaMeR hands [43] and UMR retargeting.</td></tr><tr><td>GRAB</td><td>Cached body and hand estimates from a rendered view with known camera, masks and object mesh.</td></tr></table>
+
+Conditions for contact fitting. For a new scene, Astra can request candidate links and contact events from a GPT model via the OpenAI SDK. Registration uses metric scale and image evidence. The proposal adapter skips events marked uncertain and uses a default confidence cutof of 0.7 for anchor construction. In the surface calibration step, events below 0.7 are excluded and an efector already handled by the dedicated grasp solver remains protected. These cutofs apply to the corresponding adapters. Confidence ranks candidate anchors for screening.
+
+Support and grasp. We estimate the ground wrench by inverse dynamics, accounting for carried mass, rolling resistance and coupled pedal and lid torques where applicable. Knees and a pedal at its mechanical stop can contribute support A dedicated grasp fit can rank contact patches by their ability to supply force and moment under friction. We protect its release schedule during subsequent surface correction. We evaluate proximity geometrically and verify the resulting grasp by replay.
+
+Table 17: General retargeting checks, separate from the tabletop search. An improvement in proximity can coexist with penetration. The solver tests both.
+
+<table><tr><td>Stage</td><td>Parameters and acceptance rule</td></tr><tr><td>Body refinement</td><td>Nine segment directions, at most five step sizes. Freeze saturated joints and limit changes to 6° within joint bounds</td></tr><tr><td>Direction agreement</td><td>Lower mean error. Allow at most 0.1° increase at the 90th percentile and 1% increase in RMS direction rate</td></tr><tr><td>Palm and ankle drift</td><td>At most 2 mm and 1° during body refinement</td></tr><tr><td>Event eligibility</td><td>Confidence ≥ 0.7, duration ≥ 0.2 s and at least five samples</td></tr><tr><td>Local surface</td><td>Within 15 mm of the nearest surface to the anchor. Taper up to 0.15 s on either side</td></tr><tr><td>Joint correction</td><td>Up to 0.15 rad per arm joint and 0.32 rad per driven digit</td></tr><tr><td>Penetration</td><td>Tolerance 0.4 mm. Reduce the peak without increasing the 90th percentile or decreasing the fraction within 3 mm</td></tr><tr><td>Support</td><td>Floor samples within 6 mm, positive vertical force, horizontal-to-vertical force ratio ≤ 0.55, capture horizon 0.55 s</td></tr><tr><td>Support refit</td><td>At most ten revisions. Mean direction change ≤ 5°, pelvis shift ≤ 15 cm, active palm shift ≤ 3 mm. Keep fingers fixed</td></tr></table>
+
+Tabletop eligibility and geometry. The ordinary video route checks for a single active hand, a compatible free rigid mesh, support evidence and a feasible event schedule. Some overhand profiles allow an inferred final release. We record that inference separately. The mesh supplies object geometry. For tasks that require measured motion, we also register the observed object trajectory.
+
+A watertight mesh occupying at least 92% of its convex hull volume keeps the original hull. Otherwise CoACD proposes up to 24 regions. We assign source triangles to regions before constructing collision hulls. The visual mesh retains its inertial contribution. The extra collision parts add no mass. For an overhand pinch the fixed support uses a positive contact time constant capped at 3 ms and a mixing weight of 1000 on adjusted geoms. We keep hand friction unchanged.
+
+Default proposal budget. The first stage allows nine geometric proposals and four corrections based on preceding replays. If a feasible grasp has failed, the solver can try 32 further regional fits, 24 clearance or placement adjustments and 12 corrections toward the finger angles achieved during replay. An infeasible fit consumes proposal budget without a physics run. The last stage evaluates up to three promising traces at four feedback weights. A separate operation can replay a reviewed seed and try up to 24 wrist and closure adjustments. Extended recovery can reuse earlier proposals with clip-specific search budgets.
+
+L2 acceptance for a tabletop sequence. The object starts free and supported, with at most 3 mm of drift before contact. We reject welds and connections to the object and require zero object state writes during integration. Each contiguous excursion above 25 mm contributes one peak. The full list must equal the ordered peaks in the contact windows. At each peak the active hand touches the object and the support does not. In each window the thumb and at least one other digit must simultaneously exert normal forces above 0.05 N in at least 90% of samples. We require contact continuity, including a maximum gap of 0.1 s. The object must return to support while touching the hand before the next lift or final separation. After release both hands must remain clear. The object ends supported, with height error below 10 mm and axis change below 10<sup>◦</sup>. The replay also checks motion quality, tracking errors up to 0.1 rad for the robot joints and robot penetration up to 10 mm.
+
+Matched body adapters. We use the GRAIL SMPL-X to G1 mapping with its ten-frame initialization prefix and the separate General Motion Retargeting (GMR) adapter. Each supplies the root pose and 29 body angles on the same clock. We keep all 22 O6 coordinates from the common hand fit. Each body uses the same four search stages. The number of actual replays depends on feasibility and early success. The 13-slot column counts only accepted indices 0 through 12. Failed fits consume slots. We compare paired binary outcomes with an exact two-sided McNemar test and use 10,000 paired resamples for descriptive intervals. Clips can share participants and objects. We report unadjusted tests and treat
+
+comparisons as exploratory.
+
+Contact guidance on O6. The G1 configuration in Flash CHORD uses DEx3 hands. We apply its published wrench support and contact scoring kernels to O6 candidates. The RGB cache lacks measured 3D human contacts. At each estimated lift peak we take the nearest observed hand sample, express the five MANO-derived fingertip targets in the registered object frame and center the midpoint between the thumb and the mean opposing fingertip on the object center of mass. The closest triangle centroid to each target supplies a point and an inward normal. This approximation assumes five contacts. For the candidate, we use the nominal O6 contact manifold at its planned lift peak. Neither ranking uses a physically integrated state or future ground-truth motion.
+
+Each contact set defines a support function over 512 common six-dimensional directions (seed zero). Each contact contributes its normal and eight friction cone edges, with coeficient 0.1 in this descriptor only. Torques are scaled by the object radius. The ranking score is the mean across lift events of $1 0 S - P _ { \mathrm { m i s s } } - 1 0 P _ { \mathrm { u n i n t e n d e d } }$ , where S uses the oficial tolerance and variance of 0.1. We retain the simulation’s original friction. This experiment evaluates contact-based ordering. Each ranking reorders the same bank of feasible grasps.
+
+Execution modes. A cached review can interpolate a monotone event map and rotate free joints by quaternion interpolation. This review can use supplied foot targets. In motor validation, SONIC consumes human commands for the proposal and uses its G1 encoder for independent replay [19]. We remove any guide used during the press and check balance, local loads and object response. The measuredobject configuration additionally requires BONES-SEED replay [38]. Motor replay tests whether the robot realizes the commanded contacts from reset.
+
+## B.1 Trajectory and contact refinement
+
+Hand–body retargeting We use Unified Motion Retargeting (UMR) [37] to initialize the G1 body motion. A separate fit of palm-relative fingertips initializes the six O6 drives of each hand and derives follower angles through the finger linkages. Starting from the body trajectory $q ^ { 0 } .$ , let $d ( q )$ stack pelvisrelative unit directions for the torso and limbs, and let $d ^ { h }$ denote their human counterparts. Write $r = d ( q ^ { 0 } ) - d ^ { h } , J = \partial d / \partial q$ , and D for temporal diferencing. We solve a bounded linearized problem over the entire clip,
+
+$$
+\min _ {\delta} \| r + J \delta \| ^ {2} + \lambda_ {v} \| D (r + J \delta) \| ^ {2} + \lambda_ {a} \| D ^ {2} \delta \| ^ {2} + \| L \delta \| ^ {2} + \lambda_ {q} \| \delta \| ^ {2}.
+$$
+
+L penalizes motion of the palms and ankles. A forward-kinematics check either accepts a scaled update or retains $q ^ { 0 }$ . This step leaves the root and fingers unchanged. The interaction determines how we subsequently couple the body and hand. General contacts use local surface correction. An eligible single-hand tabletop pickup in external reference mode invokes a dedicated search over grasp and scene placement.
+
+Support in the general fit. From the prescribed acceleration and estimated interaction loads we compute the ground wrench $( F _ { t } , M _ { t } )$ , expressed about an origin on the floor. For center of mass $c _ { t }$ at height $h _ { t } .$ , we estimate the zero moment point $z _ { t } ^ { \mathrm { s u p } }$ and capture point $\chi _ { t }$
+
+$$
+z _ {t} ^ {\mathrm{sup}} = (- M _ {y, t}, M _ {x, t}) / F _ {z, t}, \qquad \chi_ {t} = c _ {x y, t} + \sqrt {h _ {t} / g} \dot {c} _ {x y, t}.
+$$
+
+For $F _ { z , t } > 0$ , let $P _ { t }$ be the convex hull of the current support points. We require $z _ { t } ^ { \mathrm { s u p } } \in P _ { t } , c _ { x y , t } \in P _ { t }$ during double stance and $\begin{array} { r } { \chi _ { t } \in \mathrm { c o n v } ( \bigcup _ { u \in [ t , t + \Delta ] } P _ { u } ) } \end{array}$ . The last test permits motion toward an upcoming foothold. If the reference fails, we iteratively refit the body under contact and motion constraints while keeping the O6 joint sequence and event times fixed. We reject unresolved support violations. These estimates depend on the assumed loads and planned contacts.
+
+Search for a tabletop grasp. For a rigid mesh on a fixed support, a small change in the starting pose can let the O6 thumb oppose the fingers without reproducing a human wrist angle. We preserve the active hand and estimated contact intervals. We vary the initial placement $T _ { 0 } ,$ , the approach and the coupled finger targets. The solver can rotate the mesh onto another stable face. This freedom trades visual agreement for a physically achievable interaction. The arm and waist follow the proposed wrist motion with a regularizer toward the retargeted pose.
+
+A single convex hull can fill the gap inside a handle. We approximate concave collision surfaces by a union of convex parts while preserving the original inertial properties [44]. We sample opposing patches, test pad clearance against the union and rank feasible alternatives in pairs by how well forces within the friction cones support the estimated peak load. The estimated load deficit determines replay order.
+
+Use simulated contact to select the motion. Let $u _ { 1 : T } ^ { ( k ) }$ denote the robot targets for candidate k. We reset the scene with object pose $T _ { 0 } ^ { ( k ) }$ and integrate the robot and object state x with soft robot tracking,
+
+$$
+x _ {t + 1} ^ {(k)} = \Phi_ {\mathrm{MJ}} \Big (x _ {t} ^ {(k)}, u _ {t} ^ {(k)} \Big).
+$$
+
+Only the initial object pose enters the simulation. The predicted lift, digit loads, penetration and place ment guide further changes to registration, wrist clearance and finger closure. We stop at the first verified candidate. A reviewed target can separately seed a return correction if the grip slips during descent.
+
+## B.2 Paired checks of finger and support fitting
+
+Finger and support corrections. We reran the same fitting procedure on the pedal and jug recordings using the saved human estimates and scene proposals. All controls preserve the object path and the video clock. We first restore all 58 robot coordinates of the aligned proposal. A second control substitutes the 22 O6 coordinates from the aligned proposal into the final motion. A third takes the motion immediately before the final support solve. We verify exact equality of all O6 coordinates across that solve.
+
+The jug exposes a weakness of proximity alone. With source finger angles the hand stays within 3 mm of the jug throughout the grasp, yet collision depth reaches 20.20 mm. Refitting reduces the maximum to 3.05 mm. The change is much smaller for the paper. In both cases the substituted fingers also violate joint and acceleration bounds, so this test measures compatibility with the final reach. Support fitting removes all estimated violations in both recordings (Table 5), at a small cost in peak overlap for the jug. These measures describe the prescribed motion under the support model.
+
+We also measure horizontal sole motion. We count a foot in an interval when at least three sole samples lie within 6 mm of the floor at both endpoints. From the aligned proposal to the full fit, mean horizontal centroid speed falls from 48.67 to 4.18 mm/s on the pedal sequence but rises from 31.42 to 37.45 mm/s on the jug sequence. The eligible foot intervals change from 26 to 248 and from 202 to 381, respectively. These averages use the contact intervals of each fit. We report sliding separately from the support test.
+
+## B.3 Candidate order and body initialization
+
+Matched comparisons on the same clips. We repeated the search from the cached estimates for each body adapter. We retained all 181 clips, including those on which an adapter could not produce a feasible stance. We used no per-clip calibration. The scene XML, collision meshes, initial finger angles, source clock, hand side, event windows and support anchors were identical for each clip. Placement could adapt to each body. All runs used the same L2 acceptance code and 40 MuJoCo substeps per recorded frame interval.
+
+Body and support. For Table 6 we vary the body initialization and stop at the first accepted replay. The mean numbers of integrations for YanLing, the GRAIL adapter and GMR are 17.45, 18.70 and 17.48, respectively. Under shared sole anchors, the stance fit accepts 181, 176 and 169 clips. At full search YanLing completes 153 clips, compared with 145 for the GRAIL adapter and 137 for GMR. On the 169 clips with feasible stances for all three adapters, YanLing completes four more clips than GMR and three more than the GRAIL adapter.
+
+Contact-guided proposal ranking. The ordering study (Table 7) fixes the YanLing body. We score the nine initial geometric proposals before running the contact simulations. We compare their default order with two rankings. One applies YanLing’s peak load deficit to every feasible candidate. The other applies the contact objective from Flash CHORD [11] to estimated fingertip contacts and nominal O6 contacts. All rankings share one set of physical outcomes. Ties follow the original order. The bank contains 1,256 feasible candidates. The CHORD terms change the first choice on 148 clips relative to default order. On the first replay, the load-aware ranking passes 32 clips that the CHORD ordering misses, while the CHORD ordering passes 14 additional clips. By three attempts the counts are 75 and 68. With all feasible candidates tested, both orderings reach the same feasible bank. The two studies repeat 763 identical integrations with zero diference in generalized positions.
+
+## C Augmentation and motor verification
+
+Approach and grasp edits. A seeded Latin hypercube selects local edits. The approach planner checks continuity against the edited reference (Table 18). For a single pickup, the interpolation weight is $s ( u ) = 1 0 u ^ { 3 } - 1 5 u ^ { 4 } + 6 u ^ { 5 }$ , with u clipped to [0, 1]. The object ofset decays over the second half of the hold before opening. Simultaneous grasps are excluded from this edit.
+
+Table 18: Local proposal ranges and checks. Distances in the first row are additional approach lengths.
+
+<table><tr><td>Parameter</td><td>Range or decision rule</td></tr><tr><td>Approach bands</td><td>Near 4.5–7.8 cm, medium 16–39 cm, far 44–86 cm</td></tr><tr><td>Stance variation</td><td>Medium and far also vary lateral offset, yaw and width</td></tr><tr><td>Scene edit</td><td>Up to 18 cm per horizontal axis, yaw ±20°, time scale 0.95–1.25</td></tr><tr><td>Pickup edit</td><td>±2 cm per axis, reach blend up to 0.35 s</td></tr><tr><td>Inverse kinematics</td><td>At most five approach refits. Pickup tolerance 2 mm and 0.02 rad</td></tr><tr><td>Entry continuity</td><td>Blend over 0.33 s. Pelvis and center-of-mass velocity jumps each at most 0.08 m/s</td></tr><tr><td>Offline motor probe</td><td>Retry with duration factors 0.88 and 1.12 near entry</td></tr></table>
+
+The loader checks file identities and the interaction sufix. Sparse rays from the head camera check initial visibility. The optional motor probe tests the approach.
+
+Separate starting stance from grasp location. A distinct edit in the training pipeline can displace an isolated pickup by δ. With D denoting translation and w a smooth phase weight, the palm and object receive the same transform D(w δ) throughout the hold. Their relative pose therefore stays fixed. The ofset decays before opening or persists for a terminal carry. This edit changes the reference itself. The exact preservation rule above applies to the subsequent approach relative to its chosen reference.
+
+Algorithm 1 distinguishes three possible products of this procedure. The approach study evaluates references. The layout study on HOI-M3 verifies individual motor sequences. Training a controller to choose between responses requires complete pairs.
+
+<table><tr><td colspan="2">Algorithm 1 Contact-preserving variation and motor verification</td></tr><tr><td colspan="2">Input Fitted interaction, requested edits, required conditions and search budget.</td></tr><tr><td colspan="2">Output Accepted references, motor sequences or pairs, with per-request diagnostics.</td></tr><tr><td colspan="2">1 For each edit, start from the source scene and its contact record.</td></tr><tr><td colspan="2">2 For an approach edit, plan the prefix and extend any grasp already active at entry.</td></tr><tr><td colspan="2">3 For a layout edit, transform the contact targets and refit reach and support.</td></tr><tr><td colspan="2">4 Reject violations of the required event order, clearance or support constraints.</td></tr><tr><td colspan="2">5 If only a reference is requested, retain the fit and continue to the next edit.</td></tr><tr><td colspan="2">6 For each candidate within budget, reset the scene for each required condition.</td></tr><tr><td colspan="2">7 Integrate the motor commands with a free base. Check the condition-specific goal.</td></tr><tr><td colspan="2">8 For a pair, require two successful responses and distinct commands.</td></tr><tr><td colspan="2">9 Replay the recorded targets independently and verify the resulting states.</td></tr><tr><td colspan="2">10 On success, store the result and stop searching this edit. Otherwise update the search.</td></tr><tr><td colspan="2">11 Record the source identifier and search status.</td></tr></table>
+
+## C.1 Layout sampling and replay
+
+We calibrated four single-view RGB clips from three HOI-M3 recordings [40]. Figure 16 and Figure 17 pair the source views with the independently replayed motor commands. Two chair interactions share one recording. We reviewed event windows, contact anchors, scan alignment and grasp proposals with agent assistance. The scene uses simplified collision shapes, scaled furniture and fitted friction. All four sources passed constrained replay and a separate floating-base motor check. We fixed 100 layouts per clip (Figure 18). Each request keeps the robot start unchanged and moves the object, support and goal together. Independent Latin hypercube coordinates specify radius, azimuth and yaw. The three radial bands span 0–5, 5–15 and 15–30 cm with absolute yaw limits of 5, 15 and 30 degrees. An initial penetration above 10 mm counts as a failed request.
+
+After transferring the source command, we searched bounded corrections around hand contacts using the frozen BONES-SEED tracker. Additional attempts used measured wrist paths, changes to the approach and task-specific searches For pickups raising the wrists before reaching over the desk helped avoid early collisions. A turn required loaded right-hand contact, the intended direction of travel and rotation, release and a stable finish. The procedures in Table 9 share requests and acceptance criteria. The full procedure reuses successful commands and adds wrist feedback, approach corrections and task-specific retries. Across all procedures the log records 14,265 screening evaluations and 1,506 full evaluations.
+
+All 325 accepted streams reproduced in a separate MuJoCo process with 41 motor targets at 50 Hz and ten integration steps per target. We observed no falls among these replays. The 95th percentile of peak torso tilt was 23.0 degrees. The corresponding value for leg oscillation above 4 Hz was 0.61 degrees RMS.
+
+Additional motor replays. We regenerated motor targets from recorded reference commands and calibrated layouts for two further tasks. In a 417-step replay with the paper initially held, the foot pressed the pedal for 60 simulation steps before release. The lid angle at release was 1.42 rad and the paper remained inside the bin over the final 20 states. In a 542-step jug replay, opposing digits maintained contact over the final 20 steps and the lift reached 40.1 cm. Both replays reproduced the recorded generalized positions exactly in the same simulator.
+
+## C.2 From recorded motion to motor replay
+
+Each column pairs an HOI-M3 [40] frame with the corresponding instant in a floating-base replay. The simulator integrates 41 calibrated motor targets without object pose writes. These four clips precede augmentation (Table 8).
+
+(b) Lift and return the keyboard  
+![](images/6a158358df86e67e68762a4b2e3d909ddebe86fdaf2bb3d496a58a0321161ae6.jpg)
+
+(b) Align and dock the chair  
+![](images/d868a4ea53f0d809eaab02659b263b5e363f8bfa2c23aaabc6562561cf95033a.jpg)  
+Figure 16: Approach and alignment. Docking requires a turn before the final push.
+
+![](images/87bcb9ec9b5cb2ea6a70ce87a572f539ec607ef836c4a0e8689ce5780bc577bf.jpg)
+
+![](images/0007900819b67f4cf9862d64f56267aefdccf5135be2f5bd42173aa029ade2bc.jpg)  
+Figure 17: A change of support. The chair pivots on the floor. The demonstrator in blue lifts the keyboard clear of the table and sets it down again.
+
+## C.3 Changing the layout and the target
+
+![](images/34fd2ce6ba37be55e0285b68da9084382bad8b9332075d68d9fd379baed1b92a.jpg)  
+Figure 18: Layout variation under motor replay. Within each task and dificulty band we show the accepted request with the largest signed x ofset. Frames are sampled at 58% of the active interval for chairs and 33% for the keyboard, excluding the terminal hold. Each scene has its own calibrated commands. Table 8 summarizes accepted coverage.
+
+Variation in target placement. In Table 12 we use one controller per task and vary the target within each task. Every 20 ms the actor receives 77 proprioceptive features and the target position in the pelvis frame. The initial position selects a motion. Subsequent positions guide bounded corrections to the frozen body controller and O6 commands. The bag target moves with the handle. The panel target stays at the unpressed button center. The actor receives neither a floor index nor button travel. These adapters use ofline transitions and short model rollouts without the paired recovery curriculum.
+
+Protocol and interpretation. We vary bag height from 20 to 30 cm in 5 cm increments, measured either with or without handles. We shift the bag by (±6, −5) mm or the panel by (±8, 6) mm with 2<sup>◦</sup> yaw in either direction. Bias trials instead add (±3, −2, 3) mm to the measured position. One biased reach for button 1 contacted button 2. All nominal targets appeared in training. Nine of twelve layout variants per task also appeared in training. We selected bag update 100 using the size checks and evaluated panel update 500. We evaluate both controllers deterministically on the same objects.
+
+## D Reference-conditioned policy experiments
+
+Training inputs. We verify the video, scene and motion digests for all 51 references. The packed joint and root coordinates match the fitted trajectories to within $\bar { 1 0 } ^ { - 5 }$ before conversion from 17,168 frames to 28,563 frames at 50 Hz. The pedal and bin heights are 10 and 57 cm.
+
+Optimization. The dynamics MLP has three hidden layers of width 2,048. After 40 warm-up ticks we schedule 0.4 actor updates per tick with ten dynamics batches per update and discount 0.99. The predictor ablation zeroes the canonical object features entering the dynamics MLP. It retains the integration state and critic inputs. The actor ablation zeroes the object features at training and execution while retaining the preview and proprioception.
+
+Layout perturbations. Pedal training perturbs eligible resets with probability 0.75 (at least 20 ticks left, absolute lid angle below 0.03 rad). Independent uniform ofsets span ±2.5 cm per horizontal axis and $\pm 5 ^ { \circ }$ yaw. We pair trials by motion and displacement.
+
+Table 19: Fixed-budget training and evaluation on 51 starts.
+
+<table><tr><td>Setting</td><td>Pedal only</td><td>Disposal</td></tr><tr><td>Seed, control rate</td><td>0, 50 Hz</td><td>0, 50 Hz</td></tr><tr><td>Environments, ticks</td><td>4,096, 24,000</td><td>2,048, 24,000</td></tr><tr><td>Simulated transitions</td><td>98,304,000</td><td>49,152,000</td></tr><tr><td>Actor updates through dynamics</td><td>9,584</td><td>9,584</td></tr><tr><td>Actor and dynamics batch sizes</td><td>2,048</td><td>2,048</td></tr><tr><td>Prediction and imagination horizons</td><td>8, 32</td><td>8, 32</td></tr><tr><td>Initial actor and model learning rates</td><td> $5 \times 10^{-5}$ ,  $2 \times 10^{-4}$ </td><td> $5 \times 10^{-5}$ ,  $2 \times 10^{-4}$ </td></tr><tr><td>Model-based training (hours)</td><td>3.71</td><td>5.61</td></tr><tr><td>Fixed-budget results</td><td>51/51 open</td><td>3/51 joint</td></tr></table>
+
+In Figure 10, gain is the full actor peak minus the masked actor peak. In the order $+ x , - x , + y , - y ,$ the full actor exceeds 1 rad on (50, 50, 50, 50) references and the masked actor on (4, 13, 11, 16). At 0.65 rad the corresponding counts are (51, 51, 51, 51) and (50, 51, 50, 50).
+
+## D.1 Rewards and checkpoint selection
+
+Tracking weights are 0.5 for root pose terms, 1 for body positions, orientations and velocities (linear and angular), −0.1 for squared action changes and −2 for joint-limit violations. With [x]<sup>1</sup> denoting clipping to the unit interval, the pedal-only task adds $[ \eta _ { l } ^ { \mathrm { r e f } } / 0 . \dot { 1 } 5 ] _ { 0 } ^ { 1 } [ \eta _ { l } / 0 . 6 5 ] _ { 0 } ^ { 1 }$ . The disposal task instead adds the terms in Table 20.
+
+Table 20: Disposal reward before time integration. The adaptive multipliers are ordered as grasp, press, deposit and balance.
+
+<table><tr><td>Component</td><td>Signal and coefficient</td></tr><tr><td>Paper path</td><td>0.8 times a Gaussian score on position in the bin frame (9 cm scale), attenuated by 0.55 after the hold.</td></tr><tr><td>Grasp</td><td> $w_g$ times 0.25 finger tracking minus 1.5(1-Q) during the hold. Q is inverse quadratic in the error of the wrist-to-paper vector (3.5 cm scale).</td></tr><tr><td>Press</td><td>During pressing,  $w_p(0.35A + 0.45C + 1.6CDG)$ . A scores lateral alignment, C additionally scores vertical proximity (2.5 cm scale), and D is the smaller normalized hinge travel. The gate G changes from the hold indicator times Q to one in the continuation.</td></tr><tr><td>Deposit</td><td> $w_d(0.5R + 2S)$ . R scores separation and descent over the mouth with lid clearance. S scores containment of the rotated paper envelope, separation and low speed during the rest phase.</td></tr><tr><td>Balance</td><td>0.6 $w_b$ times uprightness, normalized height and a speed score in the rest phase (0.25 m/s and 0.55 rad/s scales).</td></tr></table>
+
+Disposal policy selection. For Table 10 we resume a separate policy at tick 21,000. The selected checkpoint achieves 35 joint completions (Table 21).
+
+Continuation schedule. We restart the actor and dynamics schedules at $5 \times 1 0 ^ { - 6 }$ and $2 \times 1 0 ^ { - 5 }$ for 3,000 ticks (6,144,000 transitions, 0.96 hours). From three ticks before to ten ticks after the reference release, we add to R the term
+
+$$
+e ^ {- \| d \| ^ {2} / 0. 0 4 ^ {2}} \sigma (h / 0. 0 2 5) (0. 4 + 1. 6 q) - s (1 - q), \qquad q = \sigma ((\eta_ {l} - 0. 6 5) / 0. 0 7).
+$$
+
+Here d measures horizontal distance outside the mouth inset by 1.5 cm, h is height above the rim in meters, s scores separation from the hand and σ is the logistic function. The weights for the press and recovery stage start at (1, 1.4, 0.6, 1.2). If opening and balance both reach 85% but fewer than 41 releases align with a stable finish, the weights become (1, 1, 1.5, 1.1). Otherwise, once these targets are met, the joint schedule uses the four running stage weights. Two successive rates of at least 90% permit decrements of 0.10 down to 0.55. A stage below 85% resets its weight to one. A drop of at least five aligned completions from the best resets all four. The first weight change occurs at tick 22,132.
+
+Checkpoint ranking. Every 500 ticks we rank policies on 51 references by aligned finishes, joint completions, settled deposits, stable finishes and openings, in that order.
+
+Table 21: Disposal continuation on the same 51 reference motions from frame one.
+
+<table><tr><td>Training tick</td><td>Lid open</td><td>Stable B</td><td>Aligned EB</td><td>Settled GB</td><td>Joint GEB</td></tr><tr><td>21,000 (initial)</td><td>49</td><td>51</td><td>16</td><td>40</td><td>12</td></tr><tr><td>22,500 (selected)</td><td>50</td><td>51</td><td>47</td><td>36</td><td>35</td></tr><tr><td>22,500 (repeat)</td><td>50</td><td>51</td><td>46</td><td>33</td><td>32</td></tr><tr><td>24,000 (final)</td><td>50</td><td>51</td><td>44</td><td>30</td><td>27</td></tr></table>
+
+## D.2 Event definitions and measurement replay
+
+Opening and alignment. The pedal-only test requires lid angle at least 0.65 rad at or after rightfoot contact. The disposal test requires simultaneous contact and opening. For the hand, let v point from the last reference grasp to the largest change of the five right flexors over the next 30 frames. We projec measured displacement onto v and divide by $\| \boldsymbol { v } \| ^ { 2 }$ . After a reading at or below 0.25, three consecutive readings at or above 0.50 confirm opening. We score the first of these three frames. The wrist-derived palm point must lie inside the horizontal mouth bounds and at or above the rim. The order criterion uses the first foot-driven opening. We also record the instantaneous lid angle at the detected hand event
+
+Settlement and stance. A deposit requires three or more hold samples with right-hand contact, including contact during a foot-driven opening, and a sample after the reference hold with neither hand touching the paper. The paper must finish inside, free of either hand and slower than 0.15 m/s for 15 ticks. For a stable finish we require no failure and 15 final ticks with root height at least 0.60 m, vertical alignment at least 0.94 and linear and angular speeds below 0.25 m/s and 0.55 rad/s.
+
+## D.3 Hinge measurement latency
+
+We subtract each sensor timestamp from callback time and round the age to 20 ms ticks (Table 26). The actor and interlock receive delayed hinge angles and current poses. We restart the trace per motion, reuse the first sample for negative indices and use current angles after the trace ends. Scoring uses current simulator state.
+
+Table 22: Hinge delays on 51 starts with current poses. Row one uses the selection run, followed by fresh replays.
+
+<table><tr><td>Hinge input</td><td>Interlock</td><td>Lid</td><td>Hand</td><td>Joint</td></tr><tr><td>Current</td><td>Off</td><td>50</td><td>51</td><td>35</td></tr><tr><td>Recorded ages</td><td>Off</td><td>50</td><td>51</td><td>35</td></tr><tr><td>Current</td><td>On</td><td>50</td><td>50</td><td>35</td></tr><tr><td>Recorded ages</td><td>On</td><td>50</td><td>50</td><td>31</td></tr></table>
+
+## D.4 Preserving the grasp at reset
+
+Registration moves the paper with the perturbed palm at initialization. The simulation then evolves the paper under contact. The held column records whether the right hand touches the paper while the foot opens the lid.
+
+Table 23: Disposal under perturbations. All rows use 51 starts and evaluation seed 198.
+
+<table><tr><td>Condition</td><td>Lid open</td><td>Held</td><td>Settled</td><td>Joint</td></tr><tr><td>Nominal</td><td>50</td><td>48</td><td>36</td><td>35</td></tr><tr><td>Dynamics randomization</td><td>46</td><td>45</td><td>34</td><td>25</td></tr><tr><td>Body pushes</td><td>50</td><td>46</td><td>35</td><td>32</td></tr><tr><td>Reset</td><td>50</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Reset with registration</td><td>48</td><td>44</td><td>35</td><td>26</td></tr><tr><td>Reset, dynamics and pushes</td><td>47</td><td>0</td><td>0</td><td>0</td></tr><tr><td>All three with registration</td><td>44</td><td>39</td><td>23</td><td>19</td></tr></table>
+
+## E Physical measurements and recording protocol
+
+Object pose estimation. We recover each pose using IPPE, check reprojection and use depth when available to resolve planar ambiguity. Let H align the camera frame to the pelvis heading using a calibrated up vector. The position of point $j$ and angle of a hinge with axis $u _ { j }$ are
+
+$$
+p _ {j} ^ {B} = H (p _ {j} ^ {C} - p _ {b} ^ {C}), \qquad \eta_ {j} = u _ {j} ^ {\top} \mathrm{Log} \big ((R _ {\mathrm{bin}} ^ {C}) ^ {\top} R _ {j} ^ {C} R _ {j, 0} ^ {\top} \big).
+$$
+
+The calibration $R _ { j , 0 }$ removes the marker ofset. Hinge angles relative to the housing determine the pedal surface point in $z _ { t } ^ { \mathrm { { \dot { b i n } } } }$
+
+Each sensor group carries its own timestamp. We reject missing markers and ambiguous depth estimates using the checks in Table 24.
+
+Table 24: Input acceptance thresholds for localization and the optional depth adapter.
+
+<table><tr><td>Measurement</td><td>Acceptance condition</td></tr><tr><td>Marker geometry</td><td>Four distinct 36h11 markers with calibrated side lengths and link transforms.</td></tr><tr><td>Depth agreement</td><td>If a depth estimate is available, marker depth must agree within 6 cm.</td></tr><tr><td>Hinge rotation</td><td>Rotation-vector component orthogonal to the hinge axis has norm at most 0.20 rad.</td></tr><tr><td>Paper after release</td><td>At least nine valid depth pixels within the registered mask.</td></tr><tr><td>Synchronization</td><td>Paper and pelvis timestamps differ by at most 50 ms.</td></tr></table>
+
+We mask faces after estimation and report times relative to each recording (Table 25).
+
+Table 25: Local times (s) in Figure 14. MuJoCo views share lighting, background and a $3 5 ^ { \circ }$ vertical field of view. Cameras are specified by azimuth, elevation and distance.
+
+<table><tr><td>Event</td><td>Simulation</td><td>Hardware</td><td>Render camera</td></tr><tr><td>Door rotation</td><td>Standing trajectory at 2, 13, 25</td><td>G1 head camera at 6.5, 18.9, 36.6</td><td>-47°, -21°, 3.72 m</td></tr><tr><td>Rim clearance</td><td>Dual-can PPO at 2.9, 8.9, 16</td><td>External view at 13, 20, 25.3</td><td>78°, -47°, 1.34 m</td></tr><tr><td>Hand opening</td><td>SuperMimic-based rollout at 1.2, 5.35, 5.82</td><td>Phone recording at 2.5, 5.8, 7.7</td><td>201°, -22°, 2.48 m</td></tr></table>
+
+Trial counts and recordings. Operators recorded task totals without per-trial checkpoint IDs. The recordings in Figure 1 and Figure 14 come from outside the scored trials and align by task event.
+
+Connecting a measurement to a command. Of 514 callbacks, 252 use the palm and 262 use free fall. At least one measurement is reused in 504 callbacks.
+
+Table 26: Age of individual inputs in the independent disposal log. Ages are in milliseconds.
+
+<table><tr><td>Scene quantity</td><td>Median</td><td>95th percentile</td></tr><tr><td>Bin position</td><td>391</td><td>4240</td></tr><tr><td>Bin orientation</td><td>290</td><td>4240</td></tr><tr><td>Pedal angle</td><td>178</td><td>457</td></tr><tr><td>Lid angle</td><td>189</td><td>546</td></tr><tr><td>Pedal surface point</td><td>206</td><td>836</td></tr></table>

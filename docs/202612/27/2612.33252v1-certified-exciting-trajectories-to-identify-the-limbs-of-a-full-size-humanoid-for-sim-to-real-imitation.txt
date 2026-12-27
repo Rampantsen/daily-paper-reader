@@ -1,0 +1,1013 @@
+# Certified Exciting Trajectories to Identify the Limbs of a Full-Size Humanoid for Sim-to-Real Imitation
+
+Constant Roux<sup>a,</sup>∗, Mathias Gatineau<sup>a</sup>, Vincent Bonnet<sup>a,b</sup>, Thomas Flayols<sup>a</sup>, Olivier Stasse<sup>a,c</sup>, Philippe Souères<sup>a</sup>
+
+<sup>a</sup>LAAS-CNRS, Université de Toulouse, CNRS, Toulouse, France <sup>b</sup>IPAL, Singapore
+
+<sup>c</sup>Artificial and Natural Intelligence Toulouse Institute (ANITI), Toulouse, France
+
+## Abstract
+
+Humanoid policies are often trained with the manufacturer’s (CAD) model, which difers from the robot. Classical exciting trajec<sub>2</sub> tories fix the duration and optimize a global criterion. We instead bound the accuracy and the coupling of each parameter, and the0 duration becomes the result. We minimize it by column generation over brief collision-free minimum-time motions. The certificate is checked before the experiment, for a rigid model and a reference noise. On a simulated Unitree H1-2, certified trajectories lastc 74 s for an arm and 24 s for the legs, at most half as long as literature designs, even with the same prior on the products of inertia<sup>e</sup> <sub>of the legs. On the robot, a leg design that misses the coupling bound gives a model about 20 % worse, while one that meets the</sub>D certificate predicts as well as ours from a longer motion. Our identified model, with flexible joints and load-dependent friction divides the torque error of the CAD model by four on the arm and two on the legs on exciting motions. Over 60 robot runs, imita2 tion policies trained with a model identified this way rather than the CAD one drift less, track the base velocity better and use less mechanical work. Their joint angle errors grow by at most 0.2◦. Under the same generic randomization, the efort and base velocit gains remain. For each of the 14 measures, the identified simulator is closer to the robot in at least two thirds of the runs. Mode and code: https://gepetto.github.io/robot-motion/certified-sysid/.
+
+Keywords: Dynamic identification, Exciting trajectories, Optimal experiment design, Humanoid robots, Sim-to-real transfer,c Imitation learning<sup>[</sup>
+
+![](images/ac703abd7c03dd3786ebee4bc08b6f4f267db1622f5229903a49f758ce755ba8.jpg)  
+(a) Anchored by the torso
+
+![](images/361659e9553262e7c2bf6681c6f3074e1c87698a652c72f002ee00ea08af8d37.jpg)  
+(b) On the force plate  
+Figure 1: The two setups of the identification. (a) The robot is anchored by its torso and plays the exciting trajectories, which identify the arms and the legs. (b) The robot stands on a force plate, which identifies the torso.
+
+## 1. Introduction
+
+Humanoids now perform martial arts and dances learned by imitation [1, 2]. Most of these policies are obtained by rein forcement learning in massively parallel simulators [3]. These simulators need a model of the robot, which describes its geometry, the inertial parameters of its links and the friction of its joints. The policy is optimized for this model, so an error in the model can degrade its performance once deployed on the real robot.
+
+However, these models do contain errors. For example, the model given by the manufacturer of the H1-2, which we call the CAD model, weighs about 67 kg, against about 71 kg measured on a force plate. It also leaves out the friction of the joints, as is often the case with such models. The measurements are not exact either, since the robot has no torque sensor and the efort estimated by its motors must be calibrated. Uncorrected, such errors in the dynamics harm the transfer to the real robot, especially for agile motions [4, 5].
+
+Domain randomization [6] covers these errors with ranges chosen by hand, which make the policy conservative when too wide [7, 8] and cannot cover an efect missing from the simulator. Learned corrections, an actuator network [4] or a residual action [5], give no physical parameters and need a working policy on the free-standing robot to collect their data.
+
+We propose instead to identify the robot with model-based methods [9–11], which have already been applied to humanoids [12–15]. They give an interpretable model that can be reused in another simulator. They also reduce the uncertainty of the parameters rather than cover it. In our case, the data come from a robot anchored by its torso (Fig. 1), with limits and collisions checked before the motion is played. With such data, the accuracy of each parameter and the coupling between parameters depend mainly on the motion that is played, called the exciting trajectory. This motion must be designed to make every parameter visible in the measured torques, because a pa rameter without a visible efect remains unknown, whatever the estimator.
+
+Classical exciting trajectories, including those of these humanoid works, do not guarantee before the experiment the accuracy of each base parameter, that is, of each combination of parameters visible in the torques. They are chosen within parametrized families, such as Fourier series, and optimize a global metric such as the condition number of the regressor [16] or the determinant of the Fisher information matrix [17]. A good global score can hide a poorly known parameter. The duration is fixed beforehand or read on a cost curve [18]. Nor do these criteria tell whether the parameters will be coupled. The error on one parameter can then be compensated by another, so that the torque is right on this motion with wrong values and wrong on another motion. Some methods, such as IDTD [19], penalize this coupling [20], but do not bound it.
+
+The duration of these motions matters as well, because even an anchored humanoid is at risk while it plays them. Its actuators also heat up and the friction of a joint depends on its temperature [21].
+
+We therefore reverse the problem. We set the required accuracy on each base parameter and a bound on their coupling, then we compute a short trajectory that satisfies them. The algorithm searches for short and fast motions one at a time, then assem bles and repeats them until the required accuracy is reached. The two conditions are checked on the planned motion before anything is played on the robot, for a rigid model and a reference white torque noise. We call this check the nominal certificate of the trajectory. For the legs, it also relies on a prior on the products of inertia, as tight as the accuracy target. Minimiz ing the duration of an experiment under an accuracy constraint already exists for linear systems [22, 23] and we extend it to a multibody robot with its limits and its collisions, where we bound both the accuracy and the coupling of each parameter.
+
+We validate the method in simulation, then on the Unitree H1-2 robot. In simulation, the full certificate is reached in 74 s on the arm, while the best design of the literature needs 2.3 times longer. On the legs, the classical log det designs never reach it and the others need at least twice as long. A Fourier series optimized with our criterion still needs longer on both systems, at every period we tried, so the criterion and the atoms both contribute. On the robot, the model identified with our method, which we call SysId, predicts the torques of motions never used for the identification better than the CAD model. Against designs of the literature, the bound on the coupling makes the diference on the legs. The log det design reaches the same accuracy as ours but misses this bound, and its model predicts worse. The IDTD design, certified as often as ours on the robot, predicts as well but from a motion nearly twice as long. On the arm, the three designs are played for about the same duration and their models predict within a few percent of each other. The remaining error there comes from efects that the model does not represent, which no certificate on the parameters can cover. Finally, we train imitation policies with the CAD model or with our SysId model, without or with random ization. This tests the SysId model against the CAD one, not the certificate itself. Fifteen seeds of each of the four condi tions were played on the robot, which gives 60 runs without a fall. With the SysId model, the policies use less efort, their base drifts less and their simulator predicts them better. They also track the velocity of the base better, while the error on the joint angles grows by at most 0.2◦. The gains on the efort and on the velocity of the base remain when both models receive the same generic randomization.
+
+Our contributions are as follows:
+
+• Certified exciting trajectories An algorithm computes a short trajectory within the joint, torque and collision limits of the anchored robot, with a certificate checked before it is played. The certificate bounds the accuracy of every base parameter at a reference noise and their coupling.
+
+• Hardware evidence On the H1-2, these trajectories give a model that predicts never-fitted motions better than the CAD model. On the legs, a design of the literature that misses the bound on the coupling gives a worse model, and one that meets the certificate as often as ours needs a longer motion. Imitation policies trained with our SysId model use less efort and are better predicted by their simulator.
+
+• An open model and open code We release the identified parameters of the H1-2 with their uncertainty, and the code of the design and identification pipeline, which builds on FIGAROH [24], at https://gepetto.github.io/ robot-motion/certified-sysid/.
+
+Section 2 presents the related work, Section 3 the method and Section 4 the results in simulation and on the robot. Section 5 concludes.
+
+## 2. Related work
+
+Our work connects three topics: the identification of a robot, the choice of the motion used to identify it and the transfer of a learned policy to the real robot.
+
+## 2.1. Identification ofrobots and humanoids
+
+The dynamics of a rigid robot is linear in its inertial and friction parameters, but only some combinations of them, the base parameters, are visible in the joint torques [10]. The classical approach estimates them by least squares, with the gains of the drives calibrated beforehand or jointly [25]. However, nothing in least squares ensures that the result corresponds to a physical body. Physical consistency is imposed by a matrix inequality on the pseudo-inertia [26] or by a parametrization that is phys ical by construction [27]. Bayesian methods add a prior, for example from the CAD model [28], or estimate the trajectory and the parameters together [29].
+
+Humanoids add a floating base, whose equation involves the contact forces but no joint torque [12]. With a force plate, the inertial parameters of a whole humanoid have been identified by hierarchical optimization [13] and from balanced motions optimized for their excitation [30]. More recent methods need only onboard sensors. They project the dynamics onto the null space of the contacts [14] or estimate the motion, the contact forces and the parameters together [15]. Another family tunes a diferentiable simulator until it reproduces the recorded mo tion [8, 31]. Toolboxes such as FIGAROH gather the classical methods for robots and humanoids [24].
+
+These works improve the estimator. The data come from the task, from a hand-designed motion or from a motion optimized over a fixed duration, so the accuracy of each parameter is a result of the experiment and not a requirement. The influence of the excitation on the estimation is even left as future work in [15]. We reuse a physically consistent Bayesian estimator and focus on the motion that feeds it.
+
+## 2.2. Exciting trajectories and optimal experiment design
+
+Exciting trajectories are usually optimized over a fixed duration. The criterion is the condition number of the regressor [16] or the log-determinant of the information matrix, often over the coeficients of a Fourier series [17]. Other works maximize the smallest eigenvalue of the Fisher information of a nonlinear system [32] or add the avoidance of self-collisions [33]. Lee et al. derive geometric criteria that do not depend on the coordinates and optimize them on arms and on a humanoid [34]. Katsumata et al. compare several criteria on a seven-joint arm and select the duration on the curve of the cost against time [18]. The dura tion is then a compromise chosen on that curve, which does not ensure a given accuracy on each parameter. All these criteria summarize the information in one number, which does not tell how well each parameter is known.
+
+A few works address the coupling between parameters. Villagrossi et al. add a correlation index to the cost [20]. For legged robots, active exploration maximizes the Fisher information of the parameters of a simulator [35]. IDTD, the closest work to ours, also rewards their decoupling, with a score based on the inverse of the variance inflation factor [19]. It improves the prediction of the motion of a real humanoid, but its authors report that the gains in control remain limited on this robot. These methods favor decoupled parameters within a given time, but they impose no threshold on the accuracy or on the coupling of each parameter.
+
+Optimal experiment design takes another view. An approximate design distributes the experiment over a set of candidates, with an equivalence theorem that tells when it is opti mal [36]. Vertex-direction and Frank–Wolfe algorithms build it by adding one candidate at a time [37, 38]. The worst variance of a single parameter is a known criterion, for which exact designs are computed by integer programming [39]. In robotics, weighted candidate configurations have been used fo the frequency-domain identification of industrial robots [40]. Least-costly design finally reverses the question and looks for the cheapest experiment that reaches a given accuracy [22]. The cost can be the duration, with one period of the input designed then repeated [23]. These last results hold for linear systems.
+
+We bring this reversed view to the motions of a multibody robot under its limits. The candidates are time-optimal motions and their duration is the cost. The result is certified on the worst parameter and on the coupling.
+
+## 2.3. Sim-to-real transferfor humanoid learning
+
+Humanoids learn to imitate human motions [1, 2, 41] in massively parallel simulators [3]. Three strategies reduce the gap with the real robot.
+
+Domain randomization covers this gap by training the policy on many perturbed models [6]. The ranges are chosen by hand or estimated from data [7], and ranges that are too wide make the policy conservative [8]. Other methods learn what the simu lator misses, as an actuator network [4] or a residual action [5]. The learned term does not separate the physical causes of the gap. The residual action also depends on one simulator and on a policy that already runs on the robot.
+
+System identification, which we follow, corrects the model itself. Bjelonic et al. identify legged robots from the actuators up to locomotion and deploy policies without randomizing the dynamics [42]. On humanoids, identification by matching recorded motions improves the tracking and the agility under heavy payloads [8]. It remains fragile on bipedal tasks, where a small diference in action quickly changes the future state [43]. A regression on the joint torques of an anchored robot avoids this dificulty. To our knowledge, its benefit for the transfer of humanoid imitation policies has not been measured. We measure it on the real robot, with a model first tested on motions it was never fitted on.
+
+## 3. Method
+
+We aim to obtain an identified model of the robot that can be used with confidence in diferent simulators for imitation learning. We reach it in three steps. First, we design trajectories that make every parameter identifiable in as little time as possible. Identifiability is stated as a double certificate, on accuracy and on decoupling, and we minimize the duration of a motion that meets it. Second, we identify from the recordings of these tra jectories a model richer than the one used for the design. Third, we transfer this model, called SysId in the rest of the paper, to a simulator. Section 3.1 recalls the dynamic model and the information carried by a motion. Section 3.2 defines the certificate and Section 3.3 minimizes the duration of a certified motion. Section 3.4 identifies the full model and Section 3.5 describes what goes into the simulator.
+
+## 3.1. Dynamic model and parameter information
+
+We recall here standard formulations and set our notations.
+
+Inverse dynamic identification model. The joint torques are lin ear in the inertial parameters [9, 11], which turns identification into a linear regression,
+
+$$
+\boldsymbol {\tau} = \mathbf {Y} (\boldsymbol {q}, \dot {\boldsymbol {q}}, \ddot {\boldsymbol {q}}) \boldsymbol {\phi} + \boldsymbol {\rho},\tag{1}
+$$
+
+where ${ \pmb q } , { \dot { \pmb q } } , { \ddot { \pmb q } }$ are the joint positions, velocities and accelerations and <sub>τ</sub> the joint torques. Y is the regressor, which depends only on the motion and the geometry, $\phi$ the vector of standard parameters and $\rho$ the noise and unmodeled efects. The vector ϕ stacks the parameters of the bodies and of the joints. Each body i has ten standard parameters,
+
+$$
+\boldsymbol {\phi} _ {i} = \left[ m _ {i}, m _ {i} \boldsymbol {c} _ {i} ^ {\top}, I _ {i} ^ {x x}, I _ {i} ^ {x y}, I _ {i} ^ {x z}, I _ {i} ^ {y y}, I _ {i} ^ {y z}, I _ {i} ^ {z z} \right] ^ {\top},\tag{2}
+$$
+
+with $m _ { i }$ its mass, $\boldsymbol { c } _ { i }$ its center of mass and I<sub>i</sub> its inertia matrix about the joint frame. Each joint j adds a torque that is also linear in its own parameters,
+
+$$
+\tau_ {j} ^ {\mathrm{act}} = I _ {a, j} \ddot {q} _ {j} + f _ {v, j} \dot {q} _ {j} + f _ {s, j} \tanh (\kappa \dot {q} _ {j}) + o _ {j},\tag{3}
+$$
+
+with $I _ { a , j }$ the rotor inertia, $f _ { \nu , j }$ and $f _ { s , j }$ the viscous and Coulomb frictions, $o _ { j }$ a torque ofset and κ the gain of the smoothed sign.
+
+Because the robot is anchored and its limbs are serial chains, some parameters do not afect the torques and others only ap pear in linear combinations. The regression is written on the base parameters [10],
+
+$$
+\pmb {\tau} = \mathbf {Y} _ {b} (\pmb {q}, \dot {\pmb {q}}, \ddot {\pmb {q}}) \pmb {\phi} _ {b} + \pmb {\rho}, \qquad \pmb {\phi} _ {b} = \mathbf {B} \pmb {\phi},\tag{4}
+$$
+
+where $\phi _ { b }$ are the combinations of standard parameters that the torques determine, $\mathbf { Y } _ { b }$ the base regressor, whose columns are independent, and B a constant matrix obtained by a QR decom position of the regressor. Each base parameter is a standard parameter plus the standard parameters regrouped into it, as in the classical regrouped form [10].
+
+Least squares and Fisher information. If the torque noise is white and Gaussian with variance $\sigma ^ { 2 }$ , the least-squares estimate of the base parameters is
+
+$$
+\hat {\pmb {\phi}} _ {b} = (\mathbf {Y} _ {b} ^ {\top} \mathbf {Y} _ {b}) ^ {- 1} \mathbf {Y} _ {b} ^ {\top} \pmb {\tau},\tag{5}
+$$
+
+where $\mathbf { Y } _ { b }$ and <sub>τ</sub> stack the N samples of the trajectory. Its co variance is the inverse of the Fisher information matrix
+
+$$
+\mathbf {F} = \frac {1}{\sigma^ {2}} \mathbf {Y} _ {b} ^ {\top} \mathbf {Y} _ {b} = \frac {1}{\sigma^ {2}} \sum_ {t = 1} ^ {N} \mathbf {Y} _ {b} (t) ^ {\top} \mathbf {Y} _ {b} (t),\tag{6}
+$$
+
+with $\mathbf { Y } _ { b } ( t )$ the rows of sample t. Each sample adds information, and what it adds depends only on the joint positions, velocities and accelerations, not on the measured torques. The informa tion, and the accuracy of every parameter, can be computed be fore the trajectory is played on the robot. This is what makes the design of exciting trajectories possible. The standard deviation of parameter k is
+
+$$
+\sigma_ {k} = \sqrt {(\mathbf {F} ^ {- 1}) _ {k k}}.\tag{7}
+$$
+
+It is the smallest standard deviation that an unbiased estimator can reach (Cramér–Rao bound [44]), and least squares reach it. A parameter is poorly estimated for two reasons. Either its column of the regressor is weakly excited, or it is close to a combination of the other columns. Section 3.2 separates the two causes.
+
+Prior and posterior. A Gaussian prior of mean $\phi _ { 0 }$ and preci sion $\mathbf { P } _ { 0 } .$ , taken from the CAD model, adds ${ \bf P } _ { 0 }$ to the information,
+
+$$
+\begin{array}{c} \hat {\boldsymbol {\phi}} _ {b} = (\mathbf {F} + \mathbf {P} _ {0}) ^ {- 1} \Bigl (\frac {1}{\sigma^ {2}} \mathbf {Y} _ {b} ^ {\top} \boldsymbol {\tau} + \mathbf {P} _ {0} \boldsymbol {\phi} _ {0} \Bigr), \\ \operatorname{Cov} (\boldsymbol {\phi} _ {b} \mid \boldsymbol {\tau}) = (\mathbf {F} + \mathbf {P} _ {0}) ^ {- 1}, \end{array}\tag{8}
+$$
+
+the posterior covariance replacing $\mathbf { F } ^ { - 1 }$ in $( 7 )$ . The prior brings information without any motion. The design uses it only on the parameters that motions excite too little, here the products of inertia of the legs. None of them is regrouped with another parameter, so the prior stays diagonal on the base parameters, as Proposition 2 requires. The estimation uses a wide prior around the CAD model on every parameter (Section 3.4). A design prior on every parameter would give a certificate that the data do not confirm (Section 4.1.2). We trust the CAD model only where motions cannot bring enough information in a reasonable time. On these parameters the certificate rests on the prior and not on the data, so the estimate is only as good as the CAD value within the width of the prior.
+
+Subsystems of the robot. We identify three subsystems separately: (1) one arm, with the torso anchored, the other arm being its mirror, (2) the pelvis and the legs, with the torso anchored, and (3) the torso, on a force plate. The motions are designed with the rigid model (4). The identification uses a richer one, with flexible joints, load-dependent friction and the dynamics of the torque measurement (Section 3.4). The rigid model is linear and depends only on the motion, so the information of a candidate motion is computed once and fast, as the design requires for thousands of candidates. The added efects depend on the torque itself, so they can only be estimated once the motions are recorded. The certificate of the design is then checked on the recorded passes (Section 4.1.3).
+
+## 3.2. Certificate of identifiability
+
+We consider a parameter known when two conditions hold. Its standard deviation must be small compared with its physical scale, and it must not be coupled with other parameters. Decoupling matters because an error of the model leaks into the coupled parameters (Proposition 1). Together, the two conditions form the certificate.
+
+Accuracy. The parameters have diferent units (mass, first moment, inertia, friction), so one threshold ε can apply to all of them only once they are scaled. We therefore divide each stan dard parameter by a physical scale, computed once on the CAD model and independent of the trajectory. For a body of mass m and inertia I, with $L = \ \sqrt { \mathrm { t r } ( \mathbf { I } ) / m }$ its radius of gyration, the mass is scaled by m, the first moments by mL and the six in ertia terms by $\operatorname { t r } ( \mathbf { I } ) = m L ^ { 2 }$ . Since the radius of gyration never vanishes, the scale of a first moment stays finite even when the center of mass lies on the joint axis. For a joint of torque limit $\tau _ { \mathrm { m a x } }$ and velocity limit $\dot { q } _ { \mathrm { m a x } }$ , the Coulomb friction and the ofset are scaled by $0 . 1 \tau _ { \mathrm { m a x } } .$ , the viscous friction by $0 . 1 \tau _ { \operatorname* { m a x } } / \dot { q } _ { \operatorname* { m a x } }$ and the rotor inertia by $0 . 1 \tau _ { \mathrm { m a x } } / \ddot { q } _ { \mathrm { r e f } }$ , with $\ddot { q } _ { \mathrm { r e f } } = 1 0 \dot { q } _ { \mathrm { m a x } } \mathrm { s } ^ { - 1 }$ . With this choice, a target ε bounds for example the standard deviation of a Coulomb friction by $0 . 1 \varepsilon \tau _ { \mathrm { m a x } }$ in newton meters.
+
+These scales then carry over to the base parameters. A base parameter $\begin{array} { r } { \phi _ { b , k } = \sum _ { p } B _ { k p } \phi _ { p } } \end{array}$ combines standard parameters of scales $s _ { p } ,$ so its own scale combines theirs, $\begin{array} { r } { s _ { k } = \big ( \sum _ { p } B _ { k p } ^ { 2 } s _ { p } ^ { 2 } \big ) ^ { 1 / 2 } } \end{array}$ $\mathrm { W i t h } { \bf S } = \mathrm { d i a g } ( s _ { k } )$ , the information of the scaled parameters becomes $\tilde { \mathbf { F } } = \mathbf { S } \mathbf { F } \mathbf { S } .$ The standard deviation of the scaled parameter k is then $\tilde { \sigma } _ { k } = \sqrt { ( \tilde { \bf F } ^ { - 1 } ) _ { k k } }$ , a fraction of its physical scale, which we compare with ε.
+
+This standard deviation still depends on the torque noise, which is not known before the experiment. The design therefore takes a unit noise, $\sigma = 1 \mathrm { { N m } }$ . Since the information scales as $1 / \sigma ^ { 2 }$ , this choice only sets the unit of the durations. On the robot, every standard deviation is multiplied by the actual noise level, in newton meters.
+
+Coupling between parameters. Accuracy alone is not enough, because a parameter can have a small standard deviation and still be coupled with the others. The variance inflation factor (VIF) [45] measures this coupling,
+
+$$
+\mathrm{VIF} _ {k} = \tilde {F} _ {k k} (\tilde {\mathbf {F}} ^ {- 1}) _ {k k} \geq 1, \quad \tilde {\sigma} _ {k} ^ {2} = \frac {\mathrm{VIF} _ {k}}{\tilde {F} _ {k k}}.\tag{9}
+$$
+
+It equals 1 when the regressor column of parameter k is orthog onal to the others and grows with the share of this column that the others reproduce. A large $\mathrm { V I F } _ { k }$ thus means that the param eter is determined only through the others. The second relation of (9) separates the two causes of a poor estimate, a weak exci tation (small $\tilde { F } _ { k k } )$ and a strong coupling (large VIF<sub>k</sub>).
+
+The VIF does not depend on the scaling, but it depends on the choice of base parameters, since a combination of two cou pled parameters can be well determined. We therefore certify the regrouped base parameters of (4), which keep a physical meaning. Criteria that do not depend on this choice exist [34], but they do not bound the coupling of each parameter, which is what we need here.
+
+Indeed, when a column is strongly excited, a small stan dard deviation can hide a large VIF. Such a parameter may be precise and yet wrong, because an unmodeled efect leaks into it. The next proposition bounds this leak (proofs in $\mathsf { A p - }$ pendix A).
+
+Proposition 1 (Leak of a model error). An unexplained torque $\zeta$ biases the estimate ofparameter k by $\Delta _ { k } ,$ with
+
+$$
+| \Delta_ {k} | \leq \frac {| | \boldsymbol {\zeta} | |}{\sigma} \tilde {\sigma} _ {k} = | | \boldsymbol {\zeta} | | \frac {\sqrt {\mathrm{VIF} _ {k}}}{| | \tilde {\mathbf {y}} _ {k} | |}.\tag{10}
+$$
+
+With a prior centered on $\phi _ { 0 } ,$ ofprecision ${ \bf P } _ { 0 }$ and error $\delta =$ $\phi _ { 0 } - \phi ,$
+
+$$
+| \Delta_ {k} | \leq \tilde {\sigma} _ {k} \sqrt {| | \boldsymbol {\zeta} | | ^ {2} / \sigma^ {2} + \pmb {\delta} ^ {\top} \mathbf {P} _ {0} \pmb {\delta}}.\tag{11}
+$$
+
+Here $\zeta$ is the part of $\rho$ that is not noise, $\tilde { \mathbf { Y } }$ the stacked regressor of the scaled base parameters and $\tilde { \mathbf { y } } _ { k }$ its column k. With a prior, $\tilde { \sigma } _ { k }$ is the posterior standard deviation. The bias is bounded by the product of two factors, the inverse of the excitation of the column, $1 / | | \widetilde { \mathbf { y } } _ { k } | |$ , and the coupling, $\sqrt { \mathrm { V I F } _ { k } }$ . We assume that an unmodeled efect grows with the motion at least as fast as the column itself, so that a stronger excitation does not reduce the ratio $\| \zeta \| / \| \tilde { \mathbf { y } } _ { k } \|$ (Section 4.1.3 checks this assumption). Once the accuracy is bounded, the VIF is the factor left to the design, and bounding it bounds the leak. This bound cannot be improved, since it is reached when the unexplained torque has the shape of the part of column k that the other columns do not reproduce.
+
+The classical criteria, such as the log-determinant of the in formation (D-optimality [17]) or the condition number of the regressor [16], summarize the information in one number. None of them bounds at the same time the accuracy and the coupling of each parameter. Section 4.1.1 shows that a design can be accurate but coupled, or decoupled but inaccurate (Fig. 4).
+
+Certificate. A trajectory is certified when
+
+$$
+\max _ {k} \tilde {\sigma} _ {k} \leq \varepsilon \quad \text { and } \quad \max _ {k} \mathrm{VIF} _ {k} \leq \bar {v},\tag{12}
+$$
+
+with ε the accuracy target and ¯v the VIF bound. The certificate can be checked before any trajectory is played on the robot, because it depends only on the motion and on the prior. It is com puted with the rigid model and a white noise. The estimation adds inequality constraints (physical bodies, nonnegative friction), which can only shrink the posterior, so the certificate is conservative with respect to them. It is checked on the recorded data in Section 4.1.3.
+
+Duration. The information grows with the duration, ${ \tilde { \mathbf { F } } } = T \mathbf { M } .$ with T the duration of the motion and M the information rate, the information gained per second. Without a prior, the worst standard deviation then decreases as the inverse square root of the duration,
+
+$$
+\max _ {k} \tilde {\sigma} _ {k} = \frac {c}{\sqrt {T}}, \qquad c ^ {2} = \max _ {k} (\mathbf {M} ^ {- 1}) _ {k k},\tag{13}
+$$
+
+with $c$ the excitation constant. The shortest duration that meets the accuracy target is therefore $T = ( c / \varepsilon ) ^ { 2 }$ . Since $\varepsilon$ is fixed, this duration depends only on $^ { c , }$ that is, on how much information the motion brings per second. A richer motion has a smaller c and is certified in less time, so minimizing the duration amounts to minimizing c. With a prior, the standard deviation no longer follows (13), and the VIF also changes with the duration.
+
+Proposition 2 (Certified durations). A motion ofinformation rate M 0 is playedfor a duration T, with a diagonal prior $\mathbf { P } _ { 0 } \succeq 0 ,$ so that $\tilde { \mathbf { F } } ( T ) = T \mathbf { M } + \mathbf { P } _ { 0 }$ . When T grows, no $\tilde { \sigma } _ { k }$ increases and no $\mathrm { V I F } _ { k }$ decreases, so the certificate (12) holds exactly on one interval ofdurations,
+
+$$
+\underbrace {T _ {\sigma}} _ {\text { accurate   from }} \leq T \leq \underbrace {T _ {v}} _ {\text { decoupled   until }},\tag{14}
+$$
+
+With c the excitation constant (13) ofthe motion, ε the accuracy target and v the VIF bound,¯
+
+$$
+T _ {\sigma} \leq \left(\frac {c}{\varepsilon}\right) ^ {2}, \quad T _ {v} = + \infty \iff \max _ {k} M _ {k k} (\mathbf {M} ^ {- 1}) _ {k k} \leq \bar {v}.
+$$
+
+$T _ { \sigma }$ is the first duration at which every standard deviation is below ε, and $T _ { \nu }$ the last at which every VIF is below ¯v. The bound on $T _ { \sigma }$ is the duration needed without a prior, and T is infinite when the motion meets the VIF bound without a prior. The prior makes the weakest parameters accurate early, but its share of the information shrinks as the motion lasts, and the VIF rises towards its value without the prior. A motion too coupled with out the prior has only a limited window $[ T _ { \sigma } , T _ { \nu } ]$ of certified durations. If this window is empty, the motion is never certified, whatever its duration. This is why the design must target the VIF directly, and not only the accuracy.
+
+## 3.3. Minimizing the certified duration by column generation
+
+A long trajectory is hard to optimize directly, because it has many variables and a non-convex cost. We build it instead as a mixture of short candidate motions, called atoms. This makes the problem simpler, since the information of a mixture is linear in the share of time given to each atom and the logarithm of its worst variance is a convex function of these shares (approx imate design [36]). The atoms are not all known in advance. They are added progressively to a library, by column genera tion, which is the Frank–Wolfe algorithm applied to this design problem [37, 38].
+
+The algorithm has three stages (Algorithm 1). The master shares the time between the atoms of the library. The pricing then searches a new atom that improves this mixture. These two stages alternate until no such atom is found. The schedule finally turns the shares into the trajectory that is played. Before these three stages, we define what they work on, the atoms and the collisions that they must avoid.
+
+Atoms. An atom is a short rest-to-rest motion around a center posture, described by its settings $z _ { a } \ ( 7 n _ { j } \textrm { + } 1$ numbers for $n _ { j }$ joints). The center postures are a few collision-free postures chosen beforehand on the static regressor, so that the gravity parameters are identifiable from holding them. The information rate of an atom is
+
+$$
+\mathbf {M} _ {a} = \frac {1}{d _ {a}} \mathbf {S} \mathbf {F} _ {a} \mathbf {S},\tag{15}
+$$
+
+with $d _ { a }$ its duration and ${ \bf F } _ { a }$ the information (6) of its samples. Figure 3a shows one atom and Fig. 3b a complete trajectory made of such atoms.
+
+Each joint moves from rest to rest in minimum time, at its ac celeration limit and at a capped velocity, so that the atom gains as much information per second as its limits allow. The atom starts and ends at rest at its center posture, so that the schedule can chain atoms without discontinuity. It is filtered twice by a short moving average, which limits the jerk and keeps the velocity and acceleration within their limits. Its settings $z _ { a }$ give the center posture and, for each joint, an amplitude, four targets around the center, a cruise velocity and, for the whole atom, a duration. Each joint cycles through its targets independently of the others, which staggers the joints (Fig. 3a). The cruise ve locity of each joint, between a quarter of the cap and the cap, changes from one atom to another, which separates the viscous friction from the Coulomb friction. When the torque of a joint exceeds its limit, the accelerations of the atom are lowered. The map from $z _ { a }$ to the motion is written in Appendix B.2.
+
+Collision set. A humanoid identified limb by limb is anchored to a support, and its other limbs stand still around the moving one. A motion must avoid the robot itself, the support and the limbs at rest. Each link occupies a volume $\mathcal { B } ( \pmb q )$ at the posture $\pmb q .$ The support and the parts of the robot at rest are enclosed in fixed boxes, which are added to the list of bodies (Fig. 2). The set $\mathcal { P }$ contains the pairs of bodies $( \mathcal { B } , \mathcal { B } ^ { \prime } )$ to check: every link with every box, and every two links that are not neighbors in the kinematic chain. The collision set gathers the postures where one of these pairs is not farther than its clearance $\gamma _ { \mathcal { B B ^ { \prime } } } \geq 0$ 4
+
+$$
+\mathcal {C} = \Big \{\boldsymbol {q}: \min _ {(\mathcal {B}, \mathcal {B} ^ {\prime}) \in \mathcal {P}} \big [ \mathrm{dist} (\mathcal {B} (\boldsymbol {q}), \mathcal {B} ^ {\prime} (\boldsymbol {q})) - \gamma_ {\mathcal {B B} ^ {\prime}} \big ] \leq 0 \Big \}.\tag{16}
+$$
+
+Every atom and every transfer between center postures stays out of $C ,$ , so every scheduled trajectory avoids the collision set at every checked sample.
+
+Master problem. The library starts with static holds at the center postures. The master gives each atom a share $w _ { a } \geq 0$ of the time, $\textstyle \sum _ { a } w _ { a } = 1$ . The information rate of this mixture is $\begin{array} { r } { \mathbf { M } = \sum _ { a } w _ { a } \mathbf { M } _ { a } } \end{array}$ . The master minimizes the worst variance, plus a penalty on the VIF in excess of the bound,
+
+$$
+\mathcal {L} (\boldsymbol {w}) = \log \max _ {k} (\mathbf {M} ^ {- 1}) _ {k k} + \lambda \left[ \log \frac {\max _ {k} \operatorname{VIF} _ {k}}{\bar {\nu}} \right] _ {+},\tag{17}
+$$
+
+with $[ x ] _ { + } = \operatorname* { m a x } ( 0 , x ) ,$ , λ the weight of the penalty and $\mathrm { V I F } _ { k }$ the variance inflation factors (9) of M. The first term reduces the variance of the worst parameter, while the penalty acts only when the largest VIF exceeds ¯v. Without this penalty, the cost is convex in the shares, with or without a prior. When the penalty is active, the cost is no longer convex and the master finds a good mixture, not necessarily the best one.
+
+With a prior, the cost also depends on the duration, so M is replaced by $T \mathbf { M } + \mathbf { P } _ { 0 } .$ , where $T$ is the duration at which the current mixture reaches ε. Since a new mixture changes this duration, the master is solved again with the updated $T ,$ , three times.
+
+The maxima and [ ] are not diferentiable, so we replace them by smooth versions (Appendix B.1) and solve the master by exponentiated gradient on the simplex. At each itera tion, every share is multiplied by the exponential of its negative gradient, then the shares are normalized again, which keeps them positive and summing to one. The smooth maxima are sharpened along these iterations, so that the problem solved ap proaches (17).
+
+Prices, score and pricing. The gradient of the master cost with respect to the information rate gives the price of the information in each direction,
+
+$$
+\mathbf {G} = - \frac {\partial \mathcal {L}}{\partial \mathbf {M}}.\tag{18}
+$$
+
+The prices are large in the directions that limit the current design, that is, those of the worst variance and, when the penalty is active, those of the largest VIF. The score of a candidate atom compares the information it brings in these directions with that of the current mixture,
+
+![](images/f2f66335747825cd94088f571385af95dfd3b4e3b05059d25b1c22704cea986a.jpg)  
+Figure 2: Collision sets of the two subsystems, at one instant of a certified trajectory. The moving limb avoids the colored boxes, drawn here without their clearance, and itself. The lines are the paths of the wrist and of the ankles over the whole trajectory, from light (start) to dark (end). The arms at rest are drawn in (b) but are not part of the set.
+
+![](images/0c3eb31c2a45b3a901f4e5109f41f32671b6ec451b8b9718db006fdc7a3c5ad8.jpg)  
+Figure 3: A certified trajectory of the left arm. (a) Joint velocities of atom G, relative to the velocity cap. The shoulder yaw cruises at its cap while the shoulder rol makes short moves at its acceleration limit. (b) The 76 s trajectory: seven atoms (A to G), repeated as indicated ( n) and joined by transfers between their center postures
+
+$$
+s _ {a} = \frac {\langle \mathbf {G} , \mathbf {M} _ {a} \rangle}{\langle \mathbf {G} , \mathbf {M} (\boldsymbol {w}) \rangle},\tag{19}
+$$
+
+with $\langle \mathbf { A } , \mathbf { B } \rangle = \operatorname { t r } ( \mathbf { A } ^ { \top } \mathbf { B } ) = \sum _ { i j } A _ { i j } B _ { i j }$ the matrix inner product (closed forms of G and $s _ { a }$ in Appendix B.1). An atom with $s _ { a } >$ 1 lowers the cost (17) when it receives a small share of the time. When no atom scores above 1, the mixture is optimal to first order over all the atoms that the settings can describe.
+
+The pricing searches the feasible atom of highest score. With $\pmb q _ { z } ( t )$ the motion of settings $z , d _ { z }$ its duration and $\mathbf { M } _ { z }$ its infor
+
+mation rate, it solves
+
+(20)
+
+$$
+\begin{array}{l} \max _ {z \in \mathbb {R} ^ {7 n _ {j + 1}}} s (z; \mathbf {G}) = \frac {\langle \mathbf {G} , \mathbf {M} _ {z} \rangle}{\langle \mathbf {G} , \mathbf {M} (w) \rangle} \\ \text {s.t.} \left\{ \begin{array}{l l} \boldsymbol {q} ^ {-} \leq \boldsymbol {q} _ {z} (t) \leq \boldsymbol {q} ^ {+} \\ | \dot {\boldsymbol {q}} _ {z} (t) | \leq \dot {\boldsymbol {q}} ^ {\lim}, \quad | \ddot {\boldsymbol {q}} _ {z} (t) | \leq \ddot {\boldsymbol {q}} ^ {\lim} \\ | \tau_ {z} (t) | \leq \tau^ {\lim} \\ \boldsymbol {q} _ {z} (t) \notin C \end{array} \right. & \forall t \in [ 0, d _ {z} ]. \end{array}\tag{21}
+$$
+
+The inequalities hold for each joint and are checked on the samples of the motion. $\pmb q ^ { - }$ and $\pmb q ^ { + }$ are the joint limits, $\dot { \pmb q } ^ { \mathrm { l i m } } , \ddot { \pmb q } ^ { \mathrm { l i m } }$ and $\tau ^ { \mathrm { l i m } }$ the velocity, acceleration and torque limits, set to fractions of those of the robot. is the torque given by the inverse dynamics of the CAD model along the motion and the collision set (16). The transfers between center postures obey the same constraints. The settings z themselves are unbounded, because sigmoids map them to postures inside the joint limits and to velocities below the cap.
+
+We call $z$ the set of settings that satisfy (21). This set may be disconnected because of the collisions. The lowering of the accelerations also makes the problem non-smooth. We therefore solve (20)–(21) without derivatives, with CMA-ES [46], which minimizes
+
+$$
+J (z) = \left\{ \begin{array}{l l} - s (z; \mathbf {G}) & \text { if } z \in \mathcal {Z}, \\ J _ {\infty} & \text { otherwise }, \end{array} \right.\tag{22}
+$$
+
+with $J _ { \infty }$ a constant larger than the cost of any feasible atom. An infeasible candidate is thus rejected whatever its score and no distance to needs to be diferentiated. Classical designs write the collisions as constraints of a gradient-based optimization of the whole trajectory [24, 33], whereas here they only filter short candidate motions.
+
+Since one run of CMA-ES may stop at a local optimum, we use several starts with distinct center postures. The best atom of each start is added to the library if its score exceeds 1, then the master is solved again on the larger library. The loop stops when no atom scores above 1 or when the cost no longer de creases. The last mixture then goes to the schedule.
+
+Schedule. The master gives shares of time, but an atom must be played entirely, since it starts and ends at rest. The schedule therefore converts the shares into whole numbers of repetitions ${ \pmb n } = ( n _ { a } )$ . We write $\mathcal { L } ( n )$ the cost (17) of the trajectory they give. Each atom is first repeated $n _ { a } = \lfloor w _ { a } T _ { 0 } / d _ { a } \rceil$ times, the nearest integer, with $T _ { 0 }$ the duration at which the mixture meets the accuracy target. To keep the transfers short, each center posture is visited only once, in an order that shortens the path between them. The atoms of a center are played back to back. The transfers still add time and information, so the certificate (12) is evaluated on the whole trajectory, transfers included. If it is not met yet, repetitions are added one at a time, each to the atom $a ^ { \star }$ that lowers most per second of motion. Once it is met, the repetitions that are not needed are removed. The output is the certified trajectory and its duration T (Algorithm 1).
+
+The certificate is thus checked on the exact trajectory that will be played, while the search keeps its duration short at every stage. The master optimizes the shares of time, the pricing looks for richer atoms and the schedule removes the repetitions that are not needed. The search of the atoms is heuristic, so the result is a short certified trajectory rather than a proven global minimum. Section 4.1.1 compares its duration with those of the designs of the literature.
+
+## 3.4. Bayesian identification ofthefull model
+
+Once the trajectories are played on the robot, we estimate its model from the recordings. The rigid model used for the design does not predict the recorded torques well enough, so the estimation adds the efects that the data require. Constraints keep every body physical, and the Bayesian setting uses the CAD model as a prior and gives a posterior. We first calibrate the torque measurement, then define the extended model and estimate its parameters, and finally estimate the torso.
+
+Torque calibration. The H1-2 has no torque sensor. The mea sured efort $\tau _ { j } ^ { \mathrm { m e a s } }$ is the motor’s estimate from its current, and the joint torque is this efort times a gain $g _ { j }$ . On the exciting trajectories, a gain and the masses it carries scale the torque in the same way, so the data cannot separate them. Each gain is therefore estimated alone, from two recordings of its joint, without (A) and with (B) a payload of known mass at the end of the limb,
+
+<div class="mineru-algorithm" style="white-space: pre-wrap; font-family:monospace;">
+Algorithm 1 Certified exciting trajectory
+Require: postures, feasible settings Z, prior  $P_{0}$ , targets  $\varepsilon$ ,  $\bar{\nu}$ 
+____ library of atoms ____
+1:  $A \leftarrow$  static holds at the center postures
+2: loop
+3:  $w \leftarrow \arg\min_{w' \in \Delta(A)} \mathcal{L}(w')$   ▷ master (17)
+4:  $G \leftarrow -\frac{\partial \mathcal{L}}{\partial M}(w)$   ▷ prices
+5:  $N \leftarrow$  best atom of each start of CMA-ES on (20)
+6: if  $s(z; \mathbf{G}) \leq 1$  for every  $z \in N$  then
+7:    break    ▷ no atom lowers L
+8: end if
+9:  $A \leftarrow A \cup \{z \in N : s(z; \mathbf{G}) &gt; 1\}$ 
+10: end loop
+____ schedule ____
+11:  $T_{0} \leftarrow \min\left\{T : \max_{k} \tilde{\sigma}_{k}(T \mathbf{M}(w) + \mathbf{P}_{0}) \leq \varepsilon\right\}$ 
+12:  $n_{a} \leftarrow [w_{a} T_{0}/d_{a}]$  for every atom a    ▷ repetitions
+13: while the trajectory of n is not certified do
+14:  $a^{\star} \leftarrow \arg\max_{a} \frac{\mathcal{L}(n) - \mathcal{L}(n \text{ with } n_{a} + 1)}{d_{a}}$ 
+15:  $n_{a^{\star}} \leftarrow n_{a^{\star}} + 1$ 
+16: end while
+17: while one repetition can be removed with n still certified do
+18: remove one repetition of the longest such atom
+19: end while
+20: return repetitions n, duration  $T(n)$ , certificate (12)
+</div>
+
+$$
+\begin{array}{r l} & {g _ {j} \boldsymbol {\tau} _ {A} ^ {\mathrm{meas}} = \mathbf {Y} _ {A} \boldsymbol {\phi} _ {\mathrm{rob}},} \\ & {g _ {j} \boldsymbol {\tau} _ {B} ^ {\mathrm{meas}} = \mathbf {Y} _ {B} \boldsymbol {\phi} _ {\mathrm{rob}} + \mathbf {Y} _ {\mathrm{un}} \boldsymbol {\phi} _ {\mathrm{un}} + \mathbf {Y} _ {\mathrm{kn}} \boldsymbol {\phi} _ {\mathrm{kn}},} \end{array}\tag{23}
+$$
+
+with $\phi _ { \mathrm { r o b } }$ the parameters of the robot seen by the joint and $\phi _ { \mathrm { k n } } ,$ $\phi _ { \mathrm { u n } }$ the known (mass, first moments) and unknown (inertia) parameters of the payload [25]. The known torque $\mathbf { Y } _ { \mathrm { k n } } \phi _ { \mathrm { k n } }$ fixes the scale, and with it the gain. The gains are then frozen in the rest of the identification.
+
+Flexiblejoints and torque measurement. The encoder reads the rotor, before the gearbox. The gearbox acts as a spring of stifness $K _ { j } ,$ , so the link angle is $q _ { j } ^ { \ell } = q _ { j } - \tau _ { j } / K _ { j } \ [ 4 7 ]$ . The extended model is
+
+$$
+\begin{array}{r l} & g _ {j} \tau_ {j} ^ {\text { meas }} (t + \delta) = [ \mathbf {Y} _ {\pi} ^ {\ell} \boldsymbol {\pi} ] _ {j} + I _ {a, j} \ddot {q} _ {j} + f _ {v, j} \dot {q} _ {j} + o _ {j} \\ & \qquad + (f _ {s, j} + \mu_ {j} | \hat {\tau} _ {j} |) \tanh (\kappa \dot {q} _ {j}) \\ & \qquad + \beta_ {j} \dot {q} _ {j} | \dot {q} _ {j} | + \rho_ {j}, \end{array}\tag{24}
+$$
+
+with $\delta$ the logging delay of the efort and $\mathbf { Y } _ { \pi } ^ { \ell }$ the rigid-body columns of the regressor, evaluated on the link motion, for the inertial parameters <sub>π</sub> (2) of all bodies. The rotor inertia $I _ { a , j } ,$ the viscous and Coulomb frictions $f _ { \nu , j } , f _ { s , j } ,$ , the ofset $o _ { j }$ and κ are the joint terms of (3), evaluated on the rotor motion. $\mu _ { j }$ is the coeficient of the load-dependent friction, $\hat { \tau } _ { j }$ the torque predicted by the model, $\beta _ { j }$ the high-speed deficit of the measured efort and $\rho _ { j }$ the noise.
+
+Each added term corrects an efect that the rigid model would otherwise absorb in wrong parameters. The flexibility explains a lightly damped mode near 10 Hz on the arms, which a rigid model mistakes for a heavier forearm. The load-dependent friction is the eficiency of the gearbox, which loses more torque when it carries more load. The delay and the high-speed deficit belong to the measurement chain of the efort, not to the mechanics. We keep only terms that have such a physical meaning and that improve the prediction of motions left out of the fit. Section 4.2.1 gives the contribution of each of them.
+
+Bayesian estimation. The parameters are estimated by maxi mum a posteriori (MAP), the most probable parameters given the data and the prior, under the constraints that a real robot satisfies,
+
+$$
+\begin{array}{l l} \min _ {\boldsymbol {x}} \frac {1}{2} \sum_ {r} \frac {1}{\eta_ {r}} \left\| \mathbf {A} _ {r} \boldsymbol {\phi} (\boldsymbol {x}) - \boldsymbol {y} _ {r} \right\| ^ {2} + \frac {1}{2} \left\| \frac {\boldsymbol {x} - \boldsymbol {x} ^ {\text { CAD }}}{\omega} \right\| ^ {2} \\ \text { s.t. }   \mathbf {J} _ {i} (\boldsymbol {x}) > 0 & \text { physical   body } \\ \boldsymbol {v} ^ {\top} \mathbf {J} _ {i} (\boldsymbol {x}) \boldsymbol {e} _ {4} \geq 0, \boldsymbol {v} \in \mathcal {V} _ {i} & \text { center   of   mass } \\ \boldsymbol {v} ^ {\top} \mathbf {J} _ {i} (\boldsymbol {x}) \boldsymbol {v} ^ {\prime} \geq 0, \boldsymbol {v} \neq \boldsymbol {v} ^ {\prime} \in \mathcal {W} _ {i} & \text { mass   spread } \\ \mathbf {J} _ {i ^ {\prime}} (\boldsymbol {x}) = \mathbf {R}   \mathbf {J} _ {i} (\boldsymbol {x})   \mathbf {R} & \text { symmetry } \\ f _ {s, j} \geq 0 & \text { friction } \\ (g _ {j}, I _ {a, j}, K _ {j}, \delta) \text { fixed } & \text { fixed } \end{array}\tag{25}
+$$
+
+for every body i and every joint $j .$ The unknown x gathers the log-Cholesky coordinates of the bodies [27], the joint terms and the coeficients of (24). A<sub>r</sub> and ${ \pmb y } _ { r }$ are the regressor and the torque of recording $r ,$ whitened, that is, with the rows of each joint divided by the standard deviation of its residual. $\eta _ { r }$ is the autocorrelation time of these residuals. $\pmb { x } ^ { \mathrm { C A D } }$ and <sub>ω</sub> are the mean and the width of the CAD prior, the division being element-wise. Repeated passes of one trajectory count as a sin gle recording, otherwise the estimate would be too confident.
+
+The constraints on the bodies are linear in their pseudoinertia matrices J<sub>i</sub> [26]. $\mathbf { J } _ { i } \succ 0$ makes the body physical and holds for any x in log-Cholesky coordinates. The next two constraints keep the center of mass inside the convex hull of the CAD mesh and the mass inside a polytope around it, which bounds the inertia, as the bounding ellipsoid of [26]. Each $\pmb { \nu } = ( - \pmb { n } , b )$ is a facet $\pmb { n } ^ { \top } \pmb { \xi } \leq b$ of the hull $( \mathcal { V } _ { i } )$ or of the polytope ( ). They are imposed by stif one-sided penalties, without the facets that the CAD body itself violates. The reflection $\mathbf { R } = \mathrm { d i a g } ( 1 , - 1 , 1 , 1 )$ makes each right body $i ^ { \prime }$ the mirror of the left one $i ,$ and the pelvis its own mirror. The viscous friction is free in sign, because it shares the velocity-dependent torque with the high-speed deficit, and only its non-negative part is sent to the simulator. The coeficients $\mu _ { j }$ and $\beta _ { j }$ have a zeromean prior and are estimated only on the joints that the trajec tories drive. The gains are fixed by (23), the rotor inertias by the manufacturer and the delay to one sample of the efort log. The stifnesses come from a profile of the likelihood per joint type. On the legs this profile is flat above about $1 0 ^ { 4 }$ Nm/rad, so a common value of 12 000 Nm/rad sets their order of magni tude. The low-pass filter of the data keeps the slow deflection $\tau _ { j } / K _ { j }$ and removes the resonance itself.
+
+The prior is wide on the bodies and narrow on the products of inertia of the legs, as in the design (Section 3.1). Joint torques only measure sums of masses along a chain, so the split of the mass between the bodies of a chain is set by the prior and the geometric constraints. The output is the MAP and its Laplace posterior, a Gaussian centered on the MAP whose covariance is the inverse curvature of (25) at the MAP.
+
+Torso from the force plate. The robot is anchored at the torso during the excitation, so the joint torques do not see the torso (Fig. 1). It is estimated last, once the arms and legs are fixed, from the wrench measured by a force plate while the robot stands and moves. This step also sets the total mass of the robot.
+
+## 3.5. Identified simulator for imitation learning
+
+We compare imitation policies that difer only by the model of the robot they are trained in.
+
+Simulated robot. The policies are trained in mjlab [48], a GPU parallel simulator built on MuJoCo. Every model shares the kinematics, the collision geometry and the rotor inertias $I _ { a , j }$ of the manufacturer. Joint j is driven by a PD controller towards a target $q _ { j } ^ { \star }$ , clipped at the efort limit $\tau _ { j } ^ { \operatorname* { m a x } }$
+
+$$
+\tau_ {j} ^ {\mathrm{PD}} = \operatorname{clip} (k _ {p, j} (q _ {j} ^ {\star} - q _ {j}) - k _ {d, j} \dot {q} _ {j}, \pm \tau_ {j} ^ {\max}),\tag{26}
+$$
+
+and receives the torque
+
+$$
+\tau_ {j} = g _ {j} \tau_ {j} ^ {\mathrm{PD}} - f _ {v, j} \dot {q} _ {j} - f _ {s, j} \operatorname{sgn} (\dot {q} _ {j}) - \mu_ {j} \left| \tau_ {j} ^ {\mathrm{PD}} \right| \tanh (\kappa \dot {q} _ {j}).\tag{27}
+$$
+
+The load-dependent friction uses here the PD torque, which the simulator knows before the step, in place of the torque predicted by the model in (24). The CAD model takes the bodies of the manufacturer, $g _ { j } = 1$ and $f _ { \nu , j } = f _ { s , j } = \mu _ { j } = 0$ . The SysId model takes the bodies, gains and frictions identified with (24), with $f _ { \nu , j }$ and $\mu _ { j }$ clipped at zero so that friction never injects energy. The delay $\delta ,$ , the deficit $\beta _ { j }$ and the ofsets $o _ { j }$ are not simulated, because they describe the measurement of the efort and not the motion. The stifness $K _ { j }$ is left out as well, because it acts in series with a much softer PD controller and barely changes the motion of the robot in closed loop (Appendix D).
+
+Policy. The policy $\pi _ { \theta }$ tracks a chain of human motions from AMASS [49] retargeted to the H1-2 [41]. At control step t, it maps the last $n _ { h }$ observations and the next $n _ { f }$ frames of the reference to joint targets,
+
+$$
+\boldsymbol {q} _ {t} ^ {\star} = \bar {\boldsymbol {q}} + \Lambda \pi_ {\theta} (\boldsymbol {o} _ {t - n _ {h} + 1: t}, \chi_ {t + 1: t + n _ {f}}),\tag{28}
+$$
+
+with $\bar { \pmb q }$ the default posture and Λ a diagonal action scale. The observation $\mathbf { \delta } _ { \pmb { o } _ { t } }$ holds the joint positions and velocities, the an gular velocity of the base, the direction of gravity, the previous action and the orientation of the base relative to the reference. A reference frame $\chi _ { t }$ holds the pose and velocity of the base and the joint positions and velocities. The reward is
+
+$$
+\mathcal {R} _ {t} = \mathcal {R} _ {t} ^ {\mathrm{track}} - \mathcal {R} _ {t} ^ {\mathrm{reg}} - \lambda_ {\tau} \sum_ {j} \left(\frac {\tau_ {j} ^ {\mathrm{PD}}}{\tau_ {j} ^ {\mathrm{max}}}\right) ^ {2},\tag{29}
+$$
+
+where $\mathcal { R } _ { t } ^ { \mathrm { t r a c k } }$ rewards the tracking of the body poses, the body velocities and the foot contacts and $\mathcal { R } _ { t } ^ { \mathrm { r e g } }$ penalizes fast changes of the action and the approach of the joint limits. The last term keeps the policy from saturating its actuators.
+
+Training. The simulator gives no gradient, so SuperMimic [50] learns a diferentiable world model of it. Each iteration collects transitions in the parallel simulated robots, fits the world model to them and updates θ by backpropagating the return of rollouts imagined in the world model, completed by a learned critic. We use the recipe of BlinkMimic [51], which trains a policy in minutes on one GPU. The model of the robot shapes the policy only through the simulated transitions.
+
+Compared conditions. A condition is a pair $( M , d )$ , with $M \in$ CAD, SysId the model of (27) and $d \in \{ 0 , 1 \}$ a generic ran domization of its bodies, PD gains and frictions, of or on. Everything else is shared: the motions, the reward $( 2 9 ) , \bar { \pmb q } , { \pmb \Lambda } , k _ { p , j } ,$ $k _ { d , j } ,$ , the training budget and the randomization of the sensors, of the command delay, of the initial state and of external pushes. The policies are played on the robot without any change.
+
+## 4. Experiments
+
+The experiments follow the three steps of the method and each one prepares the next. We first check in simulation that the certified motions are shorter than those of the literature. We then play them on the robot and test the SysId model, the one identified with our method, on data it has never seen. We finally train imitation policies with the SysId model and measure what it changes on the robot.
+
+## 4.1. Exciting trajectories
+
+A useful trajectory must be accurate, decoupled and short. We design trajectories for one arm (4 joints) and for the legs with the torso joint (9 joints), with the targets and settings of Table B.8. The accuracy target is 4 % of the physical scale on the arm and 5 % on the legs, where the torques are larger and the motions slower. The VIF bound of 10 is the usual threshold of strong collinearity in regression [45]. Each design is run with ten seeds for our method and five for the others. This part compares ours with classical designs, explains where the gain comes from and checks that the certificate survives on the robot.
+
+## 4.1.1. Comparison with classical designs
+
+We compare our method with three criteria of the literature. The first one maximizes the information (log det), the second one minimizes the condition number and the third one, IDTD, rewards the decoupling of each parameter. For a fair comparison, the three criteria optimize the same motion, a Fourier series of 8 harmonics of 0.1 Hz, under the same limits and the same collision set as ours. IDTD was formulated for an exploration policy [19]. We apply its criterion to these Fourier motions (5 segments, exponent 0.7, scaled parameters of Section 3.2). CMA-ES runs 30 000 evaluations of the whole motion, so that each of these designs gets about the same computing time as ours. The costs have then nearly converged, with a gain of at most 2 % over the last fifth of the evaluations. A gradient-based optimizer (SLSQP) on the same log det problem does worse than CMA-ES (Table C.9). These designs have a fixed duration of 32 or 60 s. They are optimized without the prior and evalu ated with it. We repeat each motion until it reaches the certificate and report this time in Table 1. For our method, this time is computed in the same way and can be shorter than the played trajectory (24 against 28 s on the legs), because the schedule rounds the shares to whole repetitions and adds the transfers. The certified durations of Tables 1 and 2 are thus comparable across designs.
+
+On the arm, our motions reach the full certificate in 74 s. The best design of the literature, the log det, needs 2.3 times longer, and IDTD more than four times longer. These designs also meet the VIF bound on the arm, so the gain there is a gain of duration. On the legs, our method reaches the full certificate with every seed in 24 s. The log det designs never reach it, because they leave the parameters coupled. IDTD reaches it with three seeds out of five in more than twice our duration, and the con dition number with every seed in about six times our duration. The gain on the legs comes from the VIF bound and the prior taken together. We then gave the prior to the three criteria of the literature during their optimization as well. The log det designs still never reach the full certificate, because their VIF stays near 28. IDTD reaches it with three seeds out of five and the condi tion number with every seed, in about three times our duration. With the same information, our design thus remains the shortest (Table C.9).
+
+Fig. 4 shows why the other designs fall short. All the motions are brought to the same duration and placed according to their accuracy and their coupling. Each classical design misses the certified region on its own side. The log det design collects much information but leaves the parameters of the legs coupled, and on the arm it is not accurate enough at this duration. The condition number decouples the parameters but excites them too weakly. IDTD lies between the two and enters the region with two seeds of the legs. Our motions fall inside the region because both conditions are in the criterion. One seed of the legs leaves it by its ${ \mathrm { V I F } } ,$ since the weight of the prior decreases as the motion is repeated (Proposition 2). A single number, whether information or conditioning, is not enough to guarantee every parameter.
+
+The comparison mixes two choices, the criterion and the parametrization of the motion. To separate them, we also optimize the Fourier series with our own criterion (17), with the same prior. This control reaches the full certificate with every seed, in 131 s on the arm and 31 s on the legs. Our criterion thus brings the Fourier motions of the legs to the certificate, which the log det never reaches, and shortens those of the arm. Our atoms then divide the duration by 1.8 on the arm and by 1.3 on the legs. The ablation gives the converse view, since our atoms with a D-optimal master need twice our duration on the arm and certify only half of the seeds of the legs (Section 4.1.2). Both choices matter, and on the legs most of the gain comes from the criterion.
+
+Neither the bandwidth nor the length of the base motion explains the gap. A Fourier series with the bandwidth of our atoms certifies two seeds of the arm out of five, in more than four times our duration, and every one of its runs on the legs violates a velocity, acceleration or torque limit. With our criterion, the period of 10 s used here is the best of those we tried on both systems, and a spline does worse (Appendix C).
+
+![](images/eff0772860f7de5f7bc101b671ccc7f7de40be43ed070a7424d9a29852dec24b.jpg)
+
+Table 1: Time [s] needed to reach the certificate, mean standard deviation over the seeds that reach it. Accuracy: bound on the worst standard deviation alone, from the data only. + VIF: VIF bound as well (legs: with the prior on the products of inertia). Never: no duration reaches it. Superscript: seeds that reach it. Most competitive and representative designs of the literature; all other are in Table C.9.
+
+<table><tr><td rowspan="2">Design</td><td colspan="2">Arm</td><td colspan="2">Legs</td></tr><tr><td>accuracy</td><td>+ VIF</td><td>accuracy</td><td>+ VIF</td></tr><tr><td>Fourier + log det [17], 60 s</td><td> $168_{±16}$ </td><td> $168_{±16}$ </td><td> $2768_{±556}$ </td><td>never</td></tr><tr><td>Fourier + cond. [16], 32 s</td><td> $7811_{±6046}$ </td><td> $7811_{±6046}$ </td><td> $15117_{±5861}$ </td><td> $142_{±30}$ </td></tr><tr><td>Fourier + IDTD [19], 32 s</td><td> $313_{±90}$ </td><td> $313_{±90}$ </td><td> $4230_{±1176}$ </td><td> $57_{±17}^{3/5}$ </td></tr><tr><td>Fourier + our criterion, 32 s</td><td> $131_{±9}$ </td><td> $131_{±9}$ </td><td> $4652_{±1643}$ </td><td> $31_{±0}$ </td></tr><tr><td>Ours</td><td> $74_{±2}$ </td><td> $74_{±2}$ </td><td> $3357_{±2484}$ </td><td> $24_{±3}$ </td></tr></table>
+
+The legs depend on the prior (Fig. C.9 in Appendix C). Six of the 16 products of inertia, those of the two hip pitch links, are determined by the prior rather than by the data. This holds for every design, ours and those of the literature, since motions with a fixed pelvis barely act on them. For them, the certificate only states that the prior is as tight as the target. On the accuracy alone and without the prior, the log det design of 60 s reaches the target sooner than ours, which is optimized with the prior (Table 1). When the prior is at least as tight as the target, it certifies these products and our design needs about 25 s. When it is wider, the data must determine them and the duration grows to a few minutes. Without any prior, our design needs about four minutes. IDTD then needs about an hour and certifies two seeds out of five, the condition number several hours, and the log det designs never reach the certificate. The ranking holds at every width of the prior. The prior thus shortens the legs by an order of magnitude, but it does not create the advantage of our design.
+
+The prior is centered on the CAD values, so an error of the CAD biases the products that it holds (11). These products barely act on the torques of the legs. An error of one prior width on all of them changes the torque of the recorded motions by at most 0.2 Nm. Once the fit has corrected the directions that the data see, the change stays below 0.1 Nm, against a residual of about 1.4 Nm, and it grows only linearly with the error.
+
+## 4.1.2. Ablation ofthe design
+
+Our method combines three choices, namely minimum-time atoms, a criterion with two conditions and a prior on the prod ucts of inertia of the legs. Table 2 removes or replaces them one at a time and gives the time needed for the full certificate.
+
+The atoms matter on both systems. With multisine atoms, which do not run at the limits of the robot, the arm needs 1.5 times longer and the legs 1.8 times longer. The criterion matters as much. With the same atoms but a D-optimal master, the arm needs twice the time and only half of the seeds of the legs are certified. The VIF bound matters on both systems. Without it, the arm keeps its duration but only two seeds out of five are certified, and the legs are never certified.
+
+Figure 4: Accuracy and coupling when every design is repeated to the same duration (arm 120 s, legs 60 s with the prior), one marker per seed: worst standard deviation relative to ε against the largest VIF, on logarithmic axes. The square is the certified region. On the legs, the prior holds the weakest parameters at the target, so the VIF decides.  
+Table 2: What each part of the method brings: time [s] needed for the full certificate (legs: with the prior), and its ratio to the full method. Mean standard deviation over the seeds that reach it. Never: no duration reaches it. Superscript: seeds that reach it. All variants are in Table C.10.
+
+<table><tr><td>Variant</td><td>Arm</td><td>Legs</td></tr><tr><td>Multisine atoms</td><td> $108_{\pm 2}$  ( $\times 1.5$ )</td><td> $44_{\pm 3}$  ( $\times 1.8$ )</td></tr><tr><td>D-optimal master</td><td> $150_{\pm 28}$  ( $\times 2.0$ )</td><td> $35_{\pm 11}^{5/10}$  ( $\times 1.4$ )</td></tr><tr><td>No VIF bound</td><td> $72_{\pm 0}^{2/5}$  ( $\times 1.0$ )</td><td>never</td></tr><tr><td>Designed without prior</td><td>–</td><td> $121_{\pm 19}$  ( $\times 5.0$ )</td></tr><tr><td>Full CAD prior</td><td>never</td><td>never</td></tr><tr><td>Full method</td><td> $\mathbf{74}_{\pm 2}$ </td><td> $\mathbf{24}_{\pm 3}$ </td></tr></table>
+
+The prior is a compromise. Designed without it and certified with it, the legs need five times longer. With a prior on every parameter, taken from the CAD model, the motion is no longer certified, because its accuracy comes from the CAD values and not from the data. The prior on the products of inertia alone avoids both problems. Its width of 0.05 equals the target, which is the knee of Fig. C.9, since a narrower prior does not shorten the motion while a wider one leaves the products to the data. Each choice is needed on at least one system. These results hold in simulation, where the robot follows its command exactly.
+
+## 4.1.3. Certificate on the recorded motions
+
+Recorded passes. Each trajectory is played on the robot and recorded at 500 Hz. The joints do not follow the command exactly, so a recorded pass carries a little less information than the planned motion. Our trajectories are therefore designed with a margin of 20 % on the accuracy and a VIF bound of 9. The log det and IDTD designs are played next to them, for at least the same duration. Each design has two seeds, the first played three times and the second once. The designs are played in alternation, so that none of them is confounded with the heating of the motors. The motors warm by up to $7 ^ { \circ } \mathbf { C }$ between the first and the last pass of a trajectory. Over these passes, the error of a model that never saw them changes by at most a tenth, with no relation to the temperature.
+
+We compute the certificate again on each recorded pass (Ta ble 3). The VIF hardly moves from the command to the recorded passes, except on the second seed of our legs design, from 7 to 11. On both systems, every pass of our first seed is certified. The second seed misses narrowly, by 2 % on the standard deviation of the arm and by its VIF on the legs. No log det trajectory is certified, and on the legs one IDTD trajectory is, as for our design. On the legs, the margin also divides the width of the prior by 1.2, because a prior wider than the target leaves the products to the data (Fig. C.9). The recorded passes are checked with the nominal prior, so the products that it holds stay at ε and the designs difer there by their VIF. This decoupling comes from the motion, since without the prior the VIF of our motions and of the IDTD ones rises by less than 0.5. The certificate computed before the experiment thus predicts the in formation of the recorded motion.
+
+Noise and model error. The certificate is computed for a reference white noise of 1 Nm per sample at 100 Hz. Only the density of the noise matters, so sampling faster at the same density gives the same durations. On the robot, the residual of a rigid fit is larger and correlated in time. It acts as a white noise of about 2 Nm per sample on our arm motions and up to 10 Nm on our legs motions. On the slower log det and IDTD motions, which the rigid model predicts better, it is about 1 Nm on the arm and 4 Nm on the legs. Most of this residual is not noise, however. It repeats from one pass to the next, by more than 90 % on ou legs trajectory, so it is a model error that a longer motion does not average out. Proposition 1 bounds its efect as a bias, and the identification represents most of it (Section 3.4). The part that does change between passes is the noise that repetition averages. With its full covariance, our legs trajectory reaches ε in about two minutes, against five for IDTD and ten for the log det design, and the three arm designs need about ten minutes.
+
+We also checked the certificate against the error on known parameters. On each recorded pass, torques were simulated from known parameters and fitted again. With a white noise, the spread of the estimates equals the certificate. We then re placed the white noise by the residual of the robot, shifted in time to keep its level and its correlation. The median spread of our estimates is then at most a third above the certificate scaled by the efective noise of the pass. It is about twice this value on the log det and IDTD motions. On the robot itself, the rigid body base parameters fitted on the two seeds of our design stay within the target of their mean. The log det design misses this on the arm and IDTD on the legs.
+
+Scope of the certificate. The certificate covers the rigid model used for the design, not the terms that the identification adds. The selected atoms cruise mostly at the velocity cap, where the viscous friction and the high-speed deficit of the efort act alike on the torque. The cruise velocities separate the viscous friction from the Coulomb friction, but not from this deficit, which the design model does not contain, so only their sum is determined.
+
+Table 3: Certificate of the planned motion and of the recorded passes (rigid model, reference noise, median over the passes). Std: worst standard deviation. Certified passes: std $/ \varepsilon \leq 1$ and ${ \mathrm { V I F } } \leq 1 0 ,$ , over the number of passes. Noise: white noise equivalent to the residual of a rigid fit of the passes.
+
+<table><tr><td></td><td>Trajectory</td><td>Std / εdesign → robot</td><td>VIFdesign → robot</td><td>Certifiedpasses</td><td>Noise[Nm]</td></tr><tr><td rowspan="6">Arm</td><td>Log det, seed 0</td><td>1.26 → 1.30</td><td>6.6 → 6.0</td><td>0/3</td><td>1.3</td></tr><tr><td>Log det, seed 4</td><td>1.29 → 1.33</td><td>5.2 → 5.1</td><td>0/1</td><td>1.2</td></tr><tr><td>IDTD, seed 2</td><td>1.71 → 1.80</td><td>3.7 → 3.7</td><td>0/3</td><td>1.1</td></tr><tr><td>IDTD, seed 0</td><td>1.75 → 1.85</td><td>3.3 → 3.4</td><td>0/1</td><td>1.2</td></tr><tr><td>Ours, seed 0</td><td>0.83 → 0.93</td><td>4.7 → 5.2</td><td>3/3</td><td>2.1</td></tr><tr><td>Ours, seed 4</td><td>0.83 → 1.02</td><td>4.2 → 4.1</td><td>0/1</td><td>2.5</td></tr><tr><td rowspan="6">Legs</td><td>Log det, seed 3</td><td>0.99 → 0.99</td><td>34.8 → 31.4</td><td>0/3</td><td>4.0</td></tr><tr><td>Log det, seed 4</td><td>0.99 → 0.99</td><td>33.1 → 29.0</td><td>0/1</td><td>4.1</td></tr><tr><td>IDTD, seed 1</td><td>0.99 → 0.99</td><td>7.1 → 6.9</td><td>3/3</td><td>4.4</td></tr><tr><td>IDTD, seed 2</td><td>1.25 → 1.05</td><td>8.5 → 8.4</td><td>0/1</td><td>3.7</td></tr><tr><td>Ours, seed 0</td><td>0.99 → 0.99</td><td>8.1 → 8.3</td><td>3/3</td><td>9.5</td></tr><tr><td>Ours, seed 4</td><td>0.99 → 0.99</td><td>6.9 → 11.0</td><td>0/1</td><td>5.9</td></tr></table>
+
+With the deficit as a separate parameter, the VIF of a viscous friction exceeds 50 on the recorded passes of every design, ours, log det and IDTD alike. The rigid-body parameters keep the standard deviation and the VIF that they have under the rigid model. Adding the deficit to the design model would separate them. The torso is fitted on the force plate and lies outside the certified design, as do the wrists and the ankles.
+
+Proposition 1 uses the VIF only if the unexplained torque grows with the excitation of the motion. We simulated each effect of the final model on every designed trajectory. The torque of the load-dependent friction grows much more slowly than the excitation, so a stronger excitation reduces its leak. That of the delay, of the flexibility, of the high-speed deficit and of the 10 Hz mode grows at least as fast, so for these efects only the bound on the VIF limits the leak. With all these efects at once, the bias of a rigid fit stays below 60 % of the worst-case bound on every designed trajectory, and near a quarter of it on ours. On the arm, our atoms leak more than the Fourier motions because they excite the flexibility and the 10 Hz mode harder, which is why the identification models these efects. Varying the bound with the same atoms, a bound of 5 lowers the error that the leak causes on the legs by about a sixth, while looser bounds give about the same error as 10. On the robot, the log det design of the legs reaches the same accuracy as ours with a VIF near 30, and its model predicts worse (Section 4.2.2).
+
+## 4.2. Identified model
+
+A certificate states that the parameters are visible in the planned motion, not that the model is right. This part tests the model on motions it has never seen, then against external references.
+
+## 4.2.1. Torque prediction
+
+Before testing the model, we calibrate the efort measured by the motors (Table E.14 in Appendix E). Each joint is moved alone with trapezoidal velocities, without and with a payload of about 1 kg. The measured efort is of by at most 7.4 %, and the two sides difer by 2.5 % on average. Adding the efects of the final model to this calibration moves the gains by less than 1 %, except 3 % at the shoulder pitch, and changes the prediction errors of Table 4 by at most 3 %. The gains are therefore kept fixed. An error on a gain scales the torque of its joint, and thus the parameters identified from it, by the same factor. Ta ble 4 compares the torque predicted by the CAD model and by our SysId model with the torque measured on the robot. The SysId model is fitted on the passes of one trajectory of our design. The test motions are never fitted. They are the second seed of our design, the log det and IDTD trajectories, a whole-body trapezoidal motion and motions of a single joint. The trape zoidal and single-joint motions also served to select the terms of the model (Section 3.4), whereas the exciting trajectories of the table played no part in this choice.
+
+Table 4: Torque prediction error [Nm] on data never fitted (rms). Below the CAD model, every model is fitted on seed 0 of our design: the CAD bodies with fitted joint terms, then our estimator built up one part at a time, up to SysId (last row). Seed: second seed of our design. LD, IDTD: log det and IDTD trajectories. Trap.: whole-body trapezoidal motion. Joint: single-joint motions.
+
+<table><tr><td rowspan="2">Model</td><td colspan="5">Arm</td><td colspan="5">Legs</td></tr><tr><td>Seed</td><td>LD</td><td>IDTD</td><td>Trap.</td><td>Joint</td><td>Seed</td><td>LD</td><td>IDTD</td><td>Trap.</td><td>Joint</td></tr><tr><td>CAD</td><td>2.51</td><td>2.11</td><td>1.67</td><td>1.36</td><td>0.92</td><td>2.59</td><td>2.90</td><td>2.66</td><td>1.87</td><td>1.32</td></tr><tr><td>CAD bodies + joint terms</td><td>2.32</td><td>2.21</td><td>1.74</td><td>1.39</td><td>1.12</td><td>1.90</td><td>2.43</td><td>1.71</td><td>1.60</td><td>1.43</td></tr><tr><td>Rigid</td><td>1.33</td><td>1.01</td><td>0.87</td><td>0.61</td><td>0.43</td><td>1.41</td><td>1.65</td><td>1.28</td><td>1.58</td><td>0.93</td></tr><tr><td>+ high-speed deficit</td><td>1.05</td><td>0.82</td><td>0.65</td><td>0.59</td><td>0.43</td><td>1.40</td><td>1.65</td><td>1.28</td><td>1.58</td><td>0.93</td></tr><tr><td>+ flexible joints</td><td>0.68</td><td>0.66</td><td>0.54</td><td>0.59</td><td>0.40</td><td>1.36</td><td>1.65</td><td>1.28</td><td>1.58</td><td>0.93</td></tr><tr><td>+ load friction, delay</td><td>0.57</td><td>0.50</td><td>0.42</td><td>0.59</td><td>0.40</td><td>1.29</td><td>1.56</td><td>1.19</td><td>1.53</td><td>0.91</td></tr></table>
+
+On the fast exciting motions, the SysId model divides the error of the CAD model by about four on the arm and by two on the legs. Its error is then about 7 % of the rms torque on the arm and 6 % on the legs, against about 30 % and 12 % for the CAD model. It also improves the two other motions, which are slower and do not resemble an exciting trajectory. The gain thus carries over to motions unlike the fitted one. The largest remaining errors are on the torso and the hip roll (Table 5). Fitting only the joint terms (friction, ofset, deficit) on the CAD bodies recovers little of the gain on the arm, where the weigh of the limb dominates. On the legs it recovers about half of it on the fast motions, but raises the error on the single-joint motions, where the joint terms absorb the errors of the bodies. The identified bodies thus carry most of the improvement on the arm and about half of it on the legs.
+
+The rows of Table 4 add the parts of the estimator one at a time. On the arm, the classical rigid model already halves the error and the flexible joints then bring the largest gain. On the legs, the rigid model brings most of the improvement and the added efects refine it. The richer model is justified mainly by the fast motions of the arm.
+
+## 4.2.2. Efect ofthe trajectory
+
+The previous gain mixes the estimator and the trajectory. To isolate the trajectory, Table 5 applies our estimator to a single trajectory of each design, with two trajectories per design. The error on the fitted data cannot rank the designs, because each model is then evaluated on its own motion. It is lower for the log det and IDTD models, whose motions are slower and thus easier to predict. We therefore compare the models on motions that neither has seen, namely those of the third design, the trapezoidal motion and the single-joint motions.
+
+Table 5: Torque prediction error [Nm] (rms) of our estimator fitted on a single trajectory of each design, two trajectories per design. LD: log det. Fitted: each model on its own trajectory, CAD on ours. Never fitted: our model against each reference. ∆: ours relative to the reference (negative: ours better). Bold: lower error of a pair, shorter duration.
+
+<table><tr><td rowspan="3"></td><td colspan="4">Fitted</td><td colspan="6">Never fitted</td></tr><tr><td rowspan="2">CAD</td><td rowspan="2">LD</td><td rowspan="2">IDTD</td><td rowspan="2">Ours</td><td colspan="3">on IDTD motions</td><td colspan="3">on LD motions</td></tr><tr><td>LD</td><td>Ours</td><td>Δ%</td><td>IDTD</td><td>Ours</td><td>Δ%</td></tr><tr><td colspan="11">Arm</td></tr><tr><td>Duration [s]</td><td>-</td><td>114</td><td>114</td><td>110</td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>Shoulder pitch</td><td>3.04</td><td>0.53</td><td>0.36</td><td>0.54</td><td>0.39</td><td>0.44</td><td>+11</td><td>0.58</td><td>0.60</td><td>+3</td></tr><tr><td>Shoulder roll</td><td>3.83</td><td>0.49</td><td>0.36</td><td>0.59</td><td>0.39</td><td>0.41</td><td>+5</td><td>0.51</td><td>0.55</td><td>+8</td></tr><tr><td>Shoulder yaw</td><td>1.61</td><td>0.34</td><td>0.33</td><td>0.42</td><td>0.35</td><td>0.38</td><td>+8</td><td>0.36</td><td>0.38</td><td>+5</td></tr><tr><td>Elbow</td><td>1.11</td><td>0.39</td><td>0.39</td><td>0.46</td><td>0.39</td><td>0.42</td><td>+6</td><td>0.40</td><td>0.42</td><td>+5</td></tr><tr><td>All joints</td><td>2.63</td><td>0.44</td><td>0.36</td><td>0.51</td><td>0.38</td><td>0.41</td><td>+8</td><td>0.47</td><td>0.50</td><td>+5</td></tr><tr><td>Trapezoid</td><td>-</td><td>-</td><td>-</td><td>-</td><td>0.55</td><td>0.57</td><td>+4</td><td>0.56</td><td>0.57</td><td>+2</td></tr><tr><td>Single joints</td><td>-</td><td>-</td><td>-</td><td>-</td><td>0.40</td><td>0.40</td><td>0</td><td>0.40</td><td>0.40</td><td>0</td></tr><tr><td colspan="11">Legs</td></tr><tr><td>Duration [s]</td><td>-</td><td>61</td><td>61</td><td>34</td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>Torso</td><td>4.23</td><td>1.40</td><td>1.20</td><td>2.57</td><td>2.28</td><td>1.70</td><td>-26</td><td>2.47</td><td>2.57</td><td>+4</td></tr><tr><td>Hip yaw</td><td>2.62</td><td>0.79</td><td>0.92</td><td>1.38</td><td>1.32</td><td>1.11</td><td>-16</td><td>1.11</td><td>1.19</td><td>+7</td></tr><tr><td>Hip pitch</td><td>2.07</td><td>0.68</td><td>0.64</td><td>0.87</td><td>0.79</td><td>0.78</td><td>-1</td><td>0.87</td><td>1.00</td><td>+15</td></tr><tr><td>Hip roll</td><td>4.17</td><td>1.37</td><td>1.37</td><td>2.05</td><td>2.08</td><td>1.49</td><td>-28</td><td>2.13</td><td>2.15</td><td>+1</td></tr><tr><td>Knee</td><td>1.04</td><td>0.37</td><td>0.46</td><td>0.65</td><td>0.54</td><td>0.53</td><td>-1</td><td>0.49</td><td>0.47</td><td>-5</td></tr><tr><td>All joints</td><td>2.93</td><td>0.95</td><td>0.95</td><td>1.53</td><td>1.46</td><td>1.13</td><td>-22</td><td>1.47</td><td>1.53</td><td>+4</td></tr><tr><td>Trapezoid</td><td>-</td><td>-</td><td>-</td><td>-</td><td>1.91</td><td>1.53</td><td>-20</td><td>1.57</td><td>1.53</td><td>-2</td></tr><tr><td>Single joints</td><td>-</td><td>-</td><td>-</td><td>-</td><td>1.09</td><td>0.90</td><td>-18</td><td>0.92</td><td>0.90</td><td>-2</td></tr></table>
+
+On the legs, the result follows the certificate (Table 3). The log det design reaches the same accuracy as ours but misses the bound on the coupling. Our model predicts every test motion better than the log det one, by about a fifth, and each of the four pairs of models agrees. The IDTD design, in contrast, meets this bound. One of its two trajectories is certified, like ours. Its models then predict as well as ours, but from motions nearly twice as long. Our design thus gives the same quality of model in little more than half the time on the robot.
+
+On the arm, the three designs are closer to each other. They are played for about the same duration, their VIF is low and their worst standard deviation stays within a factor of two of the target. As expected from such similar certificates, their models predict within a few percent of each other, with a slight advantage for the log det and IDTD ones, except on the single-joint motions where they are equal. At this accuracy, the variance of the parameters no longer limits the prediction. What remains is mainly the model error of Section 4.1.3, which depends on the motion and not on its certificate.
+
+These conclusions do not depend on the terms added to the estimator, since the rigid one gives the same ranking on both systems.
+
+## 4.2.3. Identified parameters
+
+Fig. 5 compares the identified parameters with the CAD model, on the left for the bodies and on the right for the friction of the joints. The bodies are those of the left side, since the right side is its exact mirror, and the friction is the mean of the two sides.
+
+Two diferences stand out on the bodies. The torso is about a quarter heavier than in the CAD model. Its mass is the least reproducible value of the model. The force plate fixes the total mass and the torso takes what the two halves leave, so a model fitted on the log det motions puts 5 kg more in the torso and less in the legs. Its posterior standard deviation, about 4 kg, covers this spread. The mass of the arm moves towards the forearm, whose link more than doubles while the links of the upper arm become lighter. The whole arm is only 6 % heavier, but its inertia about the shoulder axes increases by more than a third, because its mass lies further from the shoulder. The inertia of the shoulder yaw link nearly triples, a lumped value of the chain rather than a property of that link. The bodies of the legs change less, except for the hip pitch link. These values must be read along a limb and not link by link, since the prior largely sets the split (Section 3.4). The forearm is an exception, since its mass is determined by the data. Appendix E gives every parameter with its posterior standard deviation and shows which masses the prior sets.
+
+![](images/bd8640b3cfc1e9d5e11c2bfe80f9e1222236a5c07a5d5c82bdb6f6636f20a518.jpg)
+
+![](images/aabb658d5858449ff49d0ee5aa003f8529e226ce9274d5b51601ca17ec57d9be.jpg)  
+Figure 5: SysId parameters compared with the CAD model, one group of bar per joint. Silhouette: change of the mass of the body that each joint moves (scale clipped at 60 %). Body vs CAD: change of the mass, distance between the centers of mass relative to the radius of gyration and change of the trace of the inertia. Joint friction: Coulomb, viscous and load-dependent, the last one as a share of the torque.
+
+The friction is absent from the CAD model although it acts on every joint. The Coulomb term dominates, with up to 3 Nm on the legs. The load-dependent term adds a few percent of the torque and is largest at the knee. Some of the added terms are weakly determined on their own, and the viscous term is often clipped at zero in the simulator (Section 4.1.3). They are kept because together they improve the prediction of motions never fitted. The wrists and the ankles are not driven by our trajectories, so their joint terms stay close to the prior, outside the certified design. The CAD model misses both mass and friction.
+
+Table 6: Errors (rms) against external references, for the CAD model and for our estimator fitted on seed 0 of each design (LD: log det). Base force and moment: motions that fit the torso (Fitted) and balance motion (Never fitted). Static CoP: center of pressure, mean ofset removed. Chain moments: first moments below each joint, given as a gravity torque. Bold: lowest error.
+
+<table><tr><td rowspan="2">Reference</td><td colspan="4">Fitted</td><td colspan="4">Never fitted</td></tr><tr><td>CAD</td><td>LD</td><td>IDTD</td><td>Ours</td><td>CAD</td><td>LD</td><td>IDTD</td><td>Ours</td></tr><tr><td colspan="9">Force plate, base force [N]</td></tr><tr><td>x</td><td>14.6</td><td>6.7</td><td>6.7</td><td>6.7</td><td>7.3</td><td>6.6</td><td>6.7</td><td>6.7</td></tr><tr><td>y</td><td>7.4</td><td>6.1</td><td>6.1</td><td>6.1</td><td>8.4</td><td>10.9</td><td>10.9</td><td>10.9</td></tr><tr><td>z</td><td>44.8</td><td>7.5</td><td>7.4</td><td>7.2</td><td>48.4</td><td>9.6</td><td>9.5</td><td>9.3</td></tr><tr><td colspan="9">Force plate, base moment [Nm]</td></tr><tr><td>x</td><td>4.9</td><td>4.5</td><td>4.5</td><td>4.5</td><td>6.2</td><td>6.3</td><td>6.4</td><td>6.4</td></tr><tr><td>y</td><td>9.7</td><td>6.2</td><td>6.0</td><td>6.0</td><td>6.2</td><td>6.0</td><td>5.6</td><td>5.5</td></tr><tr><td>z</td><td>1.8</td><td>1.7</td><td>1.7</td><td>1.7</td><td>1.2</td><td>1.2</td><td>1.2</td><td>1.2</td></tr><tr><td>Force plate, static CoP [mm]</td><td>-</td><td>-</td><td>-</td><td>-</td><td>7.6</td><td>3.1</td><td>2.3</td><td>1.8</td></tr><tr><td colspan="9">Known payload, chain moments [Nm]</td></tr><tr><td>Arms</td><td>-</td><td>-</td><td>-</td><td>-</td><td>1.73</td><td>0.34</td><td>0.29</td><td>0.30</td></tr><tr><td>Legs</td><td>-</td><td>-</td><td>-</td><td>-</td><td>2.70</td><td>2.25</td><td>2.45</td><td>2.39</td></tr></table>
+
+## 4.2.4. External references
+
+The torque is not the only way to test the model. Table 6 uses two external references, a force plate under the standing robot and the first moments of each limb calibrated with a known payload. On the force plate, we use three kinds of recordings. The torso is fitted on four motions, a rotation of the trunk about the vertical, a forward bend at the hips, a circular motion of the hips and a squat with the arms moving. A kung-fu motion, in which the robot keeps its balance while moving its arms and legs, is kept for the test and called the balance motion. Finally, the robot holds 41 static postures, in which the center of pressure gives the horizontal position of its center of mass. The table gives the model obtained from each design, log det, IDTD and ours.
+
+The vertical force shows the missing mass directly. Its error is at least five times lower with the three identified models, which weigh 71.4 kg against 67.0 kg for the CAD model. The plate gives 71.5 kg, within 0.7 kg over the sessions. This agreement is not an independent check, since the torso is fitted on force-plate recordings.
+
+The static postures and the payload, in contrast, were not used in this fit. On the static postures, our model divides the error of the CAD model on the center of pressure by four, so the mass is also better placed. It is also the most accurate of the three designs there. With the payload, the error on the first moments is almost six times lower on the arms and about 10 % lower on the legs. The three designs are close there.
+
+On the balance motion, our model predicts the vertical force five times better than the CAD model and also improves the moment about y. The CAD model remains better on the lateral force and slightly on the moment about x. The gain is thus on the weight and its distribution, which a standing robot feels at every instant.
+
+## 4.3. Imitation policies
+
+A better prediction of the torques does not imply a better policy. This part trains the same policies with the CAD model and with our SysId model and compares them on the robot, then asks which simulator describes what the robot did.
+
+## 4.3.1. Protocol
+
+Every policy tracks the same chain of nine human motions, 127 s long (Fig. 6). The training uses 1024 simulated robots for 5000 iterations, about 70 hours of simulated motion, which takes about 11 minutes on an RTX 4090. The last checkpoint is played, without selection. The robot is simulated with the CAD model or with the SysId one, without or with the same generic domain randomization (Table D.11). The SysId model of the training comes from the same estimator as that of Sec tion 4.2, fitted on separate recordings of exciting trajectories. The model of Section 4.2 can thus be tested on policies that were never trained in it (Section 4.3.3). Two trainings that difer only by their seed do not give the same behavior on the robot. We therefore play fifteen seeds of each condition, which gives 60 runs. The conditions are compared with a Mann–Whitney test, with a Holm correction over the 18 tests of Table 7. The runs alternate between the conditions, so that none of them is confounded with the state of the robot. A safety line is attached above the robot and slack. It never caught the robot, so no run ends in a fall. The CAD model, without joint friction, is the one that such policies usually start from.
+
+## 4.3.2. Tracking and efort on the robot
+
+Table 7 gives the tracking of the reference and the efort on the robot.
+
+The clearest diference is on the base. The SysId policies drift less, by almost half without randomization. With random ization the drift is a third lower, but this diference is not signif icant after the correction. They also follow the linear velocity of the base better, with and without randomization, and its an gular velocity without it. Without randomization, the joint velocities are tracked better as well. With it, the diference is not significant. The joint angles are tracked with nearly the same accuracy, with a mean error at most 0.2◦ higher.
+
+These motions also cost less. The three measures of efort are lower with the SysId model in both cases. The mechanical work drops by 12 % without randomization and by 6 % with it. The SysId policies follow almost the same postures with a steadier base and less torque.
+
+Randomization does not replace the model. Applied to the CAD model, it brings the efort close to that of the SysId poli cies trained without it. Applied to both models, it leaves the SysId policies ahead on the velocity of the base and on the efort. The two tools can be combined, since randomization around the SysId model lowers the efort a little further.
+
+## 4.3.3. Prediction ofthe robot by the simulator
+
+We replay each policy in the two training simulators, CAD and SysId, and compare both rollouts with the run on the robot. The policy is the same, so only the model of the simulator changes. Fig. 7 places the error of the CAD simulator against that of the SysId one. A point below the diagonal means that the SysId simulator is closer.
+
+The SysId simulator is closer to the robot on every measure. The means of the four conditions lie below the diagonal or very close to it. Over the 14 measures we compared, the SysId simu lator is closer in at least two thirds of the runs, which is significant for each measure (sign test, Holm correction, Table D.12). On some of them, such as the mechanical work and the joint angles, it is even closer in every run.
+
+Table 7: Policies on the real robot, 15 seeds per condition, no fall, trained in the CAD or in the SysId model. Mean standard deviation over seeds; lower is better. Bold: better of the CAD / SysId pair when the diference is significant $( p < 0 . 0 5$ , Mann–Whitney, Holm correction over the 18 tests). Tracking: rms over time. Base: pelvis, from motion capture. Mechanical work: $\textstyle \int \sum _ { j } | \tau _ { j } { \dot { q } } _ { j } | \mathrm { d } t .$ with the efort estimated by the motors.
+
+<table><tr><td rowspan="2"></td><td colspan="2">Without DR</td><td colspan="2">With DR</td></tr><tr><td>CAD</td><td>SysId</td><td>CAD</td><td>SysId</td></tr><tr><td colspan="5">Tracking of the reference</td></tr><tr><td>Joint position [deg]</td><td> $8.48_{\pm 0.13}$ </td><td> $8.59_{\pm 0.17}$ </td><td> $8.66_{\pm 0.19}$ </td><td> $8.85_{\pm 0.19}$ </td></tr><tr><td>Joint velocity [rad/s]</td><td> $0.689_{\pm 0.012}$ </td><td> $\mathbf{0.678}_{\pm 0.005}$ </td><td> $0.679_{\pm 0.007}$ </td><td> $0.674_{\pm 0.006}$ </td></tr><tr><td>Base position [cm]</td><td> $59_{\pm 31}$ </td><td> $\mathbf{33}_{\pm 14}$ </td><td> $50_{\pm 22}$ </td><td> $33_{\pm 15}$ </td></tr><tr><td>Base orient. [deg]</td><td> $5.29_{\pm 0.11}$ </td><td> $5.27_{\pm 0.13}$ </td><td> $5.28_{\pm 0.14}$ </td><td> $5.21_{\pm 0.13}$ </td></tr><tr><td>Base lin. vel. [cm/s]</td><td> $10.5_{\pm 1.5}$ </td><td> $\mathbf{7.9}_{\pm 0.6}$ </td><td> $8.8_{\pm 0.7}$ </td><td> $\mathbf{7.6}_{\pm 0.6}$ </td></tr><tr><td>Base ang. vel. [rad/s]</td><td> $0.422_{\pm 0.016}$ </td><td> $\mathbf{0.400}_{\pm 0.015}$ </td><td> $0.408_{\pm 0.016}$ </td><td> $0.395_{\pm 0.010}$ </td></tr><tr><td colspan="5">Effort</td></tr><tr><td>Mean torque [Nm]</td><td> $8.65_{\pm 0.33}$ </td><td> $\mathbf{7.86}_{\pm 0.15}$ </td><td> $7.96_{\pm 0.19}$ </td><td> $\mathbf{7.60}_{\pm 0.15}$ </td></tr><tr><td> $\int \tau^{2} [10^{3} (Nm)^{2}s]$ </td><td> $643_{\pm 59}$ </td><td> $\mathbf{510}_{\pm 24}$ </td><td> $533_{\pm 31}$ </td><td> $\mathbf{477}_{\pm 17}$ </td></tr><tr><td>Mechanical work [kJ]</td><td> $7.8_{\pm 0.8}$ </td><td> $\mathbf{6.9}_{\pm 0.2}$ </td><td> $7.1_{\pm 0.3}$ </td><td> $\mathbf{6.7}_{\pm 0.1}$ </td></tr></table>
+
+How much closer it is depends on the measure. The largest gain is on the mechanical work, whose error drops by about two thirds. It is followed by the arm torques, the pelvis height and the angular velocity of the torso, whose error drops by about a tenth. On the other measures, including the joint angles, the gain is regular but small, a few percent. It is smallest on the velocities of the base and of the legs, where each simulator describes better the policies trained in it. On most measures, however, the advantage does not depend on the model used for the training, so it is not a bias in favor of the SysId policies.
+
+The work shows what this means in practice. For a policy trained in the CAD model, the work on the robot difers by 43 % from the one in its own simulator. Replayed in the SysId simulator, the same policy difers by only 19 %. A policy trained in the SysId model difers by 6 % from its own simulator, while randomization on the CAD model only reduces the gap to 31 %. With the SysId model, the efort of a policy can be estimated before it is played.
+
+We then ask which part of the model brings this fidelity, by replaying the same policies in other simulators (Table D.13 in Appendix D). The first keeps the CAD bodies, adds the miss ing mass to the torso and takes the identified joint terms. It is closer to the robot than the CAD model on most measures, but it removes only a tenth of the error on the mechanical work, against two thirds with the identified bodies. The bodies thus carry most of the fidelity. The other simulators use models obtained with our estimator from one trajectory of the log det or the IDTD design. They predict the robot as well as the model obtained from ours, within two percent on every measure. The trajectory changes the torque prediction of the legs (Table 5), but not the fidelity of the simulator on these motions.
+
+This replay is also a cross-check of the identification. No pol
+
+#
+
+![](images/414ce647f451726f270eb5678d9d477f594aa015cef7f292a71ef0ebc9554552.jpg)  
+(1) 6 s
+
+![](images/69410108306362c9b5b5c3b6800d8b5bf8c5fc77079513d02164fcf89b4cd784.jpg)  
+(2) 28 s
+
+![](images/41636dfa0c64f01c576f68d004ba9e179ecc0651717fc0944708c7110cd3fb27.jpg)  
+(3) 48 s
+
+![](images/7a4714982a516d3572d4f3866716f1437af1557fc1ba17669abf8f8f9bd3c037.jpg)  
+(4) 65 s
+
+![](images/232e86a531c1e62c8e357e3a02e9e1cd3c5ef2a28e2a12c01e5dc29aedec63fa.jpg)  
+(5) 82 s
+
+![](images/0a89479ed64f4c8ef3e1cc39d9f38b2fdfa7f8b7aa78622b2f4fe37d69c3e072.jpg)  
+(6) 92 s
+
+![](images/fcaa9ada9e9f26b7feb3bee8ae2bf88c4ebb9854ddbc0b3d2d9f41b73ae9d1ab.jpg)  
+(7) 106 s
+
+![](images/20a7220ca28f29b17631539b26de4ad7d2d52c9115a7440595e87afc7ce9dd60.jpg)  
+(8) 114 s
+
+![](images/a8db434bc71f4efe76a055b39de2495ded894fe712edc7d5218ea2086179ff9f.jpg)  
+(9) 121 s
+
+Figure 6: The nine human motions of the chain, one instant per motion with its time from the start. Top: human motion from AMASS [49] before retargeting, rendered from the viewpoint of the video. Bottom: the real robot at the same instant, in a single run of a policy trained in the SysId model without randomization.  
+![](images/879ff660480ba3fb8d11d80a6a8259e66850a211c2db9d1a6d9be2477b0c67a2.jpg)
+
+![](images/22ff678e4c115243417a3f402b7ca901c8d1965ea0edb8cf525760d58402c83a.jpg)
+
+![](images/69cbf3a85b91e3cd86da4e944bc866f12b4a6a80d4fa138fc0e1cbdaf7efacd9.jpg)
+
+![](images/08055accf353c667919c96e90e805cd9e30fc557e6ca795b9c4eb39f1deb8119.jpg)
+
+![](images/3fdc113461c405ec73174c0cae798be3813e4f75558c7c7275f99a2390949aca.jpg)  
+error of the CAD simulato
+
+![](images/b264d625bc8120e14207e499a7f9e9011480aa976ffd3ed7aedf8b9f30c4ba68.jpg)  
+Figure 7: Error of the CAD simulator (horizontal) against that of the SysId one (vertical), for the same policies. Below the diagonal (shaded), the SysId simulator is closer to the robot, with the number of such runs out of 60. Marker and ellipse: mean and standard deviation over the 15 seeds of a condition, colored by the training model (filled, solid: without randomization; hollow, dashed: with it). Work: relative diference.
+
+icy was trained in the models of Section 4.2, yet the one fitted on our design predicts the robot as well as the SysId model of the training, within two points on every measure. The fidelity thus comes from the identification procedure, not from one par ticular fit nor from policies adapted to their own simulator.
+
+## 5. Conclusion
+
+We presented a method that designs the motions used to iden tify a humanoid. It takes as input the required accuracy of each parameter and a bound on their coupling, then computes a short trajectory that meets both.
+
+In simulation on the Unitree H1-2, the full certificate is reached in 74 s on the arm and 24 s on the legs. On the arm, the best design of the literature needs 2.3 times longer. On the legs, the classical log det designs never reach it and the others need at least twice as long. A Fourier series optimized with our criterion closes part of the gap and our atoms close the rest, whatever the period of the series. At equal duration, the other designs miss the accuracy, the decoupling or both.
+
+With our identified model, SysId, the torque error on a trajectory that was never fitted drops from 2.5 to 0.6 Nm on the arm and from 2.6 to 1.3 Nm on the legs, compared with the CAD model. The error on the static center of pressure, measured by a force plate, drops from 7.6 to 1.8 mm. On the legs, the log det design misses the decoupling and predicts worse. The IDTD design, certified as often as ours on the robot, predicts as well from a motion nearly twice as long. On the arm, the designs predict alike within a few percent, because the remaining error is a model error. The method reaches the target with a shorter motion, and its bound on the coupling separates the designs whose models generalize.
+
+Sixty runs of imitation policies were played on the robot without a fall. The policies trained with the SysId model use less efort and their base drifts less. They also track the velocity of the base better, while the error on the joint angles grows by at most 0.2◦. For each of the 14 measures, the SysId simulator is closer to the robot than the CAD one in at least two thirds of the runs. With the same generic randomization on both models, the SysId one keeps its advantage on the efort, the velocity of the base and the fidelity of the simulator.
+
+This work has several limits. The certificate holds for the planned motion of a rigid robot at a reference white noise. The residual of the robot is larger and mostly a model error, a bias that the VIF bound limits but does not remove. In particular, our trajectories do not separate the viscous friction from the error of the torque measurement at high speed. The legs need a prior on the products of inertia as tight as the accuracy target, and six of them are known only through it, although they barely act on the torques. The torso, fitted on a force plate, is not certified. The model is identified only within the velocities of the design, which stay below a tenth of the joint limits on the legs. The policies of this work rarely exceed them, but the model is not validated for faster motions. Finally, all the experiments use one robot, one sequence of motions, one learning algorithm and one width of randomization.
+
+Future work will identify the whole standing robot on a force plate, wrists and ankles included. The present model will serve to compute motions whose balance is checked before they are played. These motions will refine the parameters of the trunk, which no joint torque sees when the robot is anchored. We will also identify the geometric parameters. The link lengths and the encoder ofsets are assumed exact here, so an error on them would be absorbed by the inertial parameters.
+
+## CRediT authorship contribution statement
+
+Constant Roux: methodology, software, experiments, data analysis, writing.
+
+Mathias Gatineau: software, experiments, writing.
+
+Vincent Bonnet: supervision, methodology.
+
+Thomas Flayols: methodology, resources.
+
+Olivier Stasse: supervision, funding acquisition.
+
+Philippe Souères: supervision, funding acquisition.
+
+## Declaration of competing interest
+
+The authors declare that they have no known competing fi nancial interests or personal relationships that could have ap peared to influence the work reported in this paper.
+
+## Data availability
+
+The identified model of the H1-2, ready for simulation, and the code of the design and identification pipeline are available at https://gepetto.github.io/robot-motion/ certified-sysid/. The raw recordings of the robot are available from the corresponding author on request.
+
+## Declaration of generative AI and AI-assisted technologies in the writing process
+
+During the preparation of this work, the authors used Claude (Anthropic) in order to help draft the text, the propositions and their proofs, improve the clarity and language and write code for the data analysis and the figures. After using this tool, the authors verified all the content, edited it as needed and take full responsibility for the content of the published article.
+
+## Acknowledgments
+
+This project was provided with computing HPC and stor age resources by GENCI at IDRIS thanks to the grant 2026- AD011016104R1 on the supercomputer Jean Zay’s V100 and H100 partitions.
+
+## Appendix A. Proofs of the propositions
+
+Each proof is unrolled step by step, with the notations of Section 3.2: Y<sup>˜</sup> is the scaled regressor, $\tilde { \mathbf { y } } _ { k }$ its column k and $\tilde { \mathbf { F } } = \tilde { \mathbf { Y } } ^ { \top } \tilde { \mathbf { Y } } / \sigma ^ { 2 }$ the information.
+
+## Appendix A.1. Proposition 1 (leak ofa model error)
+
+An unexplained torque ζ adds to the measured torques. We bound the bias it causes on each parameter.
+
+Step 1: the bias is a scalar product. The measured torques are $\tilde { \mathbf { Y } } \phi + e + \zeta .$ , with e a zero-mean noise. The least-squares estimate is linear in the torques, so on average only $\zeta$ shifts it,
+
+$$
+\begin{array}{c} \mathbb {E} [ \hat {\boldsymbol {\phi}} ] - \boldsymbol {\phi} = (\tilde {\mathbf {Y}} ^ {\top} \tilde {\mathbf {Y}}) ^ {- 1} \tilde {\mathbf {Y}} ^ {\top} \boldsymbol {\zeta}, \\ \Delta_ {k} = \boldsymbol {u} _ {k} ^ {\top} \boldsymbol {\zeta}, \qquad \boldsymbol {u} _ {k} = \tilde {\mathbf {Y}} (\tilde {\mathbf {Y}} ^ {\top} \tilde {\mathbf {Y}}) ^ {- 1} \boldsymbol {e} _ {k}. \end{array}
+$$
+
+The vector ${ \pmb u } _ { k }$ depends only on the trajectory.
+
+Step 2: the length of ${ \pmb u } _ { k }$ is the standard deviation.
+
+$$
+\| \pmb {u} _ {k} \| ^ {2} = \pmb {e} _ {k} ^ {\top} (\tilde {\mathbf {Y}} ^ {\top} \tilde {\mathbf {Y}}) ^ {- 1} \pmb {e} _ {k} = \frac {\tilde {\sigma} _ {k} ^ {2}}{\sigma^ {2}}.
+$$
+
+Step 3: Cauchy–Schwarz.
+
+$$
+| \Delta_ {k} | = | \boldsymbol {u} _ {k} ^ {\top} \boldsymbol {\zeta} | \leq \| \boldsymbol {u} _ {k} \|   \| \boldsymbol {\zeta} \| = \frac {\| \boldsymbol {\zeta} \|}{\sigma}   \tilde {\sigma} _ {k},
+$$
+
+with equality if and only if $\zeta$ is parallel to ${ \pmb u } _ { k }$
+
+Step 4: when the bound is reached. Let $r _ { k }$ be the part of column k that the other columns do not reproduce, orthogonal to all of them. Since $\tilde { \mathbf { Y } } ^ { \top } \pmb { u } _ { k } = \pmb { e } _ { k }$ , the vector $\pmb { u } _ { k }$ is a combination of the columns that is orthogonal to all of them but column k, so it is parallel to $r _ { k }$ . The bound is thus reached when the model error has the shape of $r _ { k }$
+
+Step 5: the secondform. By (9), the variance is the VIF divided by the excitation of the column,
+
+$$
+\tilde {\sigma} _ {k} ^ {2} = \frac {\mathrm{VIF} _ {k}}{\tilde {F} _ {k k}} = \sigma^ {2} \frac {\mathrm{VIF} _ {k}}{\| \tilde {\mathbf {y}} _ {k} \| ^ {2}} \quad \Rightarrow \quad \frac {\| \boldsymbol {\zeta} \|}{\sigma} \tilde {\sigma} _ {k} = \| \boldsymbol {\zeta} \| \frac {\sqrt {\mathrm{VIF} _ {k}}}{\| \tilde {\mathbf {y}} _ {k} \|}.
+$$
+
+The noise level cancels: the leak depends only on the model error and on the trajectory.
+
+Step 6: with a prior. The estimate now solves $\mathbf { A } \hat { \boldsymbol { \phi } } = \tilde { \mathbf { Y } } ^ { \top } \boldsymbol { \tau } +$ $\sigma ^ { 2 } \mathbf { P } _ { 0 } \phi _ { 0 }$ , with $\begin{array} { r } { \dot { \mathbf { A } } = \tilde { \mathbf { Y } } ^ { \top } \tilde { \mathbf { Y } } + \sigma ^ { 2 } \mathbf { P } _ { 0 } } \end{array}$ and the posterior variance $\tilde { \sigma } _ { k } ^ { 2 } =$ $\sigma ^ { 2 } ( \mathbf A ^ { - 1 } ) _ { k k }$ . Step 1 holds with $\pmb { u } _ { k } = \tilde { \mathbf { Y } } \mathbf { A } ^ { - 1 } \pmb { e } _ { k }$ , and its length is at most the posterior standard deviation,
+
+$$
+\| \boldsymbol {u} _ {k} \| ^ {2} = (\mathbf {A} ^ {- 1}) _ {k k} - \sigma^ {2} (\mathbf {A} ^ {- 1} \boldsymbol {e} _ {k}) ^ {\top} \mathbf {P} _ {0} (\mathbf {A} ^ {- 1} \boldsymbol {e} _ {k}) \leq (\mathbf {A} ^ {- 1}) _ {k k} = \frac {\tilde {\sigma} _ {k} ^ {2}}{\sigma^ {2}}.
+$$
+
+Step 3 then gives the same bound.
+
+Step 7: with an error of the prior. If the prior is centered on $\phi _ { 0 } \neq \phi ,$ , its error $\delta = \phi _ { 0 } - \phi$ also shifts the estimate,
+
+$$
+\Delta_ {k} = \boldsymbol {e} _ {k} ^ {\top} \mathbf {A} ^ {- 1} (\tilde {\mathbf {Y}} ^ {\top} \boldsymbol {\zeta} + \sigma^ {2} \mathbf {P} _ {0} \boldsymbol {\delta}) = \boldsymbol {e} _ {k} ^ {\top} \mathbf {A} ^ {- 1} [ \tilde {\mathbf {Y}} ^ {\top} \sigma \mathbf {P} _ {0} ^ {1 / 2} ] \left[ \begin{array}{c} \boldsymbol {\zeta} \\ \sigma \mathbf {P} _ {0} ^ {1 / 2} \boldsymbol {\delta} \end{array} \right].
+$$
+
+The row vector has the squared length $\pmb { e } _ { k } ^ { \top } \mathbf { A } ^ { - 1 } ( \tilde { \mathbf { Y } } ^ { \top } \tilde { \mathbf { Y } } \ +$ $\sigma ^ { 2 } { \bf P } _ { 0 } ) { \bf A } ^ { - 1 } { \pmb e } _ { k } \ = \ ( { \bf A } ^ { - 1 } ) _ { k k } \ = \ \tilde { \sigma } _ { k } ^ { 2 } \tilde { / } \sigma ^ { 2 }$ . Cauchy–Schwarz on the stacked vector gives (11). The term $\delta ^ { \top } \mathbf { P } _ { 0 } \delta$ is the error of the prior counted in prior standard deviations. □
+
+## Appendix A.2. Proposition 2 (certified durations)
+
+We take $\sigma = 1$ , as in the design, and M the information of one second of motion, so that $\tilde { \mathbf { F } } ( T ) = T \mathbf { M } + \mathbf { P } _ { 0 }$
+
+Step 1: the standard deviations never increase. When T grows, F<sup>˜</sup> (T) grows by $\left( T ^ { \prime } - T \right) \mathbf { M } \succeq 0$ . Inverting reverses this order, so the variances can only decrease,
+
+$$
+T ^ {\prime} \geq T \quad \Rightarrow \quad \tilde {\mathbf {F}} (T ^ {\prime}) ^ {- 1} \preceq \tilde {\mathbf {F}} (T) ^ {- 1} \quad \Rightarrow \quad \tilde {\sigma} _ {k} (T ^ {\prime}) \leq \tilde {\sigma} _ {k} (T).
+$$
+
+Step 2: a bound on $T _ { \sigma } .$ . The prior only adds information, $\tilde { \mathbf { F } } ( T ) \succeq T \mathbf { M }$ , and inverting reverses this order as in Step 1. With $c ^ { 2 } = \operatorname* { m a x } _ { k } ( \mathbf { M } ^ { - 1 } ) _ { k k }$ the excitation constant (13), every parameter k satisfies
+
+$$
+\tilde {\sigma} _ {k} ^ {2} (T) = \big (\tilde {\mathbf {F}} (T) ^ {- 1} \big) _ {k k} \leq \big ((T \mathbf {M}) ^ {- 1} \big) _ {k k} = \frac {(\mathbf {M} ^ {- 1}) _ {k k}}{T} \leq \frac {c ^ {2}}{T}.
+$$
+
+At the duration $T = ( c / \varepsilon ) ^ { 2 }$ , the right-hand side equals $\varepsilon ^ { 2 }$ , so ev ery standard deviation is at most ε. Since $T _ { \sigma }$ is the first duration with this property, $T _ { \sigma } \leq ( c / \varepsilon ) ^ { 2 }$
+
+Step 3: the VIF as a ratio. We place parameter k first and spli M accordingly. The inverse of a block matrix gives
+
+$$
+\mathbf {M} = \left[ \begin{array}{c c} a & \boldsymbol {b} ^ {\top} \\ \boldsymbol {b} & \mathbf {D} \end{array} \right] \quad \Rightarrow \quad (\mathbf {M} ^ {- 1}) _ {k k} = \frac {1}{a - \boldsymbol {b} ^ {\top} \mathbf {D} ^ {- 1} \boldsymbol {b}},
+$$
+
+so the VIF (9) without a prior is
+
+$$
+\mathrm{VIF} _ {k} = a \left(\mathbf {M} ^ {- 1}\right) _ {k k} = \frac {1}{1 - R _ {k} ^ {2}}, \qquad R _ {k} ^ {2} = \frac {\boldsymbol {b} ^ {\top} \mathbf {D} ^ {- 1} \boldsymbol {b}}{a}.
+$$
+
+The VIF increases with $R _ { k } ^ { 2 } ,$ , so we only need to follow $R _ { k } ^ { 2 }$ .
+
+Step 4: the ratio at duration T. The prior is diagonal, with $p _ { k }$ on parameter k and $\mathbf { P } _ { - k }$ on the others. The blocks become $T a + p _ { k }$ , Tb and $T \mathbf { D } + \mathbf { P } _ { - k }$ . Dividing the numerator and the denominator by T leaves the duration only next to the prior,
+
+$$
+R _ {k} ^ {2} (T) = \frac {(T \boldsymbol {b}) ^ {\top} (T \mathbf {D} + \mathbf {P} _ {- k}) ^ {- 1} (T \boldsymbol {b})}{T a + p _ {k}} = \frac {\boldsymbol {b} ^ {\top} (\mathbf {D} + \mathbf {P} _ {- k} / T) ^ {- 1} \boldsymbol {b}}{a + p _ {k} / T}.
+$$
+
+Step 5: the VIF never decreases. When T grows, neither the denominator nor the matrix ${ \bf { D } } { + } { \bf { P } } _ { - k } / T$ increases. The inverse of this matrix, and thus the numerator, does not decrease. Hence neither $R _ { k } ^ { 2 } ( T )$ nor $\mathrm { V I F } _ { k } ( T )$ decreases. With a prior that is not diagonal, b would also change and the VIF could decrease.
+
+Step 6: the limit without the prior. When $T ~  ~ \infty$ , the prior terms vanish and $R _ { k } ^ { 2 }$ tends to its value without the prior, $\bar { \pmb { b } } ^ { \top } \mathbf { D } ^ { - 1 } \pmb { b } / a$ . The VIF grows towards $M _ { k k } ( { \mathbf { M } } ^ { - 1 } ) _ { k k }$ , so the bound v¯ holds at every duration if and only if it holds for this limit, which is $T _ { \nu } = + \infty$
+
+Step 7: the interval. By Step 1, the accurate durations form a half-line from $T _ { \sigma }$ . By Step 5, the decoupled durations form an interval up to $T _ { \nu } .$ Their intersection is (14), empty if $T _ { \sigma } > T _ { \nu } ,$ □
+
+## Appendix B. Details of the design algorithm
+
+## Appendix B.1. Prices and score of an atom
+
+Let M be the information of the design, $\mathbf { M } = T \mathbf { M } ( w ) + \mathbf { P } _ { 0 }$ with a prior, and n its size. The variance and the VIF of param eter k are $\nu _ { k } = ( \mathbf { M } ^ { - 1 } ) _ { k k }$ and $\mathrm { V I F } _ { k } = M _ { k k } \nu _ { k }$ . The solver replaces the maxima of (17) by power means $m _ { p }$ and [ ] by a softplus ψ of width h,
+
+$$
+\begin{array}{c} \mathcal {L} _ {p} = \log m _ {p} (\boldsymbol {v}) + \lambda \psi \Big (\log \frac {m _ {p} (\mathbf {V I F})}{\bar {\nu}} \Big), \\ m _ {p} (\boldsymbol {x}) = \Big (\frac {1}{n} \sum_ {k} x _ {k} ^ {p} \Big) ^ {1 / p}, \qquad \psi (x) = h \log (1 + e ^ {x / h}). \end{array}\tag{B.1}
+$$
+
+The prices G are the coeficients of the change of this cost under a small change of the information, $\mathrm { d } \mathscr { L } _ { p } = - \langle \mathbf { G } , \mathrm { d } \mathbf { M } \rangle$ , with $\langle \mathbf { A } , \mathbf { B } \rangle = \mathrm { t r } ( \mathbf { A } ^ { \top } \mathbf { B } )$ . We build them term by term.
+
+Step 1: how the inverse changes. Diferentiating $\mathbf { M } \mathbf { M } ^ { - 1 } = \mathbf { 1 }$ gives
+
+$$
+\mathrm{d} \mathbf {M} ^ {- 1} = - \mathbf {M} ^ {- 1} \mathrm{d} \mathbf {M} \mathbf {M} ^ {- 1}.
+$$
+
+Step 2: how one variance changes. The variance $\mathbf { \boldsymbol { \nu } } _ { k } = \mathbf { \boldsymbol { e } } _ { k } ^ { \top } \mathbf { \mathbf { M } } ^ { - 1 } \mathbf { \boldsymbol { e } } _ { k }$ is the diagonal entry k of the inverse. By Step 1, it changes by $- e _ { k } ^ { \top } \mathbf { M } ^ { - 1 } \bar { \mathrm { d } } \mathbf { M } \mathbf { M } ^ { - 1 } e _ { k } ,$ , which is an inner product with dM. With the logarithm, so that the change is relative,
+
+$$
+\mathrm{d} \log v _ {k} = - \Bigl \langle \frac {\mathbf {M} ^ {- 1} \boldsymbol {e} _ {k} \boldsymbol {e} _ {k} ^ {\top} \mathbf {M} ^ {- 1}}{v _ {k}}, \mathrm{d} \mathbf {M} \Bigr \rangle .
+$$
+
+Step 3: the worst variance. The logarithm of a power mean changes as a weighted mean of the logarithms, with weights that go almost entirely to the worst parameters,
+
+$$
+\mathrm{d} \log m _ {p} (\boldsymbol {v}) = \sum_ {k} \alpha_ {k} \mathrm{d} \log v _ {k}, \quad \alpha_ {k} = \frac {v _ {k} ^ {p}}{\sum_ {j} v _ {j} ^ {p}}.
+$$
+
+Summing Step 2 with these weights gives the prices of the ac curacy,
+
+$$
+\mathbf {G} _ {\sigma} = \mathbf {M} ^ {- 1} \operatorname{diag} \left(\frac {\alpha_ {k}}{\nu_ {k}}\right) \mathbf {M} ^ {- 1}.
+$$
+
+They reward the information that lowers the variance of the worst parameters.
+
+Step 4: the coupling. The VIF is the product of the variance and of the diagonal entry, so its logarithm adds one term to Step $^ { 2 , }$
+
+$$
+\mathrm{d} \log \mathrm{VIF} _ {k} = \mathrm{d} \log v _ {k} + \left\langle \frac {\boldsymbol {e} _ {k} \boldsymbol {e} _ {k} ^ {\top}}{M _ {k k}}, \mathrm{d} \mathbf {M} \right\rangle .
+$$
+
+With the weights $\alpha _ { k } ^ { \prime }$ of the VIF, as in Step 3,
+
+$$
+\mathbf {G} _ {v} = \mathbf {M} ^ {- 1} \operatorname{diag} \left(\frac {\alpha_ {k} ^ {\prime}}{v _ {k}}\right) \mathbf {M} ^ {- 1} - \operatorname{diag} \left(\frac {\alpha_ {k} ^ {\prime}}{M _ {k k}}\right).
+$$
+
+The last term discounts the information that only excites parameter k, which raises $M _ { k k }$ while it lowers $\nu _ { k }$ . The information that separates k from the others is thus preferred.
+
+Step $5 ;$ the prices. The penalty acts through the slope $\psi ^ { \prime }$ of the softplus, a logistic function close to 0 while the VIF is below its bound and close to 1 above,
+
+$$
+\mathbf {G} = \mathbf {G} _ {\sigma} + \lambda \psi^ {\prime} \mathbf {G} _ {v}.\tag{B.2}
+$$
+
+Step 6: the score. We give a small share t of the time to atom a and keep the share $1 - t$ for the current mixture. At a fixed duration $T ,$ the information becomes
+
+$$
+\mathbf {M} (t) = T \left[ (1 - t) \mathbf {M} (\pmb {w}) + t \mathbf {M} _ {a} \right] + \mathbf {P} _ {0}.
+$$
+
+The prior is constant, so the derivative keeps what the atom brings minus what the mixture loses,
+
+$$
+\frac {\mathrm{d} \mathbf {M}}{\mathrm{d} t} = T [ \mathbf {M} _ {a} - \mathbf {M} (\boldsymbol {w}) ].
+$$
+
+The prices turn this change of information into a change of cost, $\mathrm { d } \mathscr { L } _ { p } = - \langle \mathbf { G } , \mathrm { d } \mathbf { M } \rangle . \mathrm { ~ A t ~ } t = 0$
+
+$$
+\begin{array}{c} \frac {\mathrm{d} \mathcal {L} _ {p}}{\mathrm{d} t} = - \Bigl \langle \mathbf {G}, \frac {\mathrm{d} \mathbf {M}}{\mathrm{d} t} \Bigr \rangle = - T \left\langle \mathbf {G}, \mathbf {M} _ {a} - \mathbf {M} (\boldsymbol {w}) \right\rangle \\ = - T \left[ \left\langle \mathbf {G}, \mathbf {M} _ {a} \right\rangle - \left\langle \mathbf {G}, \mathbf {M} (\boldsymbol {w}) \right\rangle \right]. \end{array}
+$$
+
+Factoring G, M(w) out makes the score (19) appear,
+
+$$
+\begin{array}{c} \frac {\mathrm{d} \mathcal {L} _ {p}}{\mathrm{d} t} = - T \left\langle \mathbf {G}, \mathbf {M} (\boldsymbol {w}) \right\rangle \left[ \frac {\left\langle \mathbf {G} , \mathbf {M} _ {a} \right\rangle}{\left\langle \mathbf {G} , \mathbf {M} (\boldsymbol {w}) \right\rangle} - 1 \right] \\ = - T \left\langle \mathbf {G}, \mathbf {M} (\boldsymbol {w}) \right\rangle (s _ {a} - 1). \end{array}\tag{B.3}
+$$
+
+When $\langle \mathbf { G } , \mathbf { M } ( \pmb { w } ) \rangle > 0 ,$ , an atom of score above one makes this derivative negative, so it lowers the cost.
+
+Step 7: the sign of the normalization. Without a prior, M = T M(w) and the prices give $\begin{array} { r } { \langle { \bf G } _ { \sigma } , { \bf M } \rangle = \sum _ { k } \alpha _ { k } = 1 } \end{array}$ and $\langle \mathbf { G } _ { \nu } , \mathbf { M } \rangle = 0 , \ : \mathrm { s o } \ : \langle \mathbf { G } , \mathbf { M } ( w ) \rangle = 1 / T > 0$ . With a prior and an active penalty the sign is not guaranteed, so the algorithm checks it before it normalizes the score.
+
+## Appendix B.2. From the settings to the motion
+
+The settings $z = ( z ^ { q } , z ^ { \alpha } , z ^ { u } , z ^ { \nu } , z ^ { d } )$ of an atom give, for each joint j,
+
+$$
+\begin{array}{l l} q _ {j} ^ {c} = q _ {j} ^ {-} + \varsigma (z _ {j} ^ {q}) (q _ {j} ^ {+} - q _ {j} ^ {-}) & \text {(center)} \\ q _ {j, l} = q _ {j} ^ {c} + \varsigma (z _ {j} ^ {\alpha})   b _ {j, l} \tanh (z _ {j, l} ^ {u}), l = 1, \ldots , 4 & \text {(targets)} \\ v _ {j} = \left(\frac {1}{4} + \frac {3}{4}   \varsigma (z _ {j} ^ {\nu})\right) \dot {q} _ {j} ^ {\lim} & \text {(cruise)} \\ d = d _ {\min} + \varsigma (z ^ {d})   (d _ {\max} - d _ {\min}) & \text {(duration)} \end{array}\tag{B.4}
+$$
+
+with $b _ { j , l }$ the distance from the center to the joint limit on the side of the target. Joint j leaves $q _ { j } ^ { c } ,$ cycles through its targets until the time $d ,$ then returns to $q _ { j } ^ { c } .$ . Each move is the fastest one from rest to rest at acceleration a $\because \ddot { q } _ { j } ^ { \mathrm { l i m } }$ and velocity at most $\nu _ { j } ,$ with a the largest of 1, 0.7 and 0.5 that respects the torque limit. The limits on position, velocity and acceleration thus hold by construction. The collisions and the torques are checked on the samples.
+
+CMA-ES starts from the best feasible settings, with centers at least 0.3 rad apart, among random draws and the atoms of the library. Any candidate of score above one met during the search may enter the library, provided that feasible transfers reach its center.
+
+Table B.8: Settings of the design and of the estimation. Limits: share of those of the robot.
+
+<table><tr><td></td><td>Arm</td><td>Legs</td></tr><tr><td> $\varepsilon, \bar{\nu}$ </td><td>0.04, 10</td><td>0.05, 10</td></tr><tr><td>Prior</td><td>none</td><td>products of inertia,0.05 tr( $\mathbf{I}_i$ )</td></tr><tr><td>Velocity</td><td>40 %</td><td>7.5 %</td></tr><tr><td>Acceleration</td><td>50 rad/ $s^2$ </td><td>7.5 rad/ $s^2$ </td></tr><tr><td>Torque, joints</td><td colspan="2">65 %; 0.03 rad inside the limits; knee ≤ 2.0 rad</td></tr><tr><td>Clearance</td><td>5 cm head, legs; 8 cm torso, support</td><td>5 cm boxes; 9 cm support;6 cm feet, shanks</td></tr><tr><td>Atoms</td><td colspan="2">2–8 s; smoothing 60 ms; information at 100 Hz</td></tr><tr><td>Master</td><td colspan="2">p: 8 to 64; h = 0.02; λ: 2, ×3 while  $max_k$   $VIF_k > \bar{\nu}$ </td></tr><tr><td>Pricing</td><td colspan="2">3 starts, 28 individuals, 6000 evaluations; keep  $s_a > 1.01$ </td></tr><tr><td>Library</td><td colspan="2">≤ 150 atoms; stop without new atom twice</td></tr><tr><td>Schedule</td><td colspan="2">λ = 2; stop at  $2T_0 + 30$  s</td></tr><tr><td>Budget</td><td>about 110 000 atom evaluations, 8 min on 28 cores</td><td>about 140 000 atom evaluations, 12 min on 28 cores</td></tr><tr><td>Baselines</td><td colspan="2">CMA-ES, 30 000 evaluations of the whole motion</td></tr><tr><td>Estimation</td><td colspan="2">filters 10 Hz, then 6 Hz (arm), 3 Hz (legs); κ = 30; prior 0.2; δ = 2 ms</td></tr></table>
+
+Appendix B.3. Settings
+
+Table B.8 gives the targets and the settings.
+
+## Appendix C. Additional simulation results
+
+Table C.9 gives the designs left out of Table 1 and Table C.10 all the variants of our method. As in the body of the paper, the full certificate of the legs uses the prior. Without it, the full certificate takes thousands of seconds or is never reached. Ours, optimized with the prior, then reaches it with three seeds out of ten (2 041 s). Fourier + cond. and the spline reach it with every seed, in 15 127 s and 22 346 s. Optimized without the prior, ours needs 247 s with every seed (Fig. C.9).
+
+The Fourier designs of Section 4.1.1 repeat a base motion whose period is fixed beforehand. Katsumata et al. found that the length of the base motion matters and kept 10 s for their arm [18]. We therefore vary it, with our criterion, limits and prior (Fig. C.8). The period of 10 s used above is the best on both systems. Shorter periods leave the arm less accurate and the parameters of the legs coupled, so that the legs are never certified with a period of 2.5 s or 5 s. Longer periods excite the parameters too little. A spline optimized with our criterion never meets the limits of the arm and needs more than three times our duration on the legs. The gain of our atoms thus does not come from a poorly chosen period.
+
+Fig. C.9 gives the time needed by the legs against the width of the prior on the products of inertia, each design being optimized and certified with the same prior (Section 4.1.1). IDTD does not reach the certificate with every seed at any width.
+
+## Appendix D. Training conditions of the policies
+
+Table D.11 gives the randomization used in Section 4.3. The policy and the world model run at 50 Hz. The policy reads the last 10 control steps of proprioception and the next 10 frames of the reference, 0.2 s ahead. The world model is fitted on windows of 8 steps, and the policy is unrolled in it over 32 steps, 0.64 s. The torque penalty weighs 0.3 against the track ing terms, and the efort limits are set to 90 % of those of the manufacturer. The PD gains follow from the rotor inertias of the manufacturer and are the same in every model, up to the torque gain of the SysId model.
+
+![](images/a9c32cf2458ef50370be5623bb2d315b98b02ec0792d352614805bc8a45d0113.jpg)  
+Ours Fourier, our criterion Spline, our criterion  
+Figure C.8: Time needed for the full certificate against the length of the base motion that the baselines repeat, with our criterion, limits and prior. Mean standard deviation over the seeds that meet the limits and reach the certificate. A missing point means that none does. The band is ours.
+
+![](images/a28b3f3b2b925b2b51d30ac33fcf0131f104227f445133a5ab6dad29a5cf9e71.jpg)
+
+![](images/73bec5ede3869e5713eba773114c63f6ae618f8f5a690f4518812a9631082214.jpg)  
+Ours Fourier, log det Fourier, cond. Fourier, IDTD  
+Figure C.9: Legs: time needed for the full certificate against the width w of the prior on the products of inertia, mean standard deviation over the seeds that reach it. (a) Ours, for three targets ε (circle: setting of Table 1). (b) Ours and the designs of the literature at $\varepsilon = 0 . 0 5$ , each with the shorter of its versions optimized with or without the prior.
+
+Table C.9: Other designs, same columns as Table 1. Cond. over 60 s: criterion of FIGAROH [24]. Same band: Fourier series with the bandwidth of our atoms. prior: the same Fourier series with the criterion computed with the prior of the legs. † Every run violates a limit. ∗ Some runs do.
+
+<table><tr><td rowspan="2">Design</td><td colspan="2">Arm</td><td colspan="2">Legs</td></tr><tr><td>accuracy</td><td>+ VIF</td><td>accuracy</td><td>+ VIF</td></tr><tr><td>Log det, SLSQP, 32 s</td><td> $16491_{±15076}$ </td><td> $6731^{1/5}$ </td><td> $89602_{±65715}$ </td><td>never</td></tr><tr><td>Spline + cond.</td><td> $10199_{±9366}^{\dagger}$ </td><td> $10199_{±9366}$ </td><td> $22330_{±2759}$ </td><td> $292_{±50}$ </td></tr><tr><td>Fourier + cond., 60 s</td><td> $3817_{±1036}$ </td><td> $3979_{±1099}^{3/5}$ </td><td> $11436_{±3284}$ </td><td>never</td></tr><tr><td>Fourier + log det, 32 s</td><td> $188_{±15}$ </td><td> $188_{±15}$ </td><td> $2693_{±326}$ </td><td>never</td></tr><tr><td>Fourier, same band</td><td> $917_{±1117}$ </td><td> $340_{±15}^{2/5}$ </td><td> $499_{±128}^{\dagger}$ </td><td>never</td></tr><tr><td>Fourier + IDTD, 60 s</td><td> $369_{±133}$ </td><td> $369_{±133}$ </td><td> $3464_{±369}$ </td><td> $64_{±22}^{3/5}$ </td></tr><tr><td>Fourier + our criterion, 60 s</td><td> $140_{±7}$ </td><td> $140_{±7}$ </td><td> $2735_{±1199}$ </td><td> $50_{±5}$ </td></tr><tr><td>Log det + prior, 60 s</td><td>-</td><td>-</td><td> $3169_{±401}$ </td><td>never</td></tr><tr><td>Cond. + prior, 32 s</td><td>-</td><td>-</td><td> $34633_{±46099}$ </td><td> $87_{±22}$ </td></tr><tr><td>IDTD + prior, 32 s</td><td>-</td><td>-</td><td> $9157_{±4563}$ </td><td> $64_{±13}^{3/5}$ </td></tr><tr><td>IDTD + prior, 60 s</td><td>-</td><td>-</td><td> $9530_{±7074}$ </td><td> $79_{±8}^{2/5}$ </td></tr><tr><td>Ours</td><td> $74_{±2}$ </td><td> $74_{±2}$ </td><td> $3357_{±2484}$ </td><td> $24_{±3}$ </td></tr></table>
+
+Table C.10: All ablations. T: duration of the schedule [s]. VIF: largest one at the end. Jerk: 99th percentile [rad/s<sup>3</sup>]. Cert.: seeds that meet the full certificate. Legs: with the prior.
+
+<table><tr><td rowspan="2">Variant</td><td colspan="4">Arm</td><td colspan="4">Legs</td></tr><tr><td>T</td><td>VIF</td><td>jerk</td><td>cert.</td><td>T</td><td>VIF</td><td>jerk</td><td>cert.</td></tr><tr><td>Multisine atoms</td><td>109</td><td>8.0</td><td>1134</td><td>5/5</td><td>45</td><td>8.4</td><td>80</td><td>5/5</td></tr><tr><td>Near-random pricing</td><td>93</td><td>8.0</td><td>1443</td><td>5/5</td><td>39</td><td>8.7</td><td>233</td><td>5/5</td></tr><tr><td>D-optimal master</td><td>160</td><td>4.7</td><td>1633</td><td>10/10</td><td>43</td><td>17.4</td><td>229</td><td>5/10</td></tr><tr><td>No VIF bound</td><td>72</td><td>10.9</td><td>1443</td><td>2/5</td><td>23</td><td>22.9</td><td>212</td><td>0/5</td></tr><tr><td>VIF bound 5</td><td>76</td><td>4.5</td><td>1497</td><td>3/3</td><td>39</td><td>4.9</td><td>238</td><td>3/3</td></tr><tr><td>VIF bound 20</td><td>75</td><td>6.9</td><td>1497</td><td>3/3</td><td>24</td><td>12.8</td><td>231</td><td>1/3</td></tr><tr><td>Designed without prior</td><td>-</td><td>-</td><td>-</td><td>-</td><td>249</td><td>9.7</td><td>245</td><td>5/5</td></tr><tr><td>Full CAD prior</td><td>74</td><td>18.2</td><td>1316</td><td>0/3</td><td>27</td><td>13.7</td><td>231</td><td>0/3</td></tr><tr><td>Half smoothing</td><td>71</td><td>6.7</td><td>3267</td><td>3/3</td><td>29</td><td>7.9</td><td>490</td><td>3/3</td></tr><tr><td>Double smoothing</td><td>80</td><td>8.4</td><td>700</td><td>3/3</td><td>30</td><td>8.2</td><td>109</td><td>3/3</td></tr><tr><td>Full method</td><td>74</td><td>7.8</td><td>1511</td><td>10/10</td><td>28</td><td>8.8</td><td>223</td><td>10/10</td></tr></table>
+
+The simulators use rigid joints. The stifness $K _ { j }$ of the gear box acts in series with the PD controller and lowers its stifness by $k _ { p , j } / ( k _ { p , j } + K _ { j } )$ , at most 11 % (shoulder pitch). In a linear model of the whole robot in closed loop, it moves the modes below 5 Hz by less than 6 % and adds modes above 30 Hz, be yond the 25 Hz Nyquist frequency of the policy.
+
+On the robot, each joint exceeds the velocities of the identi fication less than 4 % of the time.
+
+Table D.12 lists the 14 measures of the comparison between the simulators and the robot. Table D.13 replays the same poli cies in simulators built from other models (Section 4.3.3).
+
+## Appendix E. Identified parameters
+
+Tables E.15 and E.16 give the parameters of the SysId model with their posterior standard deviation (Laplace approximation at the MAP). The ratio of the posterior to the prior standard deviation of a mass shows where the data decide. Close to 1, the mass is set by the prior. The stifness K, the armature and the efort delay of 2 ms are fixed and have no posterior. The wrists and the ankles, which our trajectories do not drive, are rigid, without load friction or deficit. The ofsets difer between the two sides. Table E.14 gives the torque gains of the calibration (Section 4.2.1), which are also fixed.
+
+Table D.11: Training without and with generic domain randomization (DR), uniform draws. Nominal: value of the CAD or SysId model. Dry friction and damping are added to the nominal value and clipped at zero, so the CAD model, which has none, only gains friction.
+
+<table><tr><td></td><td>Without DR</td><td>With DR</td></tr><tr><td colspan="3">Model of the robot</td></tr><tr><td>Body masses and inertias</td><td>nominal</td><td> $\times [0.8, 1.2]$ </td></tr><tr><td>Body centers of mass</td><td>nominal</td><td> $\pm 2$  cm</td></tr><tr><td>PD gains</td><td>nominal</td><td> $\times [0.8, 1.2]$ </td></tr><tr><td>Dry friction [Nm]</td><td>nominal</td><td> $\pm 1$ </td></tr><tr><td>Joint damping [Nms/rad]</td><td>nominal</td><td> $\pm 1$ </td></tr><tr><td>Ground friction</td><td>1.0</td><td>[0.3, 1.5]</td></tr><tr><td colspan="3">Sensors, actuators, disturbances</td></tr><tr><td>Joint position, velocity noise</td><td colspan="2"> $\pm 0.01$  rad,  $\pm 1.5$  rad/s</td></tr><tr><td>Angular velocity, gravity noise</td><td colspan="2"> $\pm 0.2$  rad/s,  $\pm 0.05$ </td></tr><tr><td>Reference orientation noise</td><td colspan="2"> $\pm 0.05$ </td></tr><tr><td>Encoder offsets, legs / others</td><td colspan="2"> $\pm 5^{\circ} / \pm 0.6^{\circ}$ </td></tr><tr><td>IMU tilt bias</td><td colspan="2"> $\pm 2^{\circ}$ </td></tr><tr><td>Command delay</td><td colspan="2">0–10 ms</td></tr><tr><td>Pushes every 6–10 s</td><td colspan="2"> $\pm 0.5$  m/s</td></tr><tr><td>Effort limits</td><td colspan="2">90 %</td></tr><tr><td colspan="3">Initial state of an episode</td></tr><tr><td>Base position (x, y, z)</td><td colspan="2"> $\pm (5, 5, 1)$  cm</td></tr><tr><td>Base orientation</td><td colspan="2"> $\pm (0.1, 0.1, 0.2)$  rad</td></tr><tr><td>Base linear velocity</td><td colspan="2"> $\pm (0.5, 0.5, 0.2)$  m/s</td></tr><tr><td>Base angular velocity</td><td colspan="2"> $\pm (0.52, 0.52, 0.78)$  rad/s</td></tr><tr><td>Joint positions</td><td colspan="2"> $\pm 0.1$  rad</td></tr></table>
+
+Table D.12: Runs, out of 60, where the SysId simulator is closer to the robot than the CAD one, for each measure. Error: median change, over the runs, of the error of the SysId simulator relative to the CAD one. p: two-sided sign test, Holm correction over the 14 measures.
+
+<table><tr><td>Measure</td><td>SysId closer</td><td>Error</td><td>p (Holm)</td></tr><tr><td>Joint angles</td><td>60/60</td><td>-4%</td><td> $2 \cdot 10^{-17}$ </td></tr><tr><td>Arm angles</td><td>60/60</td><td>-4%</td><td> $2 \cdot 10^{-17}$ </td></tr><tr><td>Joint velocities</td><td>60/60</td><td>-3%</td><td> $2 \cdot 10^{-17}$ </td></tr><tr><td>Arm torques</td><td>60/60</td><td>-10%</td><td> $2 \cdot 10^{-17}$ </td></tr><tr><td>Mechanical work</td><td>60/60</td><td>-69%</td><td> $2 \cdot 10^{-17}$ </td></tr><tr><td>Pelvis height</td><td>58/60</td><td>-14%</td><td> $3 \cdot 10^{-14}$ </td></tr><tr><td>Pelvis ang. velocity</td><td>58/60</td><td>-4%</td><td> $3 \cdot 10^{-14}$ </td></tr><tr><td>Torso ang. velocity</td><td>58/60</td><td>-9%</td><td> $3 \cdot 10^{-14}$ </td></tr><tr><td>Leg angles</td><td>47/60</td><td>-3%</td><td> $7 \cdot 10^{-5}$ </td></tr><tr><td>Joint torques</td><td>46/60</td><td>-2%</td><td> $2 \cdot 10^{-4}$ </td></tr><tr><td>Pelvis tilt</td><td>44/60</td><td>-1%</td><td>0.002</td></tr><tr><td>Leg torques</td><td>44/60</td><td>-2%</td><td>0.002</td></tr><tr><td>Leg velocities</td><td>40/60</td><td>-1%</td><td>0.027</td></tr><tr><td>Pelvis velocity</td><td>40/60</td><td>-2%</td><td>0.027</td></tr></table>
+
+Table D.13: The same policies replayed in other simulators: median change [%], over the 60 runs, of the error against the robot relative to the CAD simulator. CAD bodies + joints: CAD bodies, missing mass added to the torso, identified joint terms. LD, IDTD, Ours: our estimator fitted on seed 0 of each design. Training: the SysId model in which the policies were trained, fitted on separate recordings (Table D.12).
+
+<table><tr><td rowspan="2">Measure</td><td rowspan="2">CAD bodies + joints</td><td colspan="4">SysId models</td></tr><tr><td>LD</td><td>IDTD</td><td>Ours</td><td>Training</td></tr><tr><td>Joint angles</td><td>-3</td><td>-4</td><td>-4</td><td>-4</td><td>-4</td></tr><tr><td>Leg angles</td><td>-2</td><td>-5</td><td>-5</td><td>-4</td><td>-3</td></tr><tr><td>Arm angles</td><td>-3</td><td>-4</td><td>-4</td><td>-3</td><td>-4</td></tr><tr><td>Joint velocities</td><td>-3</td><td>-3</td><td>-3</td><td>-2</td><td>-3</td></tr><tr><td>Leg velocities</td><td>-1</td><td>0</td><td>-1</td><td>-1</td><td>-1</td></tr><tr><td>Joint torques</td><td>-1</td><td>-2</td><td>-2</td><td>-1</td><td>-2</td></tr><tr><td>Leg torques</td><td>0</td><td>-2</td><td>-2</td><td>-1</td><td>-2</td></tr><tr><td>Arm torques</td><td>-7</td><td>-10</td><td>-10</td><td>-9</td><td>-10</td></tr><tr><td>Mechanical work</td><td>-11</td><td>-71</td><td>-70</td><td>-70</td><td>-69</td></tr><tr><td>Pelvis height</td><td>-7</td><td>-15</td><td>-13</td><td>-14</td><td>-14</td></tr><tr><td>Pelvis tilt</td><td>0</td><td>-1</td><td>-1</td><td>-1</td><td>-1</td></tr><tr><td>Pelvis velocity</td><td>-2</td><td>-1</td><td>-2</td><td>-2</td><td>-2</td></tr><tr><td>Pelvis ang. velocity</td><td>-3</td><td>-4</td><td>-4</td><td>-5</td><td>-4</td></tr><tr><td>Torso ang. velocity</td><td>-7</td><td>-10</td><td>-9</td><td>-10</td><td>-9</td></tr></table>
+
+Table E.14: Torque gains $g _ { j } ,$ ratio of the joint torque to the measured efort. Wrists and ankles, not driven by the trajectories: 1.
+
+<table><tr><td rowspan="2">Side</td><td colspan="3">Hip</td><td rowspan="2">Knee</td><td colspan="3">Shoulder</td><td rowspan="2">Elbow</td><td rowspan="2">Torso</td></tr><tr><td>yaw</td><td>pitch</td><td>roll</td><td>pitch</td><td>roll</td><td>yaw</td></tr><tr><td>Left</td><td>0.951</td><td>1.010</td><td>0.990</td><td>1.026</td><td>0.928</td><td>0.943</td><td>0.962</td><td>0.926</td><td rowspan="2">0.926</td></tr><tr><td>Right</td><td>0.944</td><td>0.977</td><td>1.043</td><td>0.988</td><td>0.955</td><td>0.950</td><td>0.977</td><td>0.944</td></tr></table>
+
+Table E.15: SysId bodies, MAP posterior standard deviation. Left side and unpaired bodies (the right side is the exact mirror). Post./prior: posterior over prior standard deviation of the mass. Center of mass in the frame of the joint that moves the body. Principal moments of inertia about the center of mass, with the relative standard deviation of their trace. Torso: fitted on the force plate.
+
+<table><tr><td rowspan="2">Body</td><td colspan="3">Mass [kg]</td><td colspan="3">Center of mass [cm]</td><td colspan="3">Inertia [ $10^{-3}$  kg m $^2$ ]</td></tr><tr><td>CAD</td><td>SysId</td><td>post./prior</td><td>x</td><td>y</td><td>z</td><td> $I_1$ </td><td> $I_2$ </td><td> $I_3$ </td></tr><tr><td>Torso</td><td>17.79</td><td> $22.33_{±4.06}$ </td><td>-</td><td> $0.3_{±0.1}$ </td><td> $-0.6_{±0.1}$ </td><td> $25.2_{±8.8}$ </td><td>107.9</td><td>359.6</td><td> $419.7_{±13\%}$ </td></tr><tr><td>Pelvis</td><td>5.98</td><td> $6.00_{±2.56}$ </td><td>1.00</td><td> $0.0_{±0.3}$ </td><td> $0.0_{±0.0}$ </td><td> $-4.7_{±1.3}$ </td><td>9.0</td><td>46.5</td><td> $50.4_{±40\%}$ </td></tr><tr><td>Hip yaw</td><td>2.83</td><td> $2.78_{±1.20}$ </td><td>0.99</td><td> $0.1_{±0.3}$ </td><td> $-2.6_{±0.7}$ </td><td> $0.7_{±0.4}$ </td><td>3.4</td><td>4.5</td><td> $5.7_{±28\%}$ </td></tr><tr><td>Hip pitch</td><td>2.92</td><td> $2.23_{±0.76}$ </td><td>0.80</td><td> $-0.9_{±0.3}$ </td><td> $-0.6_{±0.4}$ </td><td> $0.0_{±0.3}$ </td><td>3.8</td><td>4.4</td><td> $5.5_{±29\%}$ </td></tr><tr><td>Hip roll</td><td>4.96</td><td> $4.87_{±0.76}$ </td><td>0.40</td><td> $0.5_{±0.3}$ </td><td> $-0.8_{±0.3}$ </td><td> $-21.1_{±3.7}$ </td><td>8.6</td><td>43.9</td><td> $45.6_{±37\%}$ </td></tr><tr><td>Knee</td><td>3.84</td><td> $4.11_{±0.50}$ </td><td>0.30</td><td> $0.1_{±0.2}$ </td><td> $0.1_{±0.2}$ </td><td> $-16.0_{±2.3}$ </td><td>5.0</td><td>40.1</td><td> $40.2_{±34\%}$ </td></tr><tr><td>Ankle pitch</td><td>0.10</td><td> $0.10_{±0.04}$ </td><td>1.00</td><td> $0.0_{±0.1}$ </td><td> $0.0_{±0.1}$ </td><td> $-1.1_{±0.3}$ </td><td>0.01</td><td>0.02</td><td> $0.02_{±32\%}$ </td></tr><tr><td>Ankle roll</td><td>0.75</td><td> $0.91_{±0.22}$ </td><td>0.58</td><td> $2.8_{±0.7}$ </td><td> $0.0_{±0.2}$ </td><td> $-1.5_{±0.4}$ </td><td>0.64</td><td>3.4</td><td> $3.6_{±38\%}$ </td></tr><tr><td>Shoulder pitch</td><td>1.33</td><td> $1.19_{±0.49}$ </td><td>0.99</td><td> $0.4_{±0.1}$ </td><td> $6.4_{±1.8}$ </td><td> $-0.5_{±0.2}$ </td><td>0.36</td><td>0.52</td><td> $0.57_{±28\%}$ </td></tr><tr><td>Shoulder roll</td><td>1.39</td><td> $1.13_{±0.17}$ </td><td>0.37</td><td> $-2.9_{±0.3}$ </td><td> $0.2_{±0.1}$ </td><td> $-13.4_{±0.4}$ </td><td>0.45</td><td>2.2</td><td> $2.3_{±38\%}$ </td></tr><tr><td>Shoulder yaw</td><td>1.50</td><td> $1.21_{±0.25}$ </td><td>0.51</td><td> $0.0_{±0.1}$ </td><td> $0.1_{±0.1}$ </td><td> $-0.5_{±0.6}$ </td><td>0.52</td><td>12.4</td><td> $12.5_{±25\%}$ </td></tr><tr><td>Elbow</td><td>0.69</td><td> $1.61_{±0.12}$ </td><td>0.19</td><td> $3.9_{±0.5}$ </td><td> $-3.1_{±0.1}$ </td><td> $-0.3_{±0.1}$ </td><td>0.21</td><td>0.92</td><td> $0.95_{±28\%}$ </td></tr><tr><td>Wrist roll</td><td>0.68</td><td> $0.62_{±0.16}$ </td><td>0.63</td><td> $3.9_{±0.8}$ </td><td> $-0.2_{±0.1}$ </td><td> $0.2_{±0.1}$ </td><td>0.27</td><td>0.31</td><td> $0.32_{±28\%}$ </td></tr><tr><td>Wrist pitch</td><td>0.48</td><td> $0.60_{±0.11}$ </td><td>0.44</td><td> $1.8_{±0.4}$ </td><td> $0.0_{±0.1}$ </td><td> $-0.2_{±0.1}$ </td><td>0.07</td><td>0.07</td><td> $0.07_{±29\%}$ </td></tr><tr><td>Wrist yaw</td><td>0.12</td><td> $0.19_{±0.07}$ </td><td>0.85</td><td> $2.4_{±0.7}$ </td><td> $0.0_{±0.1}$ </td><td> $0.3_{±0.2}$ </td><td>0.08</td><td>0.13</td><td> $0.16_{±33\%}$ </td></tr></table>
+
+Table E.16: SysId joint terms, MAP posterior standard deviation, mean of the two sides. Load: load-dependent friction as a share of the torque. Deficit: coeficien $\beta _ { j }$ of the high-speed efort deficit. †: negative MAP on at least one side, set to 0 in the simulator.
+
+<table><tr><td>Joint</td><td>Coulomb [Nm]</td><td>Viscous [Nm s/rad]</td><td>Load [%]</td><td>Deficit [Nm  $s^2$ /rad2]</td><td>Offset [Nm]</td><td>Armature [kg m2]</td><td>K [Nm/rad]</td></tr><tr><td>Torso</td><td> $2.96_{±1.01}$ </td><td> $0.00^\dagger$ </td><td> $2.3_{±2.6}$ </td><td>-0.233±0.534</td><td>0.50±0.55</td><td>0.063</td><td>12000</td></tr><tr><td>Hip yaw</td><td> $2.65_{±0.64}$ </td><td> $0.00^\dagger$ </td><td> $2.2_{±1.8}$ </td><td>-0.386±0.349</td><td>-0.52±0.42</td><td>0.063</td><td>12000</td></tr><tr><td>Hip pitch</td><td> $1.33_{±0.35}$ </td><td> $0.02^\dagger$ </td><td> $2.6_{±1.8}$ </td><td>-0.075±0.214</td><td>-0.34±0.24</td><td>0.160</td><td>12000</td></tr><tr><td>Hip roll</td><td> $2.15_{±0.68}$ </td><td> $0.25_{±0.07}$ </td><td> $1.2_{±2.4}$ </td><td>-0.283±0.468</td><td>-0.18±0.43</td><td>0.160</td><td>12000</td></tr><tr><td>Knee</td><td> $1.85_{±0.32}$ </td><td> $0.19_{±0.06}$ </td><td> $4.5_{±4.0}$ </td><td>-0.032±0.525</td><td>0.06±0.19</td><td>0.160</td><td>12000</td></tr><tr><td>Ankle pitch</td><td> $0.38_{±0.40}$ </td><td> $0.34_{±0.11}$ </td><td>-</td><td>-</td><td>0.00±1.02</td><td>0.020</td><td>-</td></tr><tr><td>Ankle roll</td><td> $0.03_{±0.31}$ </td><td> $0.21_{±0.06}$ </td><td>-</td><td>-</td><td>0.00±1.05</td><td>0.020</td><td>-</td></tr><tr><td>Shoulder pitch</td><td> $0.60_{±0.09}$ </td><td> $0.02_{±0.03}$ </td><td> $1.3_{±0.4}$ </td><td>-0.014±0.025</td><td>-0.04±0.03</td><td>0.025</td><td>840</td></tr><tr><td>Shoulder roll</td><td> $0.83_{±0.09}$ </td><td> $0.02_{±0.03}$ </td><td> $2.1_{±0.4}$ </td><td>-0.065±0.022</td><td>-0.10±0.04</td><td>0.025</td><td>1700</td></tr><tr><td>Shoulder yaw</td><td> $0.39_{±0.06}$ </td><td>-0.18†</td><td> $0.0_{±1.2}$ </td><td>-0.027±0.005</td><td>0.04±0.03</td><td>0.010</td><td>1200</td></tr><tr><td>Elbow</td><td> $0.57_{±0.08}$ </td><td>-0.07†</td><td>-1.7±1.6</td><td>-0.024±0.005</td><td>-0.03±0.03</td><td>0.025</td><td>1200</td></tr><tr><td>Wrist roll</td><td> $0.00_{±0.27}$ </td><td> $0.00_{±0.03}$ </td><td>-</td><td>-</td><td>0.00±1.03</td><td>0.004</td><td>-</td></tr><tr><td>Wrist pitch</td><td> $0.00_{±0.28}$ </td><td> $0.00_{±0.03}$ </td><td>-</td><td>-</td><td>0.00±1.02</td><td>0.004</td><td>-</td></tr><tr><td>Wrist yaw</td><td> $0.00_{±0.28}$ </td><td> $0.00_{±0.03}$ </td><td>-</td><td>-</td><td>0.00±1.00</td><td>0.004</td><td>-</td></tr></table>
+
+## References
+
+[1] W. Xie, J. Han, J. Zheng, et al., KungfuBot: Physics-based humanoid whole-body control for learning highly-dynamic skills, in: NeurIPS, 2025.
+
+[2] Q. Liao, T. E. Truong, X. Huang, et al., BeyondMimic: From motion tracking to versatile humanoid control via guided difusion, Sci. Robot. (2026).
+
+[3] M. Mittal, et al., Isaac Lab: A GPU-accelerated simulation framework for multi-modal robot learning, arXiv:2511.04831 (2025).
+
+[4] J. Hwangbo, et al., Learning agile and dynamic motor skills for legged robots, Sci. Robot. (2019).
+
+[5] T. He, J. Gao, W. Xiao, Y. Zhang, et al., ASAP: Aligning simulation and real-world physics for learning agile humanoid whole-body skills, in: RSS, 2025.
+
+[6] X. B. Peng, et al., Sim-to-real transfer of robotic control with dynamics randomization, in: ICRA, 2018.
+
+[7] G. Tiboni, et al., DROPO: Sim-to-real transfer with ofline domain randomization, RAS (2023).
+
+[8] X. Wang, C. Zhang, W. Xie, et al., HALO: Closing sim-to-real gap for heavy-loaded humanoid agile motion skills via diferentiable simulation, arXiv:2603.15084 (2026).
+
+[9] C. G. Atkeson, et al., Estimation of inertial parameters of manipulator loads and links, IJRR (1986).
+
+[10] M. Gautier, W. Khalil, Direct calculation of minimum set of inertial parameters of serial robots, IEEE T-RA (1990).
+
+[11] W. Khalil, E. Dombre, Modeling, Identification and Control of Robots, Hermes Penton Science, 2002.
+
+[12] K. Ayusawa, et al., Identifiability and identification of inertial parameters using the underactuated base-link dynamics for legged multibody systems, IJRR (2014).
+
+[13] J. Jovic, et al., Humanoid and human inertia parameter identification using hierarchical optimization, IEEE T-RO (2016).
+
+[14] S. Khorshidi, et al., Physically-consistent parameter identification of robots in contact, in: ICRA, 2025.
+
+[15] J. Kang, et al., PRIME: Physically-consistent robotic inertial and motion estimation for legged and humanoid robots, arXiv:2605.17681 (2026).
+
+[16] M. Gautier, W. Khalil, Exciting trajectories for the identification of base inertial parameters of robots, IJRR (1992).
+
+[17] J. Swevers, et al., Optimal robot excitation and identification, IEEE T-RA (1997).
+
+[18] T. Katsumata, et al., Optimal exciting motion for fast robot identification. Application to contact painting tasks with estimated external forces, RAS (2019).
+
+[19] S. Shin, et al., Informationally decoupled trajectory design for sim-to-real system identification, arXiv:2610.10905 (2026).
+
+[20] E. Villagrossi, et al., Robot dynamic model identification through excitation trajectories minimizing the correlation influence among essential parameters, in: ICINCO, 2014.
+
+[21] L. Simoni, et al., Modelling the temperature in joint friction of industrial manipulators, Robotica (2019).
+
+[22] X. Bombois, et al., Least costly identification experiment for control, Automatica (2006).
+
+[23] M. G. Potters, et al., Experiment time minimisation under parameter accuracy constraints and time-domain signal amplitude bounds, in: ECC, 2016.
+
+[24] T. D. V. Nguyen, et al., FIGAROH: a Python toolbox for dynamic identification and geometric calibration of robots and humans, in: Humanoids, 2023.
+
+[25] M. Gautier, S. Briot, Global identification of joint drive gains and dy namic parameters of robots, ASME JDSMC (2014).
+
+[26] P. M. Wensing, et al., Linear matrix inequalities for physically consistent inertial parameter identification: A statistical perspective on the mass distribution, IEEE RA-L (2018).
+
+[27] C. Rucker, P. M. Wensing, Smooth parameterization of rigid-body inertia, IEEE RA-L (2022).
+
+[28] C. Reiners, M. Trinh, et al., Zero-shot parameter learning of robot dynamics using Bayesian statistics and prior knowledge, arXiv:2506.19350 (2025).
+
+[29] S. Martinez, et al., System identification under constraints and disturbance: A Bayesian estimation approach, arXiv:2602.16358 (2026).
+
+[30] V. Bonnet, et al., Optimal exciting dance for identifying inertial parameters of an anthropomorphic structure, IEEE T-RO (2016).
+
+[31] V. Kovalev, et al., Achieving precise and reliable locomotion with diferentiable simulation-based system identification, in: IROS, 2025.
+
+[32] A. D. Wilson, et al., Trajectory synthesis for Fisher information maximization, IEEE T-RO (2014).
+
+[33] H. Tian, et al., Excitation trajectory optimization for dynamic parameter identification using virtual constraints in hands-on robotic system, in: ICRA, 2024.
+
+[34] T. Lee, et al., Optimal excitation trajectories for mechanical systems identification, Automatica (2021).
+
+[35] N. Sobanbabu, G. He, et al., Sampling-based system identification with active exploration for legged robot Sim2Real learning, in: CoRL, 2025.
+
+[36] J. Kiefer, J. Wolfowitz, The equivalence of two extremum problems, Can. J. Math. (1960).
+
+[37] M. Frank, P. Wolfe, An algorithm for quadratic programming, Nav. Res. Logist. Q. (1956).
+
+[38] V. V. Fedorov, Theory of Optimal Experiments, Academic Press, 1972.
+
+[39] R. Harman, S. Rosa, Mixed-integer linear programming for computing optimal experimental designs, JSPI (2025).
+
+[40] S. A. Zimmermann, et al., Improving experiment design for frequencydomain identification of industrial robots, IFAC-PapersOnLine (2022).
+
+[41] C. Roux, L. De Matteïs, et al., Direct dynamic retargeting for humanoid imitation learning from videos, arXiv:2605.23762 (2026).
+
+[42] F. Bjelonic, et al., Towards bridging the gap: Systematic sim-to-real transfer for diverse legged robots, IJRR (2026).
+
+[43] S. Masuda, K. Takahashi, Sim-to-real transfer of compliant bipedal locomotion on torque sensor-less gear-driven humanoid, in: Humanoids, 2023.
+
+[44] S. M. Kay, Fundamentals of Statistical Signal Processing: Estimation Theory, Prentice Hall, 1993.
+
+[45] D. A. Belsley, et al., Regression Diagnostics: Identifying Influential Data and Sources of Collinearity, Wiley, 1980.
+
+[46] N. Hansen, The CMA evolution strategy: A tutorial, arXiv:1604.00772 (2016).
+
+[47] M. W. Spong, Modeling and control of elastic joint robots, ASME JDSMC (1987).
+
+[48] K. Zakka, et al., mjlab: A lightweight framework for GPU-accelerated robot learning, arXiv:2601.22074 (2026).
+
+[49] N. Mahmood, et al., AMASS: Archive of motion capture as surface shapes, in: ICCV, 2019.
+
+[50] Q. Liao, et al., SuperMimic: Scaling humanoid whole-body control with one diferentiable world model, in: CoRL, 2026.
+
+[51] F. Chen, BlinkMimic: Whole-body motion tracking for the Unitree G1 in minutes on one GPU, https://github.com/fuyichen0725/ blinkmimic (2026).

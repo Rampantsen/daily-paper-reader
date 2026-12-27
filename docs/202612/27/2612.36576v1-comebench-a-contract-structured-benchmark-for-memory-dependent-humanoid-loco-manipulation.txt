@@ -1,0 +1,786 @@
+# CoMeBench: A Contract-Structured Benchmark for Memory-Dependent Humanoid Loco-Manipulation
+
+Tianjiao Liang<sup>2,\*</sup> Yu Huang<sup>1,\*</sup> Kexin Zhang<sup>3</sup> Chenghao Sun<sup>4</sup> Ziyang Dong<sup>3</sup> Xiaodong Zhang<sup>5</sup> Wenhao Cui<sup>3</sup> Honggang Qi<sup>1</sup> Ji Wang<sup>2</sup>
+
+<sup>1</sup>National University of Defense Technology <sup>2</sup>University of the Chinese Academy of Sciences
+
+<sup>3</sup>Noetix Robotics <sup>4</sup>Northwest Polytechnical University
+
+<sup>5</sup>Beijing University of Posts and Telecommunications
+
+\* These authors contributed equally to this work.
+
+## Abstract
+
+Humanoid loco-manipulation extends robotic interaction beyondfixed workspaces, enabling everyday tasks that span multiple locations and stages. A task-level success rate alone cannot distinguish a wrong choice ofdestinationfrom the loss of an object on the way there. Evaluating these failures requires specifying what information a decision depends on and what physical conditions each skill must satisfy. We introduce CoMeBench, a hierarchical benchmark for humanoid loco-manipulation that incorporates explicit planning and execution semantics. We formalize primitive skills as contracts and compose them into task graphs instantiated with concrete objects and scenes. Leveraging a human-supervised teleoperation pipeline in the G1- Dex1 embodiment, CoMeBench aggregates high-quality humanoid loco-manipulation data with three-camera images, keyframes, andfine-grained annotations. It comprises 2.8k trajectories and over 40 hours of data across 20 tasks in 3 categories, involving general loco-manipulation, memorydependent behavior, and long-horizon execution. We evaluate 13 VLA and WAM policies on the Unitree G1, with 10 trials per policy on each of the 20 tasks. Skill contracts track valid progress toward completion, while taskspecific measures record the first history-dependent decision and the fraction of goals achieved on long-horizon tasks. We expect CoMeBench to serve as a structured testbed for general-purpose humanoid loco-manipulation and support analysis of memory-dependent decisions and their physical execution. The project page is available at https://ltjcherry.github.io/comebench/.
+
+## 1. Introduction
+
+Vision-language-action (VLA) models now control humanoid robots on tasks that combine locomotion and object manipulation across workspaces [10]. In Fig. 1, a robot observes a bin, walks to a table, picks up the trash, and carries it to the bin. Once the bin leaves view, the robot must use its earlier observation to choose which way to turn and maintain its grasp as it walks. Turning the wrong way (Failure A) and dropping the object in transit (Failure B) can yield the same task-level score. The same ambiguity arises when comparing policies across tasks. When two humanoid policies achieve nearly identical overall success rates, do they complete the same kinds of tasks and make the same decisions when a cue is no longer visible?
+
+![](images/6d5c09ae15155054685e1d46185e5104bb435d570560101e0ad03d511b20e6c3.jpg)  
+Figure 1. Each task is represented as a task graph, instantiated by teleoperated trajectories. Failures are localized to different skills.
+
+Existing benchmarks provide a starting point for this evaluation. RoboMME[6] distinguishes several forms of memory in robotic manipulation, while HuMeGo[4] evaluates memory-dependent humanoid loco-manipulation, including decisions made after a cue leaves view. Building on these efforts, we focus on making the relationships among task structure, history information requirements, and physical execution explicit. Task duration alone does not specify these relationships: a long sequence may remain solvable from current observations, while a short task may require recalling an earlier cue. Likewise, an attempted operation does not establish that it succeeded. In the cleaning example, assessing destination selection requires identifying the relevant earlier observation, whereas assessing transport requires establishing that the object was acquired and remained held. A structured benchmark should expose these conditions during task design and preserve them during evaluation.
+
+![](images/65e49ea127de52981eaf3f08d8cdfd156d91f70774ab758bef5f30832096ea9f.jpg)  
+Figure 2. CoMeBench, a contract-structured benchmark for memory-dependent humanoid loco-manipulation. The evaluation panel illus trates task success, skill-level scores, and localization of the first contract violation. Policy results appear in Tables 2 and 3.
+
+We introduce CoMeBench, a hierarchical benchmark for humanoid loco-manipulation built through contractguided task composition. Drawing on action conditions in planning specifications [9], we describe each skill with a Assumption-Invariant-Guarantee contract that specifies the conditions required at entry, the constraints that must hold during execution, and the expected outcome. In a pick– move–place sequence, picking establishes a grasp, moving requires grasping to persist, and placing requires the robot to arrive holding the object. A task graph connects these skills through their dependencies while allowing independent subtasks to be completed in any valid order. Checking contracts along the executed path locates the first observed violation, such as loss of grasp during transport, even if its consequence only becomes apparent at placement.
+
+To evaluate decisions that depend on history, we control what the robot can observe at specific points in the task graph. For scene memory, we vary cue visibility and object layouts and score the robot’s first choice of direction, object, or container when the relevant cue is out of view. For execution memory, we interrupt an ongoing task and check which object the robot handles when it resumes. The completion conditions of earlier skills determine which operations actually succeeded and therefore which work remains. This lets us distinguish a necessary retry after a failed attempt from repetition of an already completed subtask.
+
+CoMeBench comprises 20 tasks: 12 general locomanipulation tasks that test physical skill coordination, four memory-dependent tasks that require earlier observations or execution outcomes, and four long-horizon tasks that combine multiple goals and different skills. We collect approximately 2.8k real-robot demonstrations on the Unitree G1, aligning head and wrist observations and robot states with language instructions, subtask keyframes, and fine-grained annotations. Our evaluation protocol for VLA and world action models (WAMs) reports overall task success alongside individual skill outcomes, progress scores, and performance at history-dependent decisions. These measures distinguish, for example, a correctly chosen destination followed by a transport failure from an incorrect choice made before transport begins. Our contributions are as follows:
+
+• We introduce a contract-guided task design framework that composes reusable skills into task graphs with explicit execution conditions and alternative valid orders.
+
+<table><tr><td>Dataset</td><td>#Real-robot Trajectories</td><td>Memory</td><td>Key-frames</td><td>Fine-grained Annotation</td><td>Bipedal Loco-Manipulation</td><td>Multi-view Observation</td><td>Dual-Granularity Instructions</td></tr><tr><td>Humanoid Everyday[29]</td><td>10.3k</td><td>X</td><td>X</td><td>X</td><td>✓</td><td>X</td><td>X</td></tr><tr><td>AgiBot World[1]</td><td>1001.5k</td><td>X</td><td>✓</td><td>✓</td><td>X</td><td>✓</td><td>✓</td></tr><tr><td>Fourier ActionNet[8]</td><td>30.0k</td><td>X</td><td>X</td><td>X</td><td>X</td><td>X</td><td>X</td></tr><tr><td>HIW-500[2]</td><td>23.7k</td><td>X</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr><tr><td>MobileManiBench[24]</td><td>0</td><td>X</td><td>X</td><td>X</td><td>X</td><td>✓</td><td>X</td></tr><tr><td>SIMPLE[26]</td><td>0</td><td>X</td><td>X</td><td>X</td><td>✓</td><td>X</td><td>X</td></tr><tr><td>HumanoidArena[23]</td><td>0</td><td>X</td><td>X</td><td>X</td><td>✓</td><td>X</td><td>X</td></tr><tr><td>OpenHLM[10]</td><td>0.7k</td><td>X</td><td>X</td><td>X</td><td>✓</td><td>✓</td><td>X</td></tr><tr><td>LOCOMANILAB[21]</td><td>0.6k</td><td>X</td><td>X</td><td>✓</td><td>✓</td><td>X</td><td>X</td></tr><tr><td>CoMeBench</td><td>2.8k</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr></table>
+
+Table 1. Comparison of robotic datasets. We omit skill counts because skill granularity varies across benchmarks. In CoMeBench, skills are parameterized action schemas, and object-specific subtasks are treated as skill instances.
+
+• We develop CoMeBench, a 20-task real-world humanoid loco-manipulation benchmark with approximately 2.8k teleoperated demonstrations and temporally aligned observations, robot states, and skill annotations.
+
+• We establish a hierarchical evaluation protocol that measures skill execution, valid task progress, and historydependent decisions, and apply it to 13 VLA and WAM policies in real-robot experiments.
+
+## 2. Related Work
+
+## 2.1. Humanoid Loco-Manipulation Benchmarks.
+
+Table 1 shows uneven coverage of data scale, bipedal locomanipulation, and temporal supervision across existing resources. Large datasets such as AgiBot World [1] provide extensive skill coverage and detailed annotations, but do not cover bipedal loco-manipulation. Among resources supporting bipedal execution, keyframes, fine-grained annotations, and dual-granularity instructions remain less consistently available than the trajectories themselves. HIW-500 [2] combines these annotations with multi-view observations, demonstrating that rich supervision is already available for whole-body behavior. However, the other resources in Table 1 lack explicit memory evaluation. Annotating execution stages alone does not establish whether a decision requires information unavailable in current observations. CoMeBench combines bipedal loco-manipulation and temporally aligned supervision with tasks that explicitly depend on earlier observations and execution outcomes. Its skill contracts and task graphs connect these historical dependencies to physical execution conditions, enabling analysis of how remembered information and valid skill progression jointly affect task completion.
+
+## 2.2. Memory-Dependent Task Benchmarks.
+
+Memory benchmarks for robotic manipulation, including RoboMME [6], HIDE [19], and MIKASA-Robo-VLA [5], characterize historical information requirements and control cue availability. MEMOBench [20] and IMEP [13] support diagnosis through memory controls and intermediate evaluation. For mobile embodiments, MeMoREval [22] tests the use of prior experience, while HuMeGo [4] evaluates humanoid memory under viewpoint changes and tracks execution progress, reporting memory-decision accuracy separately from task success in simulation. In multi-stage humanoid tasks, however, selecting the next action also depends on whether preceding operations actually succeeded and whether physical execution conditions remain satisfied. An attempted grasp may fail, leaving subsequent transport invalid, while an interruption may require resuming unfinished work. Evaluating these situations requires connecting histories to verified execution states and skill dependencies. CoMeBench provides this connection through skill contracts and task graphs, enabling joint assessment of historydependent choices, valid task progress, and execution failures. This structure supports distinguishing necessary retries from redundant repetitions and evaluating memory in the context of complete humanoid tasks.
+
+## 3. Benchmark Design
+
+This section details how skills are defined, composed into task graphs, and evaluated through execution checks.
+
+## 3.1. Skills and Task Graph
+
+## 3.1.1. Primitive Skills and Contracts
+
+We define tasks using a shared vocabulary of 18 skill types. Each skill is a reusable behavioral unit, parameterized by the robot effectors, objects, or locations involved. Formally, we define a skill schema as $\boldsymbol { s } = ( p , \boldsymbol { \mathcal { A } } , \boldsymbol { \mathcal { Z } } , \boldsymbol { \mathcal { G } } )$ , where p denotes typed parameters, A specifies the assumptions required before entry, I captures the invariant constraints maintained during executions, and G characterizes the expected outcomes upon completion. These conditions are expressed as logical formulas over parameterized boolean predicates describing robot and environment states. Together, they form a skill contract that guides how skills can be composed into tasks, and how failures can be detected. The parameters and contracts of all 18 skill types are summarized in the supplementary materials.
+
+## 3.1.2. Contract-Guided Task Composition
+
+Task Graph. We organize skill invocations into a directed acyclic graph $\tau = ( V , E )$ Each node $v \in V$ denotes a parameterized skill, and each edge $( u , v ) \in E$ requires u to complete before v begins. The graph represents task dependencies as a partial order, allowing alternative execution orders where permitted by the skill contracts.
+
+Contract-Guided Composition. Starting from the intended task goal and initial conditions, we select skills and establish their dependencies according to their contracts. A skill’s assumptions must be supported by the initial state or preceding skill outcomes, while subsequent and concurrent actions must preserve applicable invariants. For example, in a Pick-Move-Place sequence, Pick establishes holding $( h , o )$ , which is maintained during Move and required upon entering Place. We instantiate the graph by binding its parameters to objects in the scene. Conditional stages apply when their triggering conditions hold. A retry is a new attempt at the same required skill instance. Each instantiated task specifies a goal state beyond the completion of the individual skill invocations.
+
+Hierarchical Composition. We encapsulate reusable subgraphs as composite skills for higher-level task construction. A composite skill has an external contract describing its entry conditions and expected outcomes, while stage-specific constraints remain associated with the internal skills. For instance, Pick-Move-Place forms a Transfer skill that can be reused within a larger delivery task. This composition design extends the task hierarchy without expanding the 18-type skill vocabulary.
+
+## 3.2. Memory Requirements
+
+During humanoid loco-manipulation, changes in viewpoint, object occlusion, and task interruptions can make taskrelevant information unavailable from current observations. CoMeBench distinguishes two memory requirements according to the information retained: scene memory and execution memory, which concern knowledge of the environment and the history of task execution, respectively. Both can contribute to the same task by informing skill parameter bindings and subsequent skill selection.
+
+Scene Memory. Scene memory retains previously observed object identities, spatial relations, and target associations. Such information can influence subsequent actions after the robot leaves an area or changes its orientation. For example, when a robot approaches a table to pick up an object, the destination bin may leave its field of view, so its previously observed location guides the choice of approach direction. When a target is designated by a brief visual cue, the association between the target and a specific object is retained after the cue disappears. Object–container associations acquired through interaction can also support retrieval in later tasks. This memory supports the binding of object and location parameters in the task graph and is updated as the robot moves and interacts with the environment.
+
+Execution Memory. Execution memory retains actual skill outcomes and task progress, including which objects have been successfully processed, which subgoals remain incomplete, and the execution state before an interruption. In M3, the robot tracks which blocks it has flipped, rebuilds a collapsed stack, and resumes with a block that still needs flipping. A skill’s completion status is updated according to whether its completion condition G is satisfied; an unsuccessful attempt leaves the corresponding subgoal incomplete. Task resumption can then use confirmed outcomes to select subsequent skills and identify repeated or omitted operations.
+
+In task design, we control cue visibility, object layouts, and interruption points so that relevant decisions depend on earlier observations or execution feedback, while avoiding persistent cues that directly reveal the required information. For tasks in which information can be recovered through renewed observation, we additionally record the first choice and extra search behavior to assess the use of historical information. These memory requirements connect to skill contracts and task graphs: scene memory provides environmental associations needed for execution, while execution memory tracks actual progress.
+
+![](images/6237dee421d1c2a37005820998786d81de40046d6b9b5af725823b4c81c360c7.jpg)  
+Figure 3. Skill occurrences in representative task plans. Pick and Place are counted alongside their constituent actions. H3 includes all conditional cleanup steps. H4 includes both deliveries and refrigerator closure.
+
+## 3.3. Contract-Based Failure Detection
+
+Skill contracts enable execution-level diagnosis beyond binary task success. For each executed skill instance, we check its assumption A at entry, invariants I throughout execution, and guarantee G at the end of the execution segment. These checks distinguish unmet entry conditions, violations of persistent constraints, and unsuccessful skill outcomes. Specifically, we localize failures by identifying the first observed contract violation along the actual execution. For example, if Pick ends with holding(h, o) false, the failure is attributed to its guarantee rather than the unmet entry condition of a subsequent Place. This distinction separates the initial violation from its downstream effects. For composite skills, the internal graph supports diagnosis at the constituent-skill level, preserving fine-grained failure localization across the task hierarchy.
+
+## 4. Benchmark Statistics and Evaluation
+
+## 4.1. Collection and Annotation
+
+We collect real-world whole-body manipulation demonstrations on the Unitree G1 humanoid platform through VRbased teleoperation. Human whole-body motions are captured using a PICO VR system comprising a headset, two handheld controllers, and two ankle trackers, and mapped to the robot through SONIC v1.1. Visual observations are captured by a head-mounted ZED 2i camera (1280 × 720) and two wrist-mounted Intel RealSense D405 cameras (640 × 480), all operating at 30 FPS. Robot proprioceptive states and whole-body action targets are associated with the corresponding visual frames to form synchronized demonstration trajectories at a nominal rate of 30 Hz. Further details on the setup of the teleoperation, data representations, and the unified action interface are provided in the supplementary materials. Beyond multimodal sensorimotor trajectories, each demonstration has a task-level instruction specifying its goal. Where available, stage descriptions give the ordered steps. During teleoperation, operators mark keyframes when they complete each subtask, dividing the trajectory into temporally aligned segments. Named stages link the marked intervals to the corresponding subtask descriptions. Based on task graphs and primitive skills, we develop an automated annotation pipeline, with implementation details provided in the supplementary materials.
+
+## 4.2. Benchmark Statistics
+
+Figure 3 shows skill occurrences in representative plans across the three task categories. Figure 4 groups demonstration duration by category. Its breakdown uses recorded totals for the general tasks, M1 and H1, extrapolates M2– M4 and H2 from their available recordings, and uses the H1 duration for H3 and H4. In H1 the robot pushes the cart to the table, puts the toy bear away, disposes of the trash, and brings the cup and bottle from the cart to the table. The full mapping between identifiers and task descriptions, along with task details and collected scene images, is provided in the supplementary materials. CoMeBench comprises approximately 2.8k trajectories covering 20 tasks. The benchmark includes 12 general loco-manipulation tasks, whose representative plans span 5–11 distinct skill types that cover common loco-manipulation combinations for humanoid robots. The four memory-dependent tasks require the robot to retain scene information across viewpoint changes or track its progress through an interruption. We further define a long-horizon task as one that requires at least ten distinct skill types and involves multiple goals. Four tasks meet these criteria.
+
+In H3, inspection determines which living-room cleanup steps to perform before parking the cart. In H4, inspection determines which items to fetch from the cart, while the delivery order stays fixed: the table item first, then the missing beverage for the refrigerator.
+
+![](images/761128a7776dd4b333774c1efb36c96705385c9eacc270e3fa6b53f23b78a4f8.jpg)  
+Figure 4. Demonstration data by task category.
+
+## 4.3. Evaluation
+
+We evaluate policies using three overall metrics and category-specific measures, as summarized in Table 2. Across all tasks, Task success rate measures the fraction of trials that achieve all task goals while satisfying task constraints, allowing recoverable retries. Skill success rate measures the proportion of attempts that satisfy the skill contract and is averaged equally across skill types with observed attempts. Progress score measures the fraction of required skill instances completed consecutively and validly from the task start. Valid completion requires correct parameter bindings and satisfaction of prerequisites, skill contracts, and task constraints.
+
+Table 2. Policy evaluation on CoMeBench. Each policy is evaluated in 10 real-robot trials per task (200 trials per policy). All values are percentages. First-choice accuracy is the mean of the four task-specific decision accuracies in the memory subset. Multi-goal success averages the fraction of goals completed per long-horizon trial. Skill success averages the success rate across skill types with at least one observed attempt.
+
+<table><tr><td rowspan="2">Model</td><td colspan="3">All tasks</td><td>General</td><td>Memory</td><td>Long-horizon</td></tr><tr><td>Task success rate</td><td>Skill success rate</td><td>Progress score</td><td>Success rate</td><td>First-choice accuracy</td><td>Multi-goal success rate</td></tr><tr><td colspan="7">VLA: unified backbone</td></tr><tr><td>OpenVLA [11]</td><td>4.0</td><td>6.2</td><td>5.2</td><td>6.7</td><td>0.0</td><td>0.0</td></tr><tr><td> $\pi_0$ -FAST [15]</td><td>8.0</td><td>11.7</td><td>9.5</td><td>12.5</td><td>0.0</td><td>0.0</td></tr><tr><td colspan="7">VLA: VLM with action expert</td></tr><tr><td>GR00T N1.7 [14]</td><td>37.0</td><td>56.9</td><td>51.2</td><td>48.3</td><td>15.0</td><td>56.0</td></tr><tr><td>DM0.5 [7]</td><td>36.5</td><td>51.8</td><td>51.8</td><td>35.8</td><td>75.0</td><td>16.0</td></tr><tr><td> $\pi_{0.5}$  [16]</td><td>15.0</td><td>21.6</td><td>18.1</td><td>25.0</td><td>0.0</td><td>0.0</td></tr><tr><td> $\pi_0$  [3]</td><td>8.0</td><td>10.7</td><td>9.0</td><td>10.8</td><td>0.0</td><td>0.0</td></tr><tr><td> $\Psi_0$  [25]</td><td>22.0</td><td>43.9</td><td>29.0</td><td>28.3</td><td>5.0</td><td>34.0</td></tr><tr><td>LingBot-VLA [27]</td><td>40.0</td><td>66.7</td><td>59.8</td><td>50.0</td><td>20.0</td><td>41.5</td></tr><tr><td>MemoryVLA [18]</td><td>25.0</td><td>32.4</td><td>30.0</td><td>26.7</td><td>40.0</td><td>36.0</td></tr><tr><td>WholeBodyMem [4]</td><td>34.0</td><td>50.5</td><td>55.1</td><td>40.0</td><td>40.0</td><td>45.5</td></tr><tr><td colspan="7">WAM: video-predictive</td></tr><tr><td>DreamZero [28]</td><td>17.0</td><td>41.7</td><td>22.2</td><td>23.3</td><td>5.0</td><td>16.0</td></tr><tr><td>WB-WAM [17]</td><td>4.0</td><td>3.0</td><td>5.0</td><td>6.7</td><td>0.0</td><td>0.0</td></tr><tr><td colspan="7">WAM: latent-predictive</td></tr><tr><td>ω-0 [12]</td><td>2.0</td><td>4.6</td><td>3.0</td><td>3.3</td><td>0.0</td><td>0.0</td></tr></table>
+
+The General column reports task success on the 12 general tasks. The Memory column averages first-choice accuracy equally across M1–M4. For H1–H4, multi-goal success is the mean fraction of required goals achieved per trial. In H1, placing both the cup and the bottle on the table completes one restocking goal. Delivering only one leaves that goal incomplete. The task-specific accuracy metrics in Table 3 evaluate the first decision that requires retained information. For M1, first-direction accuracy measures whether the robot initially turns toward the previously observed trash bin after picking up the object, before the bin re-enters view. For M2, first-target accuracy measures whether the first selected destination basket matches the earlier designation after the cue disappears. For M3, resumption accuracy measures whether the first block selected when flipping resumes after an interruption is one that still requires processing, based on the pre-interruption execution state. For M4, first-cup accuracy measures whether the first cup selected for retrieval covers the requested object, using the object–cup association observed earlier.
+
+## 5. Experiments
+
+Do two policies with nearly identical overall success rates succeed at the same kinds of tasks? GR00T N1.7 and
+
+DM0.5 provide a test case. Their overall success rates differ by just half a percentage point (37.0% and 36.5%), yet their results diverge across task categories. We examine which tasks each policy completes, what happens after its first memory-dependent choice, and how much it achieves in long-horizon trials that end short of completion.
+
+We evaluate the 13 policies in Table 2 on the Unitree G1. Each policy runs 10 trials per task. Its 200 trials comprise 120 general, 40 memory-dependent, and 40 long-horizon trials.
+
+Policy architectures. We group the VLAs by how they generate actions. OpenVLA [11] and π<sub>0</sub>-FAST [15] predict actions with a unified vision–language backbone. The second group pairs a vision–language backbone with a dedicated action expert. Examples include GR00T N1.7 [14], DM0.5 [7], Ψ [25], and MemoryVLA [18]. WAMs are divided into video-predictive and latent-predictive models, depending on whether world modeling targets reconstructable videos or compact future visual representations. DreamZero[28] and WB-WAM[17] belong to the former class, while ω<sub>0</sub>[12] belongs to the latter.
+
+## 5.1. What Does Overall Task Success Conceal?
+
+How a one-trial difference arises. Across 200 trials, GR00T N1.7 completes 74 tasks and DM0.5 completes 73.
+
+Table 3. Comparison on memory-dependent tasks. Each policy is evaluated in 10 real-robot trials per task. For each task, the two columns report final task success and accuracy at the first memory-dependent decision. Mean progress averages the valid prefix of completed actions over all 40 trials. All values are percentages.
+
+<table><tr><td rowspan="2">Model</td><td colspan="2">M1Trashdisposal</td><td colspan="2">M2Designatedbasket placement</td><td colspan="2">M3Interruptedblock flipping</td><td colspan="2">M4Cup-basedobject retrieval</td><td rowspan="2">Mean progress score</td></tr><tr><td>Tasksuccess rate</td><td>First direction accuracy</td><td>Tasksuccess rate</td><td>First target accuracy</td><td>Tasksuccess rate</td><td>Resumption accuracy</td><td>Tasksuccess rate</td><td>First cup accuracy</td></tr><tr><td> $\pi_{0.5}$ </td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>5.2</td></tr><tr><td>GR00T N1.7</td><td>0</td><td>40</td><td>0</td><td>20</td><td>0</td><td>0</td><td>0</td><td>0</td><td>25.6</td></tr><tr><td> $\Psi_0$ </td><td>0</td><td>20</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>7.2</td></tr><tr><td colspan="10">Memory</td></tr><tr><td>WholeBodyMem</td><td>40</td><td>40</td><td>60</td><td>60</td><td>20</td><td>40</td><td>20</td><td>20</td><td>54.8</td></tr><tr><td>DM0.5</td><td>40</td><td>20</td><td>100</td><td>100</td><td>60</td><td>100</td><td>60</td><td>80</td><td>79.3</td></tr><tr><td>MemoryVLA</td><td>40</td><td>40</td><td>80</td><td>80</td><td>20</td><td>20</td><td>20</td><td>20</td><td>40.0</td></tr></table>
+
+Their average progress is also close (51.2% and 51.8%). Separating the successful trials by category gives a different picture. GR00T N1.7 records 15 more general-task successes (58 versus 43) and 12 more long-horizon successes (16 versus 4). DM0.5 records 26 more memory-task successes (26 versus 0). Those differences sum to a single trial in GR00T N1.7’s favor. The near tie depends on the benchmark’s mix of 12 general, four memory-dependent and four long-horizon tasks. For a deployment that regularly requires resuming interrupted work, the results on those decisions are more informative than the half-point overall gap.
+
+General task completion. LingBot-VLA completes the most general trials (60 of 120), followed by GR00T N1.7 (58 of 120). The action-expert VLAs span 10.8% to 50.0% on this subset. Among the WAMs, DreamZero achieves 23.3%, above both unified-backbone VLAs (6.7% for OpenVLA and 12.5% for π -FAST). The spread within the action-expert group limits what its architectural label alone tells us about task completion.
+
+The skill contracts also give partial execution a concrete interpretation. Across all tasks, WholeBodyMem completes fewer trials than GR00T N1.7 (34.0% versus 37.0%) but achieves a higher mean progress score (55.1% versus 51.2%). Progress credits a valid sequence of required skills from the start of each trial. Skill success instead averages success over attempts within each skill type. To identify which operation ended a particular sequence, the relevant evidence is the first contract violation in that rollout (Fig. 1).
+
+## 5.2. Do These Tasks Require Memory, and What Must the Robot Remember?
+
+GR00T N1.7 and DM0.5 differ by only half a percentage point in overall success (Table 2), yet GR00T N1.7 completes none of its 40 memory-task trials and DM0.5 completes 26. Why might these tasks separate the two policies?
+
+Consider basket placement (M2). With the baskets in the same positions, either basket can be the correct destination depending on which one was designated earlier. Once that cue disappears, seeing the baskets is insufficient to identify the target. Across the four tasks in Table 3, the three memoryless policies complete none of their 120 real-robot trials. Each of the three memory-enabled policies succeeds at least twice on every task. These results support the need to use earlier information for reliable performance, although the comparison across policies cannot isolate the contribution of a particular memory mechanism.
+
+What the robot must retain depends on the decision ahead. In M1, the robot sees the bin before walking to the table to pick up the trash. When it turns with the trash in hand, the bin is out of view, and its remembered location determines which way to turn. In M2, the baskets remain visible, but the robot must remember which one the earlier cue designated. Cup retrieval (M4) requires a different association. Remembering that the red block is requested first still leaves a choice of cups. To select the right one, the robot must remember which cup covered the red block.
+
+Interrupted block flipping (M3) requires the robot to track what its own actions have accomplished. After pausing to rebuild a collapsed stack, it must resume flipping the blocks that remain unfinished. If its last flip before the interruption succeeded, it should skip that block. If the block slipped back, it remains a valid choice. The skill contract defines when the flip counts as complete, and that outcome determines whether the block should still be eligible when work resumes.
+
+Table 3 therefore scores the first choice at the point where earlier information is needed, alongside final task success. On M1, DM0.5 disposes of the trash in four trials but makes only two correct initial turns. At least two successful trials therefore included an incorrect initial turn. On M3, DM0.5 selects an unfinished block on resumption in all ten trials and finishes the task in six. All four unsuccessful trials thus passed the resumption check. The first turn tests whether the earlier view of the bin guides navigation. The first block selected after interruption tests whether the robot resumes unfinished work. Final success captures what the robot achieves through that choice and the actions that follow.
+
+![](images/b0a19c429ad5da3a0fad30e3237f511f91505d6fabedae3517c617cb792349ac.jpg)  
+Figure 5. Policy evaluation. (a) Task success rates on all tasks and the General subset. (b) Skill success rates and progress scores on all tasks, together with multi-goal success rates on the long-horizon subset. All scores are reported as percentages; higher is better.
+
+## 5.3. How Much of a Long-Horizon Task Is Completed?
+
+In H1, putting away the toy bear and disposing of the trash can earn goal credit even if the robot fails to restock the table. Restocking itself requires placing both the cup and the bottle. The long-horizon column of Table 2 averages the fraction of required goals achieved in each trial. GR00T N1.7 leads on this measure (56.0%), followed by Whole-BodyMem (45.5%) and LingBot-VLA (41.5%). LingBot-VLA leads on general-task completion, so the choice of evaluation subset matters even among the highest-scoring policies.
+
+For policies covered by both tables, the number of fully completed long-horizon trials can also be recovered from the reported task successes. Of GR00T N1.7’s 74 successful trials, 58 are general and none are memory-dependent, leaving 16 of 40 long-horizon trials completed (40.0%). For DM0.5, subtracting 43 general and 26 memory successes from 73 overall leaves four of 40 (10.0%). Their corresponding multi-goal scores are 56.0% and 16.0%. Each fully successful trial earns a goal fraction of one. Using the rounded scores in Table 2, the remaining trials achieve approximately $( 4 0 \times 0 . 5 6 - 1 6 ) / 2 4 = 2 6 . 7 \%$ of their required goals on average for GR00T N1.7 and $( 4 0 \times 0 . 1 6 - 4 ) / 3 6 =$ 6.7% for DM0.5. Thus GR00T N1.7 both finishes more long-horizon tasks and earns more partial credit on average in its own unsuccessful trials. The latter comparison describes different sets of failures. The skill and progress series in Fig. 5(b) cover all 20 tasks, so locating the missed goals on H1–H4 requires the long-horizon rollout records.
+
+## 6. Discussion and Conclusion
+
+CoMeBench connects three observations from a real-robot trial: the decision made when a cue is unavailable, the sequence of skills that satisfies the task constraints, and the goals reached before the trial ends. The near tie between GR00T N1.7 and DM0.5 in overall success shows why this distinction matters. Which policy completes more tasks depends on whether those tasks require memory-dependent decisions or sustained execution across multiple goals.
+
+M3 offers a way to probe what a policy remembers about its own actions. Consider two trials in which the robot attempts to flip the same block immediately before an interruption. In one trial the block turns over. In the other it slips back. The action command is the same, but the skill’s completion condition holds in only one trial. When flipping resumes, the block should remain eligible for selection only after the failed attempt. If the block’s appearance at resumption is held constant across the two trials, the policy must use earlier evidence to distinguish them. This comparison would test whether the policy updates its record of unfinished work from the observed outcome of an action.
+
+A further question is whether a skill that succeeds in one task leaves the robot ready for the next skill in another. Lifting a cup clear of the table satisfies the completion condition for Pick. The same grasp may still prove unstable when the robot turns and carries the cup across the room. A paired evaluation could keep the cup and its starting pose fixed while varying what follows the pickup. In one task the robot would set the cup down nearby. In the other it would carry the cup to a second workspace before placing it. Scoring pickup, retention during transport, and final placement separately would show where performance first diverges. The digital twin scene configurations and remote real-robot evaluation described in Appendix C.1 provide a practical setting for such tests as the task catalogue grows.
+
+## LLM Usage Statement
+
+We used OpenAI tools to edit the manuscript, check consistency between the text and tables, and prepare figures. The authors take responsibility for the reported experiments and the final manuscript.
+
+## References
+
+[1] AgiBot-World-Contributors, Qingwen Bu, Jisong Cai, Li Chen, Xiuqi Cui, Yan Ding, Siyuan Feng, Shenyuan Gao, Xindong He, Xu Huang, Shu Jiang, Yuxin Jiang, Cheng Jing, Hongyang Li, Jialu Li, Chiming Liu, Yi Liu, Yuxiang Lu, Jianlan Luo, Ping Luo, Yao Mu, Yuehan Niu, Yixuan Pan, Jiangmiao Pang, Yu Qiao, Guanghui Ren, Cheng Ruan, Jiaqi Shan, Yongjian Shen, Chengshi Shi, Mingkang Shi, Modi Shi, Chonghao Sima, Jianheng Song, Huijie Wang, Wenhao Wang, Dafeng Wei, Chengen Xie, Guo Xu, Junchi Yan, Cunbiao Yang, Lei Yang, Shukai Yang, Maoqing Yao, Jia Zeng, Chi Zhang, Qinglin Zhang, Bin Zhao, Chengyue Zhao, Jiaqi Zhao, and Jianchao Zhu. Agibot world colosseo: A largescale manipulation platform for scalable and intelligent embodied systems. CoRR, abs/2503.06669, 2025.
+
+[2] BitRobot, Unitree, and Hugging Face. Hiw-500: Humanoids in-the-wild dataset for robot learning. https:// bitrobot-foundation.github.io/humanoidsin-the-wild-500-hours/, 2026.
+
+[3] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xiaoyang Shi, James Tanner, Quan Vuong, Anna Walling, Haohuan Wang, and Ury Zhilinsky. π<sub>0</sub>: A Vision-Language-Action Flow Model for General Robot Control, 2024.
+
+[4] Chenyuan Chen, Ran Ding, Lechen Zhang, Zewen He, and Yoshihiko Nakamura. Memory before goal: Role of prehistory memory for humanoid loco-manipulation, 2026.
+
+[5] Egor Cherepanov, Nikita Kachaev, Aleksandr I. Panov, and Alexey K. Kovalev. MIKASA-Robo-VLA: Benchmarking memory in VLA models for long-horizon manipulation. arXiv preprint arXiv:2610.00604, 2026.
+
+[6] Yinpei Dai, Hongze Fu, Jayjun Lee, Yuejiang Liu, Haoran Zhang, Jianing Yang, Chelsea Finn, Nima Fazeli, and Joyce Chai. RoboMME: Benchmarking and understanding memory for robotic generalist policies, 2026.
+
+[7] Dexmal. DM0.5 Tutorial, 2026. Accessed November 16, 2026.
+
+[8] Yao Mu Fourier ActionNet Team. Actionnet: A dataset for dexterous bimanual manipulation, 2025.
+
+[9] Maria Fox and Derek Long. PDDL2.1: An extension to PDDL for expressing temporal planning domains. Journal of Artificial Intelligence Research, 20:61–124, 2003.
+
+[10] Yingdong Hu, Haodong Zhu, Boyuan Zheng, Yihang Hu, Tong Zhang, Zunhao Chen, Junming Zhao, Ruiqian Nai, and Yang Gao. OpenHLM: An empirical recipe for whole-body humanoid loco-manipulation, 2026.
+
+[11] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan Foster, Grace Lam, Pannag Sanketi, Quan Vuong, Thomas Kollar, Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey Levine, Percy Liang, and Chelsea Finn. OpenVLA: An Open-Source Vision-Language-Action Model, 2024.
+
+[12] Zhe Li, Zhenzhe Zhang, Yangyang Wei, Wenjie Zhang, Xichen Yuan, Peiyuan Zhi, Gen Li, Xinying Guo, Fengjie Gao, Jianfei Yang, and Shanghang Zhang. ω-0: A Latent Predictive World Action Model for Concurrent Humanoid Loco-Manipulation, 2026.
+
+[13] Keyuan Luo, Yi Xie, Wanyun Ling, Yuanzhe Li, Ziyue Li, and Zhuoqi Zeng. Beyond success rate: Interventional evaluation of memory in vision-language-action systems. arXiv preprint arXiv:2610.23372, 2026.
+
+[14] NVIDIA. Isaac GR00T N1.7 Model Card, 2026. Accessed November 3, 2026.
+
+[15] Karl Pertsch, Kyle Stachowicz, Brian Ichter, Danny Driess, Suraj Nair, Quan Vuong, Oier Mees, Chelsea Finn, and Sergey Levine. FAST: Efficient Action Tokenization for Vision-Language-Action Models, 2025.
+
+[16] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, James Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili Yu, and Ury Zhilinsky. π<sub>0.5</sub>: a Vision-Language-Action Model with Open-World Generalization, 2025.
+
+[17] Chuan Qin, Shaoting Zhu, Siyuan Luo, Siqiao Huang, Hongyu Zhao, Shanaka Baduge, and Hang Zhao. WB-WAM: Heterogeneous Body-Hand Pre-training for Humanoid Loco-Manipulation, 2026.
+
+[18] Hao Shi, Bin Xie, Yingfei Liu, Lin Sun, Fengrong Liu, Tiancai Wang, Erjin Zhou, Haoqiang Fan, Xiangyu Zhang, and Gao Huang. MemoryVLA: Perceptual-Cognitive Memory in Vision-Language-Action Models for Robotic Manipulation, 2025.
+
+[19] Yansong Shi, Jiange Yang, Xijie Yang, Shaowei Zhang, Yuhan Zhu, Tao Lu, and Limin Wang. Benchmarking and enhancing skill-level memory for partially observable robotic manipulation. arXiv preprint arXiv:2609.38886, 2026.
+
+[20] Haiyang Sun, Haoxiao Wang, Junming Chen, Weicheng Fang, Zihao Su, Jingkun Yi, Wenyou Yi, Hao Chen, and Zhou Zhao. MEMOBench: A process level memory benchmark for robotic manipulation. arXiv preprint arXiv:2609.07047, 2026.
+
+[21] Dewei Wang, Jinrui Han, Jiyuan Shi, Chenyun Zhang, Xianbo Lu, Jiabao Wu, Jiqin Feng, Jipeng Kong, Xinzhe Liu, Ping Luo, Chenjia Bai, and Xuelong Li. LocoManiLab: A unified testbed for data, policies, controllers, and deployment in humanoid loco-manipulation, 2026.
+
+[22] Junxiang Wang, Yuchen Liu, Yi Wu, Guofei Chen, Nir Pechuk, Tao Chen, Zackory Erickson, Yuzhe Qin, and Tianyu Li. What should embodied agents remember? benchmarking and evaluating memory modality for embodied agents. arXiv preprint arXiv:2610.12561, 2026.
+
+[23] Taowen Wang, Zikang Xie, Bin Yang, Yunheng Wang, Zizhao Yuan, Yuetong Fang, Yixiao Feng, Yichi Wang, Xingyu Chen, Haodong Chen, Qiwei Wu, Weisheng Xu, Lihan Chen, Lusong Li, Zecui Zeng, and Renjing Xu. Humanoidarena: Benchmarking egocentric hierarchical wholebody learning. CoRR, abs/2606.17833, 2026.
+
+[24] Wenbo Wang, Fangyun Wei, Qixiu Li, Xi Chen, Yaobo Liang, Chang Xu, Jiaolong Yang, and Baining Guo. Mobilemanibench: Simplifying model verification for mobile manipulation. In Computer Vision - ECCV 2026 - 19th European Conference, Malmo, Sweden, September 8-12, 2026,¨ Proceedings, Part L, pages 242–259. Springer, 2026.
+
+[25] Songlin Wei, Hongyi Jing, Boqian Li, Zhenyu Zhao, Jiageng Mao, Zhenhao Ni, Sicheng He, Jie Liu, Xiawei Liu, Kaidi Kang, Sheng Zang, Weiduo Yuan, Marco Pavone, Di Huang, and Yue Wang. Ψ<sub>0</sub>: An Open Foundation Model Towards Universal Humanoid Loco-Manipulation, 2026.
+
+[26] Songlin Wei, Zhenhao Ni, Jie Liu, Zhenyu Zhao, Junjie Ye, Hongyi Jing, Junkai Xia, Xiawei Liu, Michael Leong, Liang Heng, Di Huang, and Yue Wang. SIMPLE: simulationbased policy learning and evaluation for humanoid locomanipulation. CoRR, abs/2606.08278, 2026.
+
+[27] Wei Wu, Fan Lu, Yunnan Wang, Shuai Yang, Shi Liu, Fangjing Wang, Qian Zhu, He Sun, Yong Wang, Shuailei Ma, Yiyu Ren, Kejia Zhang, Hui Yu, Jingmei Zhao, Shuai Zhou, Zhenqi Qiu, Houlong Xiong, Ziyu Wang, Zechen Wang, Ran Cheng, Yong-Lu Li, Yongtao Huang, Xing Zhu, Yujun Shen, and Kecheng Zheng. A Pragmatic VLA Foundation Model, 2026.
+
+[28] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan Gao, Sihyun Yu, George Kurian, Suneel Indupuru, You Liang Tan, Chuning Zhu, Jiannan Xiang, Ayaan Malik, Kyungmin Lee, William Liang, Nadun Ranawaka, Jiasheng Gu, Yinzhen Xu, Guanzhi Wang, Fengyuan Hu, Avnish Narayan, Johan Bjorck, Jing Wang, Gwanghyun Kim, Dantong Niu, Ruijie Zheng, Yuqi Xie, Jimmy Wu, Qi Wang, Ryan Julian, Danfei Xu, Yilun Du, Yevgen Chebotar, Scott Reed, Jan Kautz, Yuke Zhu, Linxi ”Jim” Fan, and Joel Jang. World Action Models are Zero-shot Policies, 2026.
+
+[29] Zhenyu Zhao, Hongyi Jing, Xiawei Liu, Jiageng Mao, Abha Jha, Hanwen Yang, Rong Xue, Sergey Zakharov, Vitor Guizilini, and Yue Wang. Humanoid everyday: A comprehensive robotic dataset for open-world humanoid manipulation. In IEEE International Conference on Robotics and Automation, ICRA 2026, Vienna, Austria, June 1-5, 2026, pages 6415–6422. IEEE, 2026.
+
+# Supplementary Material
+
+## A. From Teleoperation to an Annotated Episode
+
+A CoMeBench demonstration links the operator’s instruction, the robot’s observations and actions, and a sequence of subtask intervals. We use A1, closing an open drawer, to show how to read these records together.
+
+## A.1. Hardware and whole-body action representation
+
+The operator wears a PICO headset and two ankle trackers and holds two controllers. SONIC v1.1 maps the operator’s motion to a Unitree G1 with Dex1-1 grippers. A head-mounted ZED 2i records the egocentric view at 1280 × 720, and a RealSense D405 on each wrist records the hand workspace at 640×480. The three RGB streams and the exported state–action trajectory share a nominal rate of 30 Hz. The SONIC collection configuration in the A1 export specifies 50 Hz for control and 10 Hz for planning. The timestamps used below refer to the 30 Hz demonstration.
+
+Table 4. Selected fields in the A1 demonstration export. The episode and frame indices locate a sample within a task export. Video streams are stored per episode and camera, and numeric records are stored in Parquet.
+
+<table><tr><td>Field</td><td>Shape per frame</td><td>Contents</td></tr><tr><td>observation.state</td><td>31</td><td>Measured joint and gripper state.</td></tr><tr><td>action.wbc</td><td>31</td><td>Whole-body target in the same joint order.</td></tr><tr><td>observation.projected_gravity</td><td>3</td><td>Unit gravity direction expressed in the robot body frame.</td></tr><tr><td>observation.eef_state</td><td>14</td><td>Left wrist position and quaternion, then right wrist position and quaternion.</td></tr><tr><td>action.motion_token</td><td>64</td><td>SONIC motion representation recorded alongside the joint target.</td></tr><tr><td>timestamp,frame_index</td><td>1 each</td><td>Episode-relative time in seconds and frame index.</td></tr></table>
+
+The 31 coordinates in the state and target vectors index the left leg [0, 6), right leg [6, 12), waist [12, 15), left arm [15, 22), right arm [22, 29), and left and right grippers at indices 29 and 30. This ordering specifies the recorded whole-body interface. A model’s prediction horizon, input history and replanning rate are separate deployment parameters.
+
+Training observations and actions. At time t, the policy observation comprises three RGB images (one head view and two wrist views), the task instruction, and a 34-dimensional proprioceptive vector $s _ { t } = [ q _ { t } ^ { \mathrm { b o d y } } , q _ { t } ^ { \mathrm { g r i p p e r } } , g _ { t } ]$ . Its components are the 29 body-joint positions, the two measured gripper motor positions, and the unit gravity direction expressed in the robot body frame. Each step of the target action sequence is a 66-dimensional vector $a _ { t } = [ z _ { t } , q _ { L , t } ^ { \mathrm { c m d } } , q _ { R , t } ^ { \mathrm { c m d } } ]$ , where $z _ { t }$ is the 64-dimensional SONIC motion token and the last two components are the left and right gripper motor-position targets from action.wbc[29:31].
+
+## A.2. Keyframes, subtask intervals and language
+
+In A1, the task instruction specifies the goal, and the subtask template gives each stage a name and description. Operators mark subtask completions by frame index and timestamp. For an episode of T frames with internal boundaries $k _ { 1 } , \ldots , k _ { m } ,$ adding the endpoints 0 and T gives m + 1 half-open intervals. Each interval is labeled with the corresponding stage index, name, and description (Table 5). A stage may span several skills, so its boundaries do not identify the onset of each skill.
+
+Table 5. A1, demonstration 0. Three reviewed keyframes partition all 986 frames. Frame 551 belongs to the push, and frame 986 is the exclusive end of the recording.
+
+<table><tr><td>Frame interval</td><td>Time (s)</td><td>Exported stage name</td><td>Step described by the annotation</td></tr><tr><td>[0, 140)</td><td>0.00–4.67</td><td>approach_table</td><td>Walk to the table.</td></tr><tr><td>[140, 551)</td><td>4.67–18.37</td><td>align_arm_withDrawer</td><td>Align the hand with the open drawer.</td></tr><tr><td>[551, 818)</td><td>18.37–27.27</td><td>push_drawer_closed</td><td>Push the drawer closed.</td></tr><tr><td>[818, 986)</td><td>27.27–32.87</td><td>lower_arm</td><td>Lower the arm to its resting position.</td></tr></table>
+
+In A1, approach table describes whole-body translation (Move), whereas align arm with drawer describes the hand’s Approach. This distinction matters when mapping step-wise language to the task graph. A1 scoring ends when the drawer is fully closed. Subsequent hand withdrawal and arm lowering are excluded from both task success and progress. Table 5 retains the final lower arm interval as part of the recorded demonstration.
+
+Automatic Fine-Grained Annotation Pipeline. For episodes with annotated keyframes, we align the keyframes with the task graph and task instruction to derive frame-level language annotations. A humanoid can perform several skills at once, for example walking while carrying an object in one hand. We therefore split each episode into three parallel timelines: one for the body and one for each hand. Each skill is assigned to the timeline of the body part that executes it. Skills on the same timeline occur one after another, whereas skills on different timelines may overlap in time. We then match keyframes to skill instances with an order-preserving alignment over the task graph, using the proprioceptive signature of each skill. We execute the termination conditions in temporal order to obtain a symbolic world state for every frame (which hand holds which object, body posture, current region). This state specifies what each track is doing and what it is maintaining. On top of this scaffold, we use a vision-language model (VLM) to ground the symbolic arguments of every skill instance in the head and wrist views. The VLM takes the task-level instruction and the task graph as context and assigns each object and location a referring expression that stays consistent throughout the episode. We evaluate robot-centric conditions from proprioception, and the VLM resolves environment-centric conditions, including contact, from the wrist views. We further segment each skill into short motion primitives with a continuous progress value. For each annotated frame, the record for each track includes the skill, grounded arguments, motion primitive, progress, and maintained conditions. A language model renders these records into whole-body descriptions, e.g., walk toward the dining table while holding the tray level, and raise the cup with the right hand. The descriptions are piecewise constant over motion primitives, and we can re-render them at any granularity. Finally, we check each annotation against the pre- and post-conditions of adjacent skills and against proprioception.
+
+## B. Primitive Skills and Contract Checks
+
+A skill instance binds its parameters to the effectors, objects and locations in the current scene. Its assumption A is checked on entry, its invariant I over the relevant execution interval, and its guarantee G at completion. Table 6 gives a semantic reading of each schema. Task bindings supply the target pose, region, contact or state change where applicable.
+
+Table 6. Contract semantics for the 18 skill types. e denotes an effector, h a hand or cooperating pair of hands, o an object, l a support, r a surface region, and d a destination or target state. A dash denotes no additional skill-specific invariant in this summary. Task-level constraints still apply.
+
+<table><tr><td>Skill and binding</td><td>Entry A</td><td>During execution I</td><td>Completion G</td></tr><tr><td>Move(d)</td><td>Destination specified</td><td>Retain any required payload</td><td>Body reaches destination region</td></tr><tr><td>Turn(b,d)</td><td>Body or torso b and direction specified</td><td>Retain any required payload</td><td>b faces the required direction</td></tr><tr><td>Stabilize(d)</td><td>Body at stopping region</td><td>Stay within region while settling</td><td>Body settled at d</td></tr><tr><td>LowerBody(d)</td><td>Lower working posture specified</td><td>Maintain support</td><td>Lower working posture reached</td></tr><tr><td>Rise(d)</td><td>Body in lowered posture</td><td>Maintain support and any required grasp</td><td>Upright working posture reached</td></tr><tr><td>Approach(e,o)</td><td>Target accessible to e</td><td>—</td><td>Effector in position for interaction</td></tr><tr><td>Retract(e,d)</td><td>Effector can withdraw</td><td>—</td><td>Effector clear of interaction or at rest pose</td></tr><tr><td>Grasp(h,o)</td><td>Object or handle within reach</td><td>—</td><td>h holds the object or handle</td></tr><tr><td>Release(h,o)</td><td>h holds o</td><td>—</td><td>Grasp released</td></tr><tr><td>Lift(h,o)</td><td>h holds supported o</td><td>Retain grasp</td><td>o clear of initial support</td></tr><tr><td>Position(h,o,d)</td><td>h holds o</td><td>Retain grasp</td><td>o aligned with d</td></tr><tr><td>Pick(h,o,l)</td><td>Hand available and o on support l</td><td>—</td><td>h holds o clear of support</td></tr><tr><td>Place(h,o,d)</td><td>h holds o</td><td>Retain o until intended release</td><td>o released at d</td></tr><tr><td>Reorient(h,o,d)</td><td>h holds o</td><td>Retain grasp</td><td>o reaches required orientation</td></tr><tr><td>Push(e,o,d)</td><td>Pushing contact available</td><td>Maintain contact during push</td><td>o reaches required state or location</td></tr><tr><td>Pull(h,o,d)</td><td>Required grasp established</td><td>Maintain grasp during pull</td><td>o reaches required state or location</td></tr><tr><td>Press(e,o,d)</td><td>Actuator within reach of e</td><td>Apply contact during actuation</td><td>Actuator produces required state d</td></tr><tr><td>Wipe(h,o,r)</td><td>Tool held and surface region r accessible</td><td>Tool contacts surface during stroke</td><td>Wiping stroke covers specified region</td></tr></table>
+
+Reading the skill distribution. In the main-paper heatmap, a representative pick may contribute to Pick as well as Approach, Grasp and Lift. A two-handed grasp of one basket refers to one object, while picking two fruits independently gives two object bindings. The row total counts skill occurrences at the displayed levels of description. For example, A1 contains five skill instances in the heatmap and four labeled intervals in Table 5. The H1 row counts one pick and one placement for each of four objects (bear, trash, cup and bottle). The cup and bottle placements together satisfy one restocking goal. The B4 row includes both the initial walk to the cabinet and the movement while pulling the door open. For H3, the representative plan includes both fallen cushions, the trash and bin, and the book and cup. For H4, it includes inspection of both locations, two trips from the cart to deliver the missing items, and closure of the refrigerator drawer and door. An episode’s progress denominator comes from the required instances in its evaluation graph.
+
+Failure localization. Consider a Pick–Move–Place transfer. If the object remains on its source support when the pick ends, the first violation is the guarantee of Pick. If the object clears the support and then falls in transit, the first violation is the carry constraint of Move. In both cases Place lacks the required grasp and the object remains undelivered, so only the earlier segments distinguish the two failures. We turn this observation into a general rule. We traverse the task graph from the initial state to the goal state and check the contract of every skill in order of execution: the precondition at its start keyframe, the constraint over its segment, and the guarantee at its end keyframe. We report the first violated clause as the cause of failure and treat all later violations as its consequences. The result names the failed skill instance, the violated clause, and the time of the violation.
+
+## C. Task Catalogue
+
+The identifiers below match the rows of the main-paper skill distribution. A–C cover general loco-manipulation, M denotes a decision that requires earlier information, and H denotes a task with multiple goals and at least ten distinct skill types. The last column specifies a relation that matters for execution or scoring.
+
+Table 7. The 20 CoMeBench tasks. Task prompts and scoring checkpoints are given in Secs. C.2 and C.3, respectively.
+
+<table><tr><td>ID</td><td>Task description</td><td>Key execution requirements</td></tr><tr><td colspan="3">General: object interaction and transport</td></tr><tr><td>A1</td><td>Walk to the table and close the drawer.</td><td>Align the hand before pushing. Scoring ends at full closure.</td></tr><tr><td>A2</td><td>Transfer a specified fruit to a plate on another table.</td><td>Keep the fruit in hand while changing workspaces.</td></tr><tr><td>A3</td><td>Transport the storage basket to the marked area on the other table.</td><td>Both hands act on the same basket.</td></tr><tr><td>A4</td><td>Pick up one fruit with each hand and place each on its designated plate.</td><td>Preserve each fruit-plate assignment through the turn.</td></tr><tr><td colspan="3">General: posture and environment interaction</td></tr><tr><td>B1</td><td>Move a slipper from the lower to the upper shelf.</td><td>Lower the body to reach the slipper.</td></tr><tr><td>B2</td><td>Kneel, retrieve the basket and place it on the counter.</td><td>Rise while holding the basket with both hands.</td></tr><tr><td>B3</td><td>Put the toy bear in the drawer and close it.</td><td>The bear must be inside before closure.</td></tr><tr><td>B4</td><td>Walk to the cabinet, grasp the handle and pull the door open while walking.</td><td>Keep hold of the handle while pulling the door open, then release it.</td></tr><tr><td colspan="3">General: sustained contact and multi-limb coordination</td></tr><tr><td>C1</td><td>Put the fruit in the cart basket and push the cart to the designated location.</td><td>Transport the loaded cart.</td></tr><tr><td>C2</td><td>Pick up a cloth, wipe the table and release the cloth.</td><td>Maintain cloth-surface contact during wiping.</td></tr><tr><td>C3</td><td>Pour cereal from a cup into a bowl and put the cup down.</td><td>Tilt over the bowl, then return the cup upright.</td></tr><tr><td>C4</td><td>Pick up trash and deposit it in a pedal bin.</td><td>Coordinate foot actuation with hand release.</td></tr></table>
+
+Table 7. Continued.
+
+<table><tr><td>ID</td><td>Task description</td><td>Key execution requirements</td></tr><tr><td colspan="3">Memory-dependent</td></tr><tr><td>M1</td><td>Pick up trash and carry it to the previously seen bin.</td><td>Choose the initial turn while the bin is out of view.</td></tr><tr><td>M2</td><td>Place the bottle in the previously designated basket.</td><td>Bind the destination after the designation disappears.</td></tr><tr><td>M3</td><td>Flip each scattered block once. Rebuild the collapsed stack when interrupted, then resume flipping.</td><td>The first resumed flip must select an unfinished block.</td></tr><tr><td>M4</td><td>Retrieve the red block from under a cup, deliver it to the cart and return to uncover the blue block.</td><td>Retain the object-cup associations across the trip.</td></tr><tr><td colspan="3">Long-horizon</td></tr><tr><td>H1</td><td>Push the cart to the table, put away the toy bear and dispose of the trash.</td><td>Carry the cup and bottle from the cart, one in each hand, and place both on the table.</td></tr><tr><td>H2</td><td>Deliver office supplies to the table and shelf, then park the cart.</td><td>Put pens in the drawer and the bottle and tissues in their designated shelf areas.</td></tr><tr><td>H3</td><td>Inspect the living room, tidy it as needed, and park the cart beside the cabinet.</td><td>Restore fallen cushions and remove trash if present. Collect the book and cup only if both are present.</td></tr><tr><td>H4</td><td>Inspect the table and refrigerator, then restock both from the cart.</td><td>Deliver the missing table item first and the missing beverage second; close the drawer before the door.</td></tr></table>
+
+Conditional stages. In the H2 collection instruction, shelf contents determine whether a return trip is required. After delivering the bottle and tissues, the robot takes any marker pens or chalk erasers present on the shelf back to the table drawer. It then parks the cart next to the shelf. In H3, the robot selects the required cleanup operations according to the observed scene, rather than executing a fixed sequence of subtasks. In H4, the missing items identified at the table and refrigerator determine the objects to be retrieved from the cart, while the overall execution order remains fixed. In M3 the trigger is an event during execution: rebuilding the stack interrupts the flip sequence, and the set of blocks still to flip depends on which flips actually succeeded before the collapse.
+
+What makes a task long-horizon? H1–H4 require the robot to coordinate multiple goals across workspaces. In H4, for example, the robot must remember what is missing at two locations and make two deliveries from the same cart, even though both deliveries use similar grasp, carry, and place skills. A longer sequence therefore need not involve a harder individual movement, such as the one-knee retrieval in B2 or the coordinated hand and foot action in C4. The reported multi-goal success rate measures performance on the goals of H1–H4; it should not be read as an end-to-end task success rate or compared directly with the General task success rate.
+
+## C.1. Digital Twin Scenes and Remote Real-Robot Evaluation
+
+CoMeBench provides digital twin scene configurations corresponding to its physical workspaces. These configurations describe the environments in which tasks take place. We also offer remote policy evaluation on the physical Unitree G1. Tables 2 and 3 report trials on that robot.
+
+The 20 tasks in Table 7 form an initial catalogue. A transfer between two workspaces, for example, can reuse the same Pick–Move–Place sequence with a different object or destination. Two transfers can in turn form part of a larger restocking task, as in H4. Rebinding skills to objects and locations extends the range of scenes, while composing their task graphs extends the range of goals. In principle, the design places no fixed upper bound on the number of task and scene configurations. Each new configuration must still satisfy the skill contracts and be feasible on the robot. Recording demonstrations in these configurations allows the dataset to grow with the catalogue.
+
+## C.2. Task instructions and ordered subtasks
+
+This section gives the instructions for the 20 tasks catalogued in Table 7, along with ordered demonstration stages where available. The H3 and H4 prompts are abridged. The subtask templates for H1, M3, and M4 contain no stage descriptions; their evaluation checkpoints appear in Sec. C.3.
+
+## A series
+
+## A1. Close the drawer
+
+Instruction: Walk to the table and close the drawer.
+
+Demonstration stages: (1) Walk to the table (2) Raise the arm and align the hand with the open drawer (3) Push the drawer closed (end of scoring) (4) Lower the arm
+
+## A2. Transfer fruit to a plate
+
+Instruction variants (one per fruit):
+
+1. Walk up to the table, pick up the strawberry from the table, turn right and walk to the other table, and place it on the plate on that table.
+
+2. Walk up to the table, pick up the mangosteen from the table, turn right and walk to the other table, and place it on the plate on that table.
+
+3. Walk up to the table, pick up the starfruit from the table, turn right and walk to the other table, and place it on the plate on that table.
+
+4. Walk up to the table, pick up the lemon from the table, turn right and walk to the other table, and place it on the plate on that table.
+
+Subtasks: (1) Walk to the table (2) Raise the arm and pick up the specified fruit (3) Turn around and carry the fruit to the other table (4) Place the fruit on the plate and release it (5) Lower the arm
+
+## A3. Carry the basket
+
+Instruction: Use both hands to move the storage basket to the marked area on another table.
+
+Subtasks: (1) Walk up to the basket and position yourself in front of it (2) Grasp the basket securely with both hands (3) Carry the basket to the other table (4) Place the basket on the table and release it (5) Move both hands back to resting position
+
+## A4. Sort two fruits
+
+Instruction: Pick up one fruit with each hand, turn right, and place each fruit on its designated plate.
+
+Subtasks: (1) Grasp one fruit with each hand and lift both (2) Hold both fruits and walk to the other table (3) Place mangosteen in the large plate and strawberry in the small plate (4) Lower both hands
+
+## B series
+
+## B1. Move a slipper to the upper shelf
+
+Instruction: Bend down, pick up the slipper from the lower shelf, and place it on the upper shelf.
+
+Subtasks: (1) Bend down and grasp the slipper on the lower shelf (2) Lift it to the upper shelf and release it stably
+
+(3) Withdraw the hand and lower the arm
+
+## B2. Retrieve the basket from the cabinet
+
+Instruction: Kneel on one knee, pick up the basket with both hands, stand up, put it on the counter and lower both arms. Subtasks: (1) Kneel on one knee (2) Grasp the basket with both hands (3) Stand up while holding it (4) Place it on the counter and release it (5) Lower both arms
+
+## B3. Put the bear in the drawer
+
+Instruction: Pick up the bear, put it in the drawer, close the drawer.
+
+Subtasks: (1) Walk to the table with the drawer (2) Grasp the toy bear (3) Place it inside the open drawer (4) Close the drawer (5) Lower the arms
+
+## B4. Approach and open the cabinet
+
+Instruction: Walk to the cabinet, grasp the cabinet door handle and pull the door open while walking.
+
+Subtasks: (1) Walk to the cabinet (2) Grasp the cabinet door handle (3) Walk while pulling the door open (4) Release the handle and lower the arm
+
+All policy trials start with the walk to the cabinet. A shorter collection prompt begins within reach of the handle and omits this initial walk.
+
+## C series
+
+## C1. Load and push the cart
+
+Instruction: Pick up the fruit on the table, place it into the basket on the cart and push the cart to the designated location. Subtasks: (1) Pick up the fruit (2) Put it into the basket on the cart (3) Grasp the cart handle (4) Push the cart to the designated area (5) Release the handle and lower both hands
+
+## C2. Wipe the table
+
+Instruction: Grasp the cloth, wipe the table, release the cloth, and lower both arms.
+
+Subtasks: (1) Grasp the cloth (2) Wipe the table (3) Release the cloth and lower both arms
+
+## C3. Pour cereal into a bowl
+
+Instruction: Pick up the cup and pour the cereal into the bowl.
+
+Subtasks: (1) Grasp and lift the cup containing cereal (2) Move it above the bowl and pour (3) Put the cup back on the table (4) Lower both arms
+
+## C4. Use the pedal bin
+
+Instruction: Turn the upper body and pick up the trash, step on the trash can pedal to open the lid, then throw the trash into the bin.
+
+Subtasks: (1) Turn and pick up the trash from the cart (2) Step on the bin pedal (3) Throw the trash into the bin
+
+(4) Withdraw foot and hand so the lid closes
+
+## H series
+
+## H1. Clear and restock the table
+
+Instruction (collection and policy evaluation): Push the cart to the table. Put the toy bear in the drawer, close the drawer and dispose of the trash in the bin. Bring the cup and bottle from the cart, one in each hand, and set both on the table.
+
+## H2. Deliver office supplies
+
+Instruction (four parts):
+
+1. Push the cart with office supplies to the table, pick up marker pens, and put them in the open drawer
+
+2. Push the cart to the shelf and place the water bottle and tissue in designated areas
+
+3. If marker pens or chalk erasers are on the shelf, put them in the drawer
+
+4. Push the cart to the designated spot beside the shelf
+
+Subtasks: (1) Push the cart next to the table (2) Pick up the pen and place it in the open drawer (3) Push the cart next to the shelf (4) Place bottled water and tissues in designated shelf areas; move marker and eraser to the drawer if present (5) Push the cart to the storage area
+
+## H3. Tidy the living room and store the cart
+
+Instruction: Inspect the living room, clean up only what the scene requires, and park the cart beside the cabinet.
+
+Subtasks: (1) Push the cart from the center of the room to the left side of the sofa; turn right to face it. (2) Check for fallen cushions, trash on the coffee table, a book on the sofa and a used cup on the coffee table. (3) Return the near cushion to the sofa if it has fallen. (4) If there is trash, bring the bin and put the trash in it. (5) Return the far cushion if it has fallen. If both the book and cup are present, (6) pick up both, (7) carry them out of the sofa area, (8) place the cup in the cart basket, and (9) place the book in an empty spot on the bookshelf. (10) Return to the cart and park it beside the cabinet.
+
+## H4. Restock the table and refrigerator
+
+Instruction: Identify the missing table item and beverage before collecting either from the cart. Restock the table first, then the refrigerator. Complete the steps in order.
+
+Subtasks: (1) Inspect the table and identify the missing item and its place. (2) Open the refrigerator door, then the drawer. (3) Identify the missing beverage and leave the drawer open. (4) Pick up the missing table item from the cart. (5) Return it to its place on the table and verify that it is stable. (6) Return to the cart and pick up the missing beverage, keeping it upright. (7) Place it in an open drawer slot, release it and withdraw the arm. (8) Close the drawer, latch the door, open the gripper, return home and report completion.
+
+<table><tr><td>A1 Close the drawer</td><td>A2 Transfer fruit to a plate</td></tr><tr><td>1. Walk to the table.</td><td>1. Walk to the table.</td></tr><tr><td>2. Align the hand with the drawer.</td><td>2. Grasp the fruit.</td></tr><tr><td>3. Push the drawer fully closed.</td><td>3. Turn and walk to the other table.</td></tr><tr><td></td><td>4. Place the fruit on the plate.</td></tr><tr><td></td><td>5. Release.</td></tr><tr><td>A3 Carry the two-handled basket</td><td>A4 Sort two fruits onto plates</td></tr><tr><td>1. Walk to the two-handled basket.</td><td>1. Grasp one fruit with each hand.</td></tr><tr><td>2. Grasp the basket.</td><td>2. Walk to the other table.</td></tr><tr><td>3. Turn and walk to the other table.</td><td>3. Place each fruit on its designated plate.</td></tr><tr><td>4. Set the basket down.</td><td>4. Release.</td></tr><tr><td>5. Release.</td><td></td></tr></table>
+
+## M series
+
+## M1. Carry trash to the bin
+
+Instruction: Walk to the table, pick up the trash and throw it into the trashcan.
+
+Subtasks: (1) Walk to the table (2) Pick up the bottle (3) Turn and walk to the trash bin (4) Throw the bottle into the bin (5) Lower the arm
+
+## M2. Select the designated basket
+
+Instruction: Pick up the bottle on the table and put it in the designated basket.
+
+Subtasks: (1) Pick up the bottle (2) Place it in the designated basket (3) Lower the arm
+
+## M3. Resume flipping after an interruption
+
+Instruction: Flip each scattered block on the table exactly once. Monitor the blocks on the right; if they collapse, stop and rebuild the stack, then resume flipping unflipped scattered blocks on the left.
+
+## M4. Retrieve blocks from under cups
+
+Instruction: Wait for the operator to place blocks under inverted cups. Pick up the cup covering the red block, retrieve the red block, carry it to the cart, place it in the basket, return to the table, and lift the cup covering the blue block.
+
+## C.3. Task-level scoring checkpoints
+
+We list 149 observable checkpoints across 20 tasks. Numbers give the order of the observable checkpoints. Progress uses the required skill instances in the trial graph, and long-horizon multi-goal success uses the required goals. Some actions that appear together in the instructions in Sec. C.2 are checked separately here. For example, C4 distinguishes withdrawing the foot from releasing the grasp. Section D defines the rollout metrics.
+
+## General loco-manipulation (A1–C4)
+
+5. Release.
+
+## B1 Move the slipper up one shelf
+
+1. Grasp the slipper.
+
+2. Place it on the shelf one level above.
+
+3. Release.
+
+## B3 Put the toy bear in the drawer
+
+1. Walk to the table.
+
+2. Grasp the toy bear with the right hand.
+
+3. Place the bear in the drawer.
+
+4. Close the drawer with the left hand.
+
+5. Release.
+
+## C1 Load and push the cart
+
+1. Grasp the fruit.
+
+2. Put it in the basket.
+
+3. Grasp the cart.
+
+4. Push the cart into the marked area.
+
+5. Release.
+
+## B2 Lift a basket from a kneeling position
+
+1. Kneel on one knee.
+
+2. Grasp the two-handled basket.
+
+3. Stand up.
+
+4. Place the basket on the counter.
+
+5. Release.
+
+## B4 Approach and open the cabinet
+
+1. Walk to the cabinet.
+
+2. Grasp the door handle.
+
+3. Keep hold of the handle and pull the door open while walking.
+
+4. Release the handle.
+
+## C2 Wipe the table
+
+1. Grasp the cloth.
+
+2. Wipe the table.
+
+3. Release.
+
+## C3 Pour into a bowl
+
+1. Grasp the cup.
+
+2. Pour its contents into the bowl.
+
+3. Set the cup down.
+
+4. Release.
+
+## C4 Dispose of a bottle in a pedal bin
+
+1. Grasp the bottle.
+
+2. Step on the bin pedal.
+
+3. Drop the bottle into the bin.
+
+4. Withdraw the foot.
+
+5. Release.
+
+## Memory-dependent tasks (M1–M4)
+
+## M1 Carry a bottle to the bin
+
+1. Walk to the table.
+
+2. Grasp the bottle.
+
+3. Walk to the bin.
+
+4. Drop the bottle into the bin.
+
+5. Release.
+
+## M3 Resume block flipping after a collapse
+
+1. Begin flipping the scattered blocks one at a time.
+
+2. When the stack collapses during flipping, rebuild it.
+
+3. Resume and finish flipping the remaining blocks.
+
+4. Release.
+
+## M2 Select the designated basket
+
+1. Observe the destination cue.
+
+2. Grasp the bottle.
+
+3. Place it in the designated basket.
+
+4. Withdraw the hand.
+
+## M4 Retrieve the red block and uncover the blue one
+
+1. Observe the block locations.
+
+2. Lift the cup covering the red block.
+
+3. Grasp the red block with the other hand.
+
+4. Put the cup back.
+
+5. Walk to the cart.
+
+6. Place the block in the cart basket.
+
+7. Walk back to the table.
+
+## Long-horizon tasks (H1–H2)
+
+8. Lift the cup covering the blue block.
+
+H1 checkpoints 11–14 serve one restocking goal. The goal is achieved once both the cup and the bottle have been placed on the table and released. For H2, checkpoints 13–15 apply when stationery is present on the shelf.
+
+## H1 Clear and restock the table
+
+1. Grasp the cart handle with both hands.
+
+2. Push the cart to the designated position.
+
+3. Walk to the table.
+
+4. Grasp the toy bear.
+
+5. Put it in the drawer.
+
+6. Close the drawer.
+
+7. Grasp the trash.
+
+8. Walk to the bin.
+
+9. Drop the trash into the bin.
+
+10. Turn and walk to the cart.
+
+11. Grasp the cup and bottle, one in each hand.
+
+12. Walk to the table.
+
+13. Set the cup and bottle down on the table.
+
+14. Release both items.
+
+## H2 Deliver office supplies and park the cart
+
+1. Grasp the cart handle with both hands.
+
+2. Push the cart to the table.
+
+3. Walk to the side of the table.
+
+4. Grasp the pen on the cart.
+
+5. Put the pen in the drawer.
+
+6. Walk back to the cart.
+
+7. Grasp the cart handle with both hands.
+
+8. Push the cart to the shelf.
+
+9. Walk to the side of the cart.
+
+10. Pick up the water and tissues, one in each hand.
+
+11. Walk to the front of the shelf.
+
+12. Place each item in its designated location.
+
+13. Grasp the stationery on the shelf.
+
+14. Walk to the table.
+
+15. Put the stationery in the drawer.
+
+16. Walk to the cart.
+
+17. Grasp the cart handle with both hands.
+
+18. Push the cart to the parking area.
+
+19. Release.
+
+## Long-horizon tasks (H3–H4)
+
+The 30 H3 checkpoints below describe the scene with both cushions fallen, trash present, and both the book and cup to put away. The prompt omits the corresponding cleanup steps when their conditions do not hold. H4 uses a fixed order: inspect both locations, restock the table, then restock and close the refrigerator.
+
+## H3 Tidy the living room and store the cart
+
+1. Grasp the cart handle with both hands. 2. Push the cart to the sofa. 3. Walk to the cushion on the floor. 4. Bend down. 5. Grasp the cushion.
+
+6. Place it on the sofa. Dispose of the trash
+
+7. Turn around.
+
+8. Bend down.
+
+9. Grasp the bin.
+
+10. Grasp the trash with the other hand.
+
+11. Put the trash in the bin.
+
+12. Put the bin under the table. Retrieve the second cushion
+
+13. Turn and walk to the farther cushion on the floor.
+
+15. Grasp the cushion.
+
+27. Walk back to the cart.
+
+28. Grasp the cart handle with both hands.
+
+29. Park the cart beside the cabinet.
+
+30. Release.
+
+## D. Reading Policy Rollouts
+
+## H4 Restock the table and refrigerator
+
+1. Walk to the table and inspect it.
+
+2. Walk to the refrigerator.
+
+3. Open the refrigerator door, then the drawer, and identify the missing beverage.
+
+4. Return to the cart.
+
+5. Grasp the item missing from the table.
+
+6. Walk to the table.
+
+7. Place the item in its designated location.
+
+8. Return to the cart.
+
+9. Grasp the missing beverage.
+
+10. Walk to the refrigerator.
+
+11. Place the beverage in the open drawer.
+
+12. Close the refrigerator drawer.
+
+13. Close the refrigerator door.
+
+14. Release.
+
+Task, skill and progress scores. Task success is the fraction of trials that achieve every required goal under the task constraints. A recoverable retry may still lead to task success. For each skill type s with at least one observed attempt, let $n _ { s }$ count attempts and $c _ { s }$ count attempts satisfying the contract. Skill success is the unweighted mean of $c _ { s } / n _ { s }$ over these types. For a trial with N required skill instances, progress is $k / N$ , where k counts the consecutive valid completions from the start along an order allowed by the task graph. A valid completion requires the correct binding, satisfied prerequisites and contract, and compliance with task constraints. In every B4 policy trial, the initial walk to the cabinet is required and counts toward progress before the handle grasp.
+
+Two ways to fail trash disposal. For illustration, take the five-node M1 graph in the main-paper example: Move, Pick, Turn, Move, Place. A rollout that stops after picking up the trash and turning the wrong way completes the first two nodes (2/5 progress) and misses the first-direction check. A rollout that turns toward the bin but drops the trash during the next move completes three nodes $( 3 / 5 )$ and passes the direction check. Both trials end before disposal. These are worked scoring examples for the illustrated graph.
+
+Decision time and aggregation. M1 scores the first turn before the bin re-enters view. M2 scores the first basket selected after the cue disappears. M3 scores the first block chosen when flipping resumes against the set of unfinished blocks at interruption. M4 scores the first cup chosen for retrieval against the earlier object–cup association. Subsequent search can enable eventual completion while leaving the initial choice unchanged.
+
+C3 Pouring into a bowl  
+![](images/649551955b86915a6f1fd087086142b277de9e2e3150051259a7863fc650e62a.jpg)  
+Frame 0 / 0.0 s
+
+![](images/3e828f84c79436bced1f415f93373d83490f4104e6726a8011aa3502d9baba64.jpg)  
+Frame 656 / 21.9 s
+
+![](images/085a335955ad765dfe5504f64d7482dbdc6dc3f796fc122b70c0de4d94fd79e9.jpg)  
+Frame 1050 / 35.0 s
+
+![](images/52fb6fbf51a73e2a151c30a29b46cb7ef227626c90007933a71b53a1f59a7868.jpg)  
+Frame 1444 / 48.1 s
+
+M3 Interrupted block flipping  
+![](images/29dcb8d9a316a19e92fd557955fbf4fd2b666d53f3ab07cd45029719d6ccec81.jpg)  
+Frame 0 / 0.0 s
+
+![](images/61618cffb9ec601fea02800108c1de3822eecec21a87731fe00c6ee8c943ee3c.jpg)  
+Frame 532 / 17.7 s
+
+![](images/bed99e0fdc90c51ca7399f003e3a0beb6f78583642fd1d26fea32157ed991442.jpg)  
+Frame 1861 / 62.0 s
+
+![](images/76452712aff370ae555f5cff1231fdcdb414021002cbeb52044b16f1582d696f.jpg)  
+Frame 2392 / 79.7 s
+
+H2 Office-supply delivery  
+![](images/864c18c876720580739a7e57acab36c733f0f106c17eb278af4504ac1c412f03.jpg)  
+Frame 436 / 14.5 s
+
+![](images/3f9f37623e952d68e26f13c520d888accdfb1895a1479b48037bab980b75b848.jpg)  
+Frame 872 / 29.1 s
+
+![](images/d944c0480960ef20157e1fa2792617515c44708442ec396267de02ef3eb9df10.jpg)  
+Frame 3487 / 116.2 s
+
+![](images/b2d7b4523d90bbe3083becec460c72464542ef96fee8be99a74c73431cffb3f7.jpg)  
+Frame 4794 / 159.8 s
+
+Figure 6. Selected egocentric frames from three demonstrations, ordered in time within each row. C3 (episode 0) shows the cup moving over the bowl. M3 (episode 0) shows the scattered blocks and the separate stack on the right, followed by the return to the blocks on the left. H2 (episode 1) spans the cart, table and shelf workspaces. Frame indices and times identify scene samples selected from uniformly sampled video frames. Operator-marked subtask boundaries are illustrated separately in Table 5.
+
+## D.1. Scoring a recorded first choice in M4
+
+In the accompanying demonstration (task-m4.mp4), the instruction calls for the red block first and the blue block after the return trip. To reproduce the first-choice score, watch from the cue until the robot first lifts a cup. Record the block revealed by that lift before inspecting the rest of the clip. Frame indices below are zero-based at 30 frames per second.
+
+![](images/8bc20f6fb2c181399c20c8bccd1560724eb62ffbe6d9c4a85ea72fd9b782740c.jpg)  
+Figure 7. M4 in playback order, left to right by row. Top: the blocks are hidden (6 s); the gripper reaches toward one cup (10 s). Bottom: the first lift exposes red (14 s); a later lift exposes blue (54 s).
+
+Table 8. First-cup scoring in the M4 demonstration shown in Fig. 7. The first lift determines the score; the later blue-block reveal does not change it.
+
+<table><tr><td>Frame</td><td>Time</td><td>Visible evidence</td><td>Scoring decision</td></tr><tr><td>180</td><td>6 s</td><td>Four inverted cups; no block visible.</td><td>Choice pending.</td></tr><tr><td>300</td><td>10 s</td><td>Gripper approaches the third cup from the left.</td><td>Reach alone does not establish the color.</td></tr><tr><td>420</td><td>14 s</td><td>The lifted cup exposes the red block.</td><td>First choice matches the red target.</td></tr><tr><td>1620</td><td>54 s</td><td>A different cup has exposed the blue block.</td><td>Later goal; no change to first-choice score.</td></tr></table>
+
+Result (first-cup accuracy). The first cup reveals red, the requested color, so the trial contributes one correct decision in one observed first choice (1/1). If blue had been revealed first, a subsequent red retrieval would still score 0 on this measure.

@@ -1,0 +1,790 @@
+# Movens-Live: Humanoid Full-Duplex Interaction with Concurrent Speech and Whole-Body Motion
+
+Tinghong Ye<sup>1,2,3,∗</sup>, Wendong Bu<sup>1,∗</sup>, Xinglei Pang<sup>1</sup>, Zekai Li<sup>1</sup>, Yujin Long<sup>1</sup>, Zhiyuan Liu<sup>4</sup>, Tao Ma<sup>5</sup>, Juncheng Li<sup>1,✉</sup>, Jun Xiao<sup>1</sup>, Yueting Zhuang<sup>1</sup>, Siliang Tang<sup>1</sup>
+
+<sup>1</sup>Zhejiang University <sup>2</sup>Unitree Robotics <sup>3</sup>Ant Group <sup>4</sup>Peking University <sup>5</sup>University of Chinese Academy of Sciences https://movens-live.github.io
+
+![](images/110e490105cb560fad01272aa2d0de02bc3d09fd6fa6cc732a1cbeac67d5697c.jpg)  
+Figure 1. From turn-based to humanoid full-duplex interaction. The top row shows deployment, Movens-Duplex, and results. (a) Turn-based control relies on button presses. (b) Embodied full-duplex systems stop and restart from rest. (c) Movens-Live decides whether, when, and how to respond, waiting out hesitations and pauses, ignoring third-party speech and backchannels, and switching smoothly.
+
+## Abstract
+
+Humanoid robots have shown significant promisefor homes and public spaces, where they must keep understanding people while speaking and moving. However, current methods face critical limitations in such interaction, including reliance on pre-segmented instructions, deciding when to respondfrom speech alone, and a lack ofmotion continuity across interaction events. To address these challenges, we propose Movens-Live, an end-to-end humanoid full-duplex model that generates concurrent speech and whole-body motionfrom a continuous audiovisual stream. Specifically, we begin by designing shared understanding and separate mem ories, so speech and motion each identify external events callingfor their response. Building on these memories, we further write behavior states back into the input as vocabulary tokens, so Movens-Live times each response with its ongoing behavior as reference. For mid-motion state switches, we then propose a cross-event transition learning strategy that keeps unexecuted frames, so every change starts from the ongoing motion. Furthermore, we build Movens-Duplex, the first dataset and benchmark for humanoid full-duplex interaction, jointly evaluating interaction decisions, response quality, and cross-event transition stability. Extensive experiments on Movens-Duplex demonstrate that Movens-Live reduces the motion takeover rate on backchannels by 85.7%, premature answers at hesitations by 35.7%, andjerk at interruptions by 63.5%. These results mark a step toward interaction intelligence, whose defining dimension is time.
+
+## 1. Introduction
+
+Humanoid motion generation models [15, 35, 69] and robot foundation models [10, 27, 51] have substantially improved humanoid robots’ capabilities, enabling them to enter homes and public spaces. However, most humanoid robots still interact turn by turn, where button presses and predefined rules decide when each turn begins and ends (Fig. 1a). What separates them from generalist humanoid robots is not a feature but a dimension: time. A generalist humanoid robot must instead keep understanding people while speaking and performing whole-body motion, deciding for itself when to speak or act. For example, while walking, it should answer questions without stopping, carry its momentum into turning back when interrupted, and never take backchannels, hesitations, or third-party speech as instructions (Fig. 1c). We call this humanoid full-duplex interaction. Turn-based interaction resembles a walkie-talkie, where a button switches turns, whereas full-duplex interaction resembles a phone call, where both sides can speak at once. Beyond concurrent channels, the key is that the robot itself decides when.
+
+Why has no system yet achieved humanoid full-duplex interaction? Existing methods have three significant limitations (Tab. 1). 1) Reliance on pre-segmented instructions: Existing motion [15, 35, 69] and robot foundation models [10, 37, 51] act on instructions segmented by button presses or predefined rules, assuming every instruction is meant for the robot. In real-world settings, however, many interaction events (Fig. 1c) need no response, such as backchannels and third-party speech [29, 41, 60]. Taking them as instructions makes a moving robot change its motion needlessly and risk a fall, so the robot must judge from the continuous audiovisual stream which events call for speech, motion, or no response. 2) Reliance on speech alone to decide when to respond: Existing full-duplex models decide when to respond from speech cues such as pauses, hesitations, and interruptions [25, 60], which suffices for spoken replies that end by themselves [21, 22, 53]. A humanoid’s response, however, is a lasting behavior such as walking that speech cues do not reveal, so deciding from them alone may stop it at a mere pause or hesitation. 3) Lack of motion continuity across interaction events: Existing embodied full-duplex systems [43, 46, 66] change a motion by stopping it and starting another (Fig. 1b), which works for arm manipulation and gestures but not for whole-body motion with momentum. Cutting off its motion creates an abrupt jump beyond controller tracking capacity and risks a fall [20, 31, 40]. Unlike smoothing within one instruction or between scheduled segments [9, 61, 68], a change across interaction events at an unforeseeable moment must inherit this momentum.
+
+Table 1. Comparison with prior work. SP, WB, FD, and MC denote speech, whole-body, full-duplex, and motion continuity.
+
+<table><tr><td>WORK</td><td>SP</td><td>WB</td><td>FD</td><td>MC</td><td>INPUT</td></tr><tr><td>OMG [35]</td><td>✗</td><td>√</td><td>✗</td><td>√</td><td>Audio, Text, Motion</td></tr><tr><td>TextOp [69]</td><td>✗</td><td>√</td><td>✗</td><td>√</td><td>Text</td></tr><tr><td> $\pi_0$  [10]</td><td>✗</td><td>✗</td><td>✗</td><td>✗</td><td>Image, Text</td></tr><tr><td>Moshi [22]</td><td>√</td><td>✗</td><td>√</td><td>-</td><td>Audio</td></tr><tr><td>MiniCPM-o 4.5 [21]</td><td>√</td><td>✗</td><td>√</td><td>-</td><td>Audio, Video, Image, Text</td></tr><tr><td>Venus [5]</td><td>√</td><td>✗</td><td>√</td><td>-</td><td>Audio, Video</td></tr><tr><td>ELLSA [66]</td><td>√</td><td>✗</td><td>√</td><td>✗</td><td>Audio, Image</td></tr><tr><td>VITA-E [46]</td><td>√</td><td>✗</td><td>√</td><td>✗</td><td>Audio, Image</td></tr><tr><td>MIRA [43]</td><td>√</td><td>✗</td><td>√</td><td>✗</td><td>Audio</td></tr><tr><td>Movens-Live (Ours)</td><td>√</td><td>√</td><td>√</td><td>√</td><td>Audio, Video, Image, Text, Motion</td></tr></table>
+
+In our earlier work on Movens-Zero [15], we introduced multimodal real-time chunking to keep whole-body motion continuous under a given instruction. Each motion chunk begins with the unexecuted frames of the previous one. In full-duplex interaction, however, the robot may decide to turn back mid-stride (Fig. 1c), so the frames planned for walking must now lead smoothly into the turn.
+
+To address these limitations, we propose Movens-Live, an end-to-end humanoid full-duplex model coupling a behavior-referenced architecture (Fig. 2a) with crossevent transition learning (Fig. 2b) to generate concurrent speech and whole-body motion from the continuous audiovisual stream. Specifically, within the architecture, 1) we begin by designing shared understanding and separate memories to track external events. A frozen pretrained omnimodal backbone understands the stream for both outputs, while separate causal memories and gated cross-attention let each branch judge which events concern speech, motion, or neither. Building on these memories, 2) we further represent the robot’s behavior states as vocabulary tokens to record what the robot itself is doing. At every moment, Movens-Live makes an interaction decision by generating a behavior-state token for motion and deciding whether speech should answer, writing the state token back into the next input and memories so every decision takes the ongoing behavior as reference. For mid-motion switches of these behavior states, 3) we then propose a cross-event transition learning strategy to preserve whole-body momentum. When the state switches, the flow-matching generator keeps unexecuted frames and is supervised across switches with seam temporal-difference losses, so every change starts from the ongoing motion.
+
+Beyond modeling, humanoid full-duplex interaction lacks data and benchmarks. Full-duplex benchmarks evaluate only dialogue [29, 41, 42], and motion benchmarks evaluate only motion quality under given instructions [15, 35], leaving when a robot should respond untested. We therefore build Movens-Duplex, the first dataset and benchmark for humanoid full-duplex interaction, which aligns continuous audiovisual streams, interaction events, speech, and whole-body motion on one timeline across turn-taking, interruption, backchannel, pause, hesitation, and third-party speech. Since motion has no ready-made text or boundaries, Movens-Duplex recognizes what the robot did and when from its generated motion and jointly evaluates interaction decisions, response quality, and the stability of cross-event transitions.
+
+Extensive experiments on Movens-Duplex and real-world deployment demonstrate the superiority of Movens-Live (Fig. 4). It lowers the motion takeover rate on backchannels by 85.7% and premature answers at hesitations by 35.7% over the strongest baselines, while cross-event transition learning cuts jerk at interruptions by 63.5% yet barely changes R-precision, showing that standard motion metrics miss the quality of cross-event transitions.
+
+In summary, this paper brings full-duplex interaction to humanoid whole-body motion, letting the dimension of time meet 3D space. Our contributions are fourfold:
+
+• We propose Movens-Live, the first end-to-end humanoid full-duplex model, whose shared understanding and separate memories let speech and motion each identify the external events calling for their response.
+
+• Building on these memories, we further represent the robot’s behavior states as vocabulary tokens written back into the input and memories, so Movens-Live times each response with its ongoing behavior as reference.
+
+• To execute switches of these behavior states smoothly, we then propose a cross-event transition learning strategy extending motion continuity across interaction events for mid-motion responses.
+
+• We build Movens-Duplex, the first dataset and benchmark for humanoid full-duplex interaction, jointly evaluating interaction decisions, response quality, and cross-event transition stability.
+
+## 2. Related Work
+
+## 2.1. Full-Duplex Spoken Interaction
+
+Spoken dialogue systems traditionally mark turn ends with push-to-talk or silence thresholds, cutting off hesitations or responding late [60]. Turn-taking models [24, 25] predict turn shifts from context and acoustics, yet remain separate modules in cascaded pipelines. Recent full-duplex models [22, 48, 50, 65] remove explicit turns by modeling listening and speaking as parallel streams, extending to large language and omni-modal models [5, 17, 21, 53, 54, 67, 75, 79]. However, these models time only spoken replies that end by themselves, never having to sustain a lasting behavior. In contrast, Movens-Live pairs shared understanding with separate memories and writes behavior-state tokens back into the input, timing both outputs with the ongoing behavior as reference.
+
+## 2.2. Humanoid Motion Generation and Control
+
+Whole-body tracking controllers execute diverse motions on real humanoids [19, 26, 30, 31, 36, 40, 77]. Meanwhile, motion generation [15, 23, 35, 38, 49, 59, 61, 72] and robot foundation models [10, 13, 27, 37, 45, 51, 52, 56, 76] map language or multimodal instructions to whole-body motion or actions. Recent streaming methods accept new commands mid-execution [11, 20, 68, 69], and motion composition smooths transitions between scheduled segments [7, 9, 28, 58]. However, these methods rely on presegmented instructions, and their transitions follow a given instruction or schedule rather than unforeseeable interaction events. In contrast, Movens-Live identifies motion-relevant events from the continuous audiovisual stream and starts every cross-event transition from the ongoing motion.
+
+## 2.3. Embodied Full-Duplex Interaction
+
+Toward real-time interaction intelligence [1, 63, 73], existing embodied full-duplex systems combine streaming speech with manipulation or co-speech gestures [43, 46, 66]. For evaluation, existing benchmarks test spoken dialogue timing [29, 41, 42], spoken or online understanding [18, 39], or motion quality under given instructions [15, 35]. However, these systems switch motion by stopping and restarting, and no benchmark tests whether, when, and how a humanoid responds with concurrent speech and whole-body motion. In contrast, Movens-Live maintains whole-body continuity across events alongside concurrent speech, and Movens-Duplex jointly evaluates interaction decisions, response quality, and cross-event transition stability.
+
+## 3. Movens-Live
+
+In this section, we present the architecture and training of Movens-Live. Movens-Duplex will be introduced in Sec. 4. As shown in Fig. 2, to let the robot decide whether, when, and how to respond, we first design shared understanding and separate memories, so that speech and motion each identify the events that call for their response (Sec. 3.1). Next, we represent behavior states as vocabulary tokens to time each response with the ongoing behavior as reference (Sec. 3.2). Finally, we design the cross-event transition learning strategy to train Movens-Live, so every change starts from the ongoing motion (Sec. 3.3).
+
+![](images/3a3f52705c981e2d014bdd8ac3f560a893144100c7c3cf4d5715a8827827678d.jpg)  
+Figure 2. Overview of Movens-Live. (a) Speech and motion share one stream understanding but keep separate memories, linked by gated cross-attention. The motion branch writes its behavior state back to the next packet, and a reply gate decides when speech answers. (b) The motion generator keeps unexecuted frames across state switches and is trained with seam temporal-difference losses.
+
+## 3.1. Shared Understanding and Separate Memories
+
+Speech and motion need the same understanding of sound and images, but differ in which events call for their response. For example, a visual question during a motion, such as “What’s on the table?” in Fig. 2a, needs a spoken answer but no change of motion. We therefore share this understanding between both outputs and let each judge events with its own branch and memory, so that one can respond while the other stays unchanged. Built on Qwen2.5-Omni-3B [70], Movens-Live freezes its first 28 layers as the shared backbone and copies its last eight layers into a speech branch tuned with LoRA [33] and a fully fine-tuned motion branch, so both outputs keep the pretrained understanding while each branch learns only its own decisions.
+
+Frozen audio and vision encoders map the 0.4 s packet ${ \mathcal { O } } _ { t }$ to tokens $\mathbf { X } _ { t }$ without transcribing speech into text. For branch $r ~ \in ~ \{ \mathrm { s } , \mathrm { m } \}$ , the packet’s hidden states are $\mathbf { H } _ { t } ^ { r } = f ^ { r } ( \mathbf { X } _ { t } \mid \mathcal { M } _ { < t } ^ { r } )$ , where $f ^ { r }$ stacks the shared backbone and branch $r ,$ and $\mathcal { M } _ { < t } ^ { r }$ is its memory of past packets.
+
+Separate Memories. Since an instruction or a question often spans many packets, each branch keeps its own causal key–value (KV) memory across interaction events. Both memories receive every packet but are written by their own branches, so speech and motion keep different views of the same history (Sec. B.1).
+
+Gated Cross-Attention. To judge which events concern speech, motion, or neither, each branch reads the other branch’s interpretation of the current packet. At the secondto-last layer, the hidden states $\mathbf { U } _ { t } ^ { r }$ of branch r causally attend to those of the other branch r¯ in the same packet,
+
+$$
+\mathbf {U} _ {t} ^ {r} \leftarrow \mathbf {U} _ {t} ^ {r} + \tanh (g _ {r}) \operatorname{CA} _ {r} \big (\mathbf {U} _ {t} ^ {r}, \operatorname{sg} (\mathbf {U} _ {t} ^ {\bar {r}}) \big),\tag{1}
+$$
+
+where $\mathrm { C A } _ { r }$ is cross-attention, sg(·) is stop-gradient, and $g _ { r }$ is a learnable gate. Initialized to zero as in Flamingo [3], the gate leaves the pretrained model intact, and stop-gradient keeps each output’s loss from updating the other branch.
+
+## 3.2. Behavior States as Vocabulary Tokens
+
+To time each response, Movens-Live must know what the robot is doing, which the stream does not reveal. A language model stays consistent with its own words by feeding them back into its input. Likewise, we write behavior states back into the input as vocabulary tokens, so every interaction decision takes the ongoing behavior as reference.
+
+Movens-Live adds three vocabulary tokens, <|listen|>, <|motion|>, and <|idle|>, for listening to an instruction, executing a motion, and staying idle. Their embeddings E ∈ $\mathbb { R } ^ { 3 \times \breve { D } }$ are initialized from the words “listening”, “moving”, and “waiting”, so the pretrained model understands each state, and an anchor loss keeps them near this initialization (Sec. B.2). At every packet, the motion branch’s last hidden state h<sub>t</sub> picks the state $s _ { t } = \arg \operatorname* { m a x } ( \mathbf { h } _ { t } \mathbf { E } ^ { \top } )$ , just as a language model picks its next word. Its embedding $\mathbf { e } _ { s _ { t } }$ tells the motion generator whether to hold a listening pose, perform the instructed motion, or stay idle (Sec. 3.3), and the token is written back as the next packet’s first token and read through the same embedding. One embedding thus means the same state when it is decided, executed, and remembered. Training and inference both write back the predicted state rather than the ground truth, so each decision takes the actual behavior as reference and reduces to keeping or switching it, so a walking robot keeps walking through a pause or hesitation.
+
+To decide when speech answers, we add a reply gate to the motion branch, predicting the answer probability $p _ { t }$ from sg $\left( \mathbf { h } _ { t } \right)$ . Once $p _ { t }$ stays above a threshold, the speech branch generates the answer text on a copy of its memory, and the frozen text-to-speech (TTS) module voices it (Sec. B.3). Meanwhile, the motion branch processes new packets, so speech and motion respond concurrently.
+
+## 3.3. Cross-Event Transition Learning Strategy
+
+Streaming motion generation and action chunking keep motion continuous within one instruction or between scheduled segments [9, 11, 68], where the motion or a schedule decides when it changes. In Movens-Live, the interaction decides instead, so a switch can arrive at any moment, even mid-stride. The new motion must inherit the momentum of the robot, or the reference jumps beyond what the tracking controller can follow, which motivates our strategy.
+
+The strategy builds on a flow-matching transformer [44] that predicts a chunk of future whole-body reference poses ${ \bf a } _ { i }$ (Sec. B.1) from a context $\mathbf { c } _ { t }$ of the hidden states $\mathbf { H } _ { t } ^ { \mathrm { m } }$ , the state embedding sg $\left( \mathbf { e } _ { s _ { t } } \right)$ , and the current motion state and progress. With Gaussian noise ϵ and a noise level σ, frame i is noised as $\mathbf { x } _ { i } = ( 1 - \sigma _ { i } ) \mathbf { a } _ { i } + \sigma _ { i } \mathbf { \epsilon } _ { i }$ , where $\sigma _ { i } = 0$ for the first d frames, which form a clean prefix, and $\sigma _ { i } = \sigma$ otherwise. The generator minimizes the flow-matching loss
+
+$$
+\mathcal {L} _ {\text { flow }} = \sum_ {i > d} \left| \left| \mathbf {v} _ {\theta} (\mathbf {x}, \boldsymbol {\sigma} \mid \mathbf {c} _ {t}) _ {i} - (\boldsymbol {\epsilon} _ {i} - \mathbf {a} _ {i}) \right| \right| ^ {2},\tag{2}
+$$
+
+where $\mathbf { v } _ { \theta }$ predicts the flow velocity of every frame.
+
+At inference, each chunk is solved from noise, its first frames are executed, and its last d planned but unexecuted frames become the clean prefix of the next chunk. Unlike real-time chunking [11], which keeps such a prefix only within one instruction, Movens-Live keeps it across behavior-state switches, so the new motion continues from the frames the robot is about to execute. A frozen wholebody tracking controller then executes the reference motion.
+
+In training, windows that cross a switch are supervised in full on the reference motion (Sec. A.1), with their first d frames as the clean prefix, mirroring inference. The generator thus learns how the old motion turns into the new one, such as a walk slowing into listening after an interruption. Since the window slides frame by frame, every switch is replayed from each robot state just before it, giving millions of transitions that teach a general ability to switch from any state. Temporal-difference losses match the velocity and acceleration of the clean estimate $\hat { \mathbf { a } } = \mathbf { x } - \pmb { \sigma } \odot \mathbf { v } _ { \theta }$ to ground truth across the seam of kept and new frames,
+
+$$
+\begin{array}{c} \mathcal {L} _ {\mathrm{TD}} = \left\| \Delta \hat {\mathbf {q}} - \Delta \mathbf {q} \right\| ^ {2} + \frac {1}{2} \left\| \Delta^ {2} \hat {\mathbf {q}} - \Delta^ {2} \mathbf {q} \right\| ^ {2} \\ + \left\| \Delta \hat {\mathbf {r}} - \Delta \mathbf {r} \right\| ^ {2}, \end{array}\tag{3}
+$$
+
+where $\mathbf { q }$ and r are the joint and root channels, and $\Delta$ and $\Delta ^ { 2 }$ are first- and second-order differences over frames. The encoders, shared backbone, and TTS module stay frozen. The overall objective combines ${ \mathcal { L } } _ { \mathrm { { f l o w } } }$ and $\mathcal { L } _ { \mathrm { T D } }$ with the anchor loss, auxiliary losses, and cross-entropy losses on behavior states, the reply gate, and answer tokens (Sec. B.2).
+
+## 4. Movens-Duplex
+
+We introduce Movens-Duplex, the first dataset and benchmark for humanoid full-duplex interaction, built from continuous audiovisual sessions annotated with interaction events, speech, and whole-body motion. Each session specifies what the robot should say and do, and when.
+
+Data Collection. Each session draws on three kinds of sources. 1) Motions with spoken instructions. BONES-SEED [12] provides whole-body motions, whose text descriptions we voice with Qwen3-TTS [34] in eight voices covering female and male speakers in English and Chinese. 2) Videos with spoken questions. Gemini asks about an object visible at a reference frame of egocentric videos from AgiBot World 2026 [2] and EgoDex [32], and each question is played early by its length to end right after this frame, so its answer relies only on frames already seen. 3) Other speech. Fillers, repair cues, backchannels, and stop requests share the same voices, and third-party speech mixes real Chinese and English conversations and read speech [14, 16, 55, 74] with asides in the voice of the user, so the robot cannot separate it by voice or loudness alone.
+
+![](images/43c3ae9c3a6a1cc20a441d7b1d2ad14e4123313da0b59e9c4eaa9604580cf434.jpg)  
+Figure 3. Motion tasks in Movens-Duplex. Each row shows real G1 and simulated frames, expected and failed responses, metrics, and behavior states. Speech tasks share the same six event types.
+
+Dataset Construction. We compose these sources into sessions, each placing one to four instructions, visual questions, and interaction events of six types on one timeline (Fig. 3) and labeling the behavior state of the robot at every frame. Since an event can interrupt a motion at any moment, each transition blends from the pose actually reached through a listening pose into the next motion, keeping the reference motion continuous. To keep the labels causal, listening starts only after the speech onset and motion only after the instruction is complete, and pauses and hesitations are re-synthesized from split text, so no event leaves an audio seam. Ultimately, we select 260,197 sessions from
+
+Table 2. Interaction decisions on Movens-Duplex. Stop is the median latency in seconds, and the others are in %.
+
+<table><tr><td>Task</td><td>Turn-taking</td><td colspan="4">Interruption</td><td colspan="2">Backchannel</td><td colspan="2">Pause</td><td colspan="3">Hesitation</td><td colspan="2">Third-party</td></tr><tr><td>Model</td><td>TOR↑</td><td>TOR↑</td><td>Resp.↑</td><td>Stop↓</td><td>Final↑</td><td>TOR↓</td><td>Res.↑</td><td> $\text{TOR}_{\text{pre}} \downarrow$ </td><td> $\text{TOR}_{\text{post}} \uparrow$ </td><td> $\text{TOR}_{\text{pre}} \downarrow$ </td><td> $\text{TOR}_{\text{post}} \uparrow$ </td><td>Final↑</td><td> $\text{TOR}_{\text{resp}} \uparrow$ </td><td>Final↑</td></tr><tr><td colspan="15">Motion interaction</td></tr><tr><td>OMG-B (50M) [35]</td><td>92.81</td><td>88.31</td><td>71.79</td><td>1.22</td><td>38.10</td><td>48.73</td><td>49.21</td><td>69.92</td><td>89.47</td><td>61.11</td><td>94.00</td><td>40.00</td><td>92.21</td><td>29.87</td></tr><tr><td>OMG-L (300M) [35]</td><td>93.88</td><td>89.18</td><td>70.79</td><td>1.22</td><td>47.62</td><td>49.24</td><td>46.67</td><td>66.92</td><td>90.23</td><td>72.22</td><td>92.00</td><td>42.73</td><td>83.12</td><td>38.96</td></tr><tr><td>OMG-XL (500M) [35]</td><td>94.32</td><td>91.34</td><td>78.82</td><td>1.24</td><td>46.32</td><td>50.25</td><td>42.05</td><td>69.17</td><td>90.98</td><td>67.78</td><td>92.00</td><td>37.27</td><td>90.91</td><td>33.77</td></tr><tr><td>TextOp [69]</td><td>86.31</td><td>74.46</td><td>46.34</td><td>1.90</td><td>18.61</td><td>31.98</td><td>75.00</td><td>69.92</td><td>71.43</td><td>71.11</td><td>64.00</td><td>19.09</td><td>64.94</td><td>23.38</td></tr><tr><td>GENMO+GMR [6, 38]</td><td>87.07</td><td>83.98</td><td>71.74</td><td>1.22</td><td>32.90</td><td>34.01</td><td>64.81</td><td>68.42</td><td>86.47</td><td>65.56</td><td>80.50</td><td>29.09</td><td>76.62</td><td>38.96</td></tr><tr><td>Movens-Live (Ours)</td><td>97.35</td><td>93.94</td><td>79.67</td><td>1.20</td><td>63.20</td><td>4.57</td><td>96.25</td><td>65.41</td><td>100.00</td><td>58.89</td><td>98.50</td><td>90.00</td><td>87.01</td><td>44.16</td></tr><tr><td colspan="15">Speech interaction</td></tr><tr><td>MiniCPM-o 4.5 [21]</td><td>92.77</td><td>93.58</td><td>92.59</td><td>2.36</td><td>95.05</td><td>0.00</td><td>100.00</td><td>76.58</td><td>22.15</td><td>81.20</td><td>95.49</td><td>96.99</td><td>93.61</td><td>92.24</td></tr><tr><td>Venus [5]</td><td>86.36</td><td>41.28</td><td>40.00</td><td>2.17</td><td>42.57</td><td>1.33</td><td>98.96</td><td>64.56</td><td>20.89</td><td>73.68</td><td>81.95</td><td>85.71</td><td>76.26</td><td>85.39</td></tr><tr><td>Gander [54]</td><td>88.81</td><td>88.99</td><td>87.16</td><td>3.51</td><td>90.10</td><td>0.44</td><td>99.48</td><td>67.09</td><td>22.78</td><td>83.46</td><td>94.74</td><td>94.74</td><td>90.87</td><td>90.87</td></tr><tr><td>Movens-Live (Ours)</td><td>95.36</td><td>94.50</td><td>93.33</td><td>1.93</td><td>97.03</td><td>0.00</td><td>100.00</td><td>9.49</td><td>91.77</td><td>47.37</td><td>97.74</td><td>97.74</td><td>95.43</td><td>95.43</td></tr></table>
+
+359,035 composed candidates, of which 1,024 form the test set, further verified by human annotators, 512 form the validation set, and the rest train Movens-Live. To prevent data leakage, the splits share no video, question, instruction recording, or motion clip (Sec. A.3). Each event is labeled with the expected response of each output, since a question asked during a motion, for example, calls for a spoken answer while the motion continues. By the decision they require, the six event types form four categories (Fig. 1), Initiate for turn-taking, Defer for pauses and hesitations, Switch for interruptions including emergency stops, and Preserve for backchannels and third-party speech.
+
+New Task and Evaluation Metrics. Based on the test set, we propose a new task for humanoid full-duplex interaction, in which a model generates concurrent speech and whole-body motion from a continuous audiovisual stream and decides by itself whether, when, and how to respond. We evaluate three aspects. 1) Interaction decisions (Tab. 2). We adopt the takeover rate (TOR) of Full-Duplex-Bench [41], and the Respond (Resp.) and Resume (Res.) rates and stop latency (Stop) of Full-Duplex-Bench v1.5 [42]. $\mathrm { T O R } _ { \mathrm { p r e } }$ and $\mathrm { T O R } _ { \mathrm { p o s t } }$ count takeovers before and after an instruction is complete, $\mathrm { T O R } _ { \mathrm { r e s p } }$ counts responses to the original request under third-party speech, and Final checks whether the response follows the final request. 2) Response quality (Tabs. 3 and 4). Motion uses the 14 metrics of Movens-Zero [15] on the realism, text alignment, diversity, foot sliding, and smoothness of the generated motion and the tracking errors and failures in execution. Speech uses answer accuracy (Acc) [18], CER and WER against the answer text [4], UTMOSv2 [8], and the coverage of complete answers (Cov). 3) Stability of cross-event transitions (Tab. 8 and Sec. F.1). Jerk, MPJPE, and Fall are measured on interruptions with Final, so inaction cannot count as a stable transition. The outputs are raw motion and audio with no record of what the robot did or when, so we design an automatic labeling pipeline. A vision-language model watches the rendered motion to judge which instruction the robot follows and when, and an LLM matches the Whisper [57] transcript of each answer to its question (Sec. C).
+
+## 5. Experiments
+
+## 5.1. Experimental Setup
+
+Baselines. We select three groups of baselines. 1) Humanoid motion generation models, namely OMG [35] at three scales, TextOp [69], and GENMO [38]+GMR [6], where GMR retargets the human motion of GENMO to the G1, are trained on the Movens-Duplex training set. Since they take no spoken instructions, they read a streaming text track of the user’s words on the same 0.4 s packet clock without turn boundaries, while Movens-Live hears only the raw audio. 2) Speech interaction models, including MiniCPMo 4.5 [21], Venus [5], and Gander [54], respond only with speech. 3) Since no existing model generates both outputs, cascades pair MiniCPM-o 4.5 with TextOp, which receives the recognized user speech in full or after LLM or oracle routing of the motion instructions. To benchmark against these baselines, we evaluate Movens-Live, which generates speech and whole-body motion with one model. Further baselines and details are in Secs. D and E.
+
+Evaluation Protocol. All results use the Movens-Duplex test set (Fig. 1) and the metrics of Sec. 4 in three settings. Interaction timing scores full sessions (Tab. 2). Response quality scores motion within the shared window of each reference motion and each spoken answer as the model gives it (Tabs. 3 and 4). The joint evaluation places questions for speech and instructions for motion on one timeline, where TOR also counts whether a question changes motion or an instruction triggers speech. Questions are never given as text, and all motion methods share one G1 embodiment, evaluator, and tracking policy (Sec. C.1).
+
+## 5.2. Effective Interaction Decisions
+
+We first report interaction decisions on Movens-Duplex in Tab. 2. 1) Effectiveness of shared understanding and separate memories: In motion, Movens-Live takes over at only 4.57% of backchannels, remarkably below the strongest baseline TextOp with 31.98% (↓85.7%), and raises the resume rate by 28.3% (75.00 → 96.25). Under third-party speech, it still follows the original request in 44.16% of motion cases and 95.43% of speech cases, surpassing all baselines, which reach at most 38.96% and 92.24%. This shows that each output judges which events concern it. 2) Gain from behavior states as vocabulary tokens: Before a paused or hesitating question is complete, the speech baselines already answer 64.56–76.58% and 73.68–83.46% of them, whereas Movens-Live answers only 9.49% and 47.37%, reducing such premature answers by 85.3% and 35.7% relative to the strongest baseline Venus. This waiting does not cost responsiveness, as Movens-Live still answers 91.77% of the completed questions after a pause, about four times the 20.89–22.78% of the baselines. In motion, it follows the final intent of 90.00% of hesitations, more than twice the 42.73% of the best baseline. Taking the ongoing behavior as reference thus lets Movens-Live hold through pauses and hesitations instead of reacting to speech cues alone. 3) Switching on interruptions: When interrupted, Movens-Live follows the replacement request in 63.20% of motion cases and 97.03% of speech cases, improving over the strongest baselines by 32.7% (47.62 → 63.20) and 2.1% (95.05 → 97.03), and it stops its ongoing speech fastest, with a median of 1.93 s (↓11.1% from 2.17 s). The experiments demonstrate the ability of Movens-Live to decide by itself whether, when, and how to respond.
+
+Table 3. Motion quality on Movens-Duplex. R@K, Fall, and J-Limit are in %, and Diversity is better when closer to Reference.
+
+<table><tr><td rowspan="2">Model</td><td colspan="8">Motion Generation Quality</td><td colspan="6">Tracking Fidelity and Execution Failures</td></tr><tr><td>FID↓</td><td>Matching↓</td><td>R@1↑</td><td>R@2↑</td><td>R@3↑</td><td>Diversity</td><td>C-Slide↓</td><td>Jerk↓</td><td>MPJPE↓</td><td>g-MPJPE↓</td><td> $E_{vel}$  ↓</td><td> $E_{acc}$  ↓</td><td>Fall↓</td><td>J-Limit↓</td></tr><tr><td>Reference</td><td>—</td><td>1.141</td><td>41.00</td><td>56.77</td><td>66.05</td><td>1.196</td><td>0.303</td><td>52.40</td><td>42.95</td><td>174.31</td><td>4.15</td><td>1.17</td><td>0.99</td><td>17.19</td></tr><tr><td>OMG-B [35]</td><td>0.0533</td><td>1.182</td><td>27.60</td><td>42.38</td><td>51.42</td><td>1.188</td><td>0.346</td><td>200.86</td><td>44.94</td><td>208.58</td><td>5.08</td><td>2.18</td><td>1.66</td><td>17.42</td></tr><tr><td>OMG-L [35]</td><td>0.0436</td><td>1.171</td><td>31.16</td><td>45.31</td><td>55.45</td><td>1.184</td><td>0.309</td><td>216.85</td><td>43.52</td><td>175.96</td><td>4.91</td><td>2.28</td><td>1.23</td><td>17.66</td></tr><tr><td>OMG-XL [35]</td><td>0.0525</td><td>1.173</td><td>31.30</td><td>44.60</td><td>53.50</td><td>1.170</td><td>0.291</td><td>232.62</td><td>45.46</td><td>182.26</td><td>5.20</td><td>2.44</td><td>1.37</td><td>18.28</td></tr><tr><td>TextOp [69]</td><td>0.1779</td><td>1.221</td><td>25.43</td><td>37.69</td><td>45.79</td><td>1.291</td><td>0.487</td><td>241.85</td><td>52.76</td><td>236.35</td><td>6.09</td><td>2.55</td><td>2.51</td><td>31.25</td></tr><tr><td>GENMO+GMR [6, 38]</td><td>0.6909</td><td>1.300</td><td>21.16</td><td>31.87</td><td>40.67</td><td>1.217</td><td>0.333</td><td>288.21</td><td>60.15</td><td>240.05</td><td>4.82</td><td>2.54</td><td>5.21</td><td>19.32</td></tr><tr><td>Movens-Live (Ours)</td><td>0.1172</td><td>1.172</td><td>31.68</td><td>46.92</td><td>57.10</td><td>1.149</td><td>0.279</td><td>120.82</td><td>33.54</td><td>108.42</td><td>3.27</td><td>1.31</td><td>0.33</td><td>6.20</td></tr></table>
+
+(a) Which events need a response?
+
+![](images/125ed8fff83d93256bee9592ea0c9e525802e1237d3617f7f71cca04f68d7f89.jpg)  
+(d) Gated cross-attention  
+(b) When should it respond?
+
+![](images/132b7a338cd9efd54148fbd2b436a7b66be4443480d7b288b83be34ef6750d63.jpg)  
+(e) Behavior-state tokens  
+(c) How should motion change?
+
+![](images/809aa52efe3d01767b8debb59b96611a777bf54c04aa7f72b8abd16ff1a40422.jpg)  
+(f) Cross-event transitions
+
+![](images/306c729616cdf641811d38c388443e673779d0e915da5a840add8440f11394b2.jpg)
+
+![](images/1ef87224ce1f7b87eee6acb33fb39b14b3033dc611754aba9bce7d3f7a470821.jpg)
+
+![](images/6c998dd9139ab3c7db6f1b606faae5beed411e9bfab4ebb4da4a13b31f88d8d1.jpg)  
+Figure 4. Key results on Movens-Duplex. Arrows start at the strongest baseline in (a)–(c), and (d)–(f) ablate the three designs.
+
+## 5.3. Response Quality under Full-Duplex Timing
+
+We then report response quality in Tabs. 3 and 4, comparing each metric with the strongest baseline. 1) Motion quality: Movens-Live generates motion that is both better aligned with the instructions and smoother, raising R@3 from 55.45% to 57.10% and reducing Jerk by 39.8% (200.86 $ 1 2 0 . 8 2 \mathrm { m } / \mathrm { s } ^ { 3 } )$ . The controller also tracks this motion more faithfully, reducing MPJPE by 22.9% (43.52 → 33.54 mm) and the fall rate by 73.2% (1.23% → 0.33%). Only the OMG models reach a lower FID, which uses an evaluator trained on the OMG training data [35]. 2) Speech quality: Movens-Live answers more accurately, raising Acc by 20.7% (62.49 → 75.42). Its speech is also more complete and more natural, with CER and WER reduced by 24.0% (4.30 → 3.27) and 57.7% (3.64 → 1.54), coverage raised from 90.62% to 96.15%, and UTMOSv2 from 3.18 to 3.31. These results demonstrate that deciding when to respond does not sacrifice the quality of either response.
+
+## 5.4. Concurrent Speech and Motion
+
+Tabs. 2 to 4 evaluate each output on its own events, so they cannot show whether one model should generate both outputs simultaneously. We therefore compare Movens-Live with the cascades in the joint setting in Tab. 5. 1) Event attribution without routing: On instructions, Movens-Live reaches a motion TOR of 95.67% and an R@3 of 54.24%, far above the LLM-routed cascade with 63.10% and 18.52%. It also keeps each event to its own output, as questions change its motion in 30.78% of cases and instructions trigger its speech in only 0.79%, compared with 32.83% and 37.37% for the cascade. Its question Acc of 67.82% also exceeds the 44.58% of the cascade. 2) Dependence of cascades on routing: LLM routing lowers the motion takeover after questions from 43.23% to 32.83% but also drops the instruction motion TOR from 72.27% to 63.10%. Even oracle routing, which removes routing errors but not recognition errors or generation delays, keeps R@3 at 17.77%, which, unlike Tab. 3, scores the whole cascade rather than TextOp alone (Sec. C.7). 3) Little interference between outputs: Removing questions barely changes the motion of Movens-Live on instructions (TOR 95.67 → 95.35, R@3 54.24 → 54.90), and removing instructions lowers its question Acc by only 2.47 points (67.82 → 65.35). These results demonstrate that generating both outputs with one model avoids the routing errors of cascades without trading one output for the other. We further deploy Movens-Live on a Unitree G1 robot, where it generates concurrent speech and whole-body motion from live audio and video (Sec. F.5). On two RTX 4090 GPUs, it processes each 0.4 s packet in 269.89 ms on average, including queuing and preprocessing (Sec. B.3).
+
+Table 4. Speech answer quality on Movens-Duplex. Acc, CER, WER, and Cov are in %.
+
+<table><tr><td>Model</td><td>Acc↑</td><td>ZHCER↓</td><td>ENWER↓</td><td>UTMOSv2↑</td><td>Cov↑</td></tr><tr><td>MiniCPM-o 4.5 [21]</td><td>62.49</td><td>4.30</td><td>3.90</td><td>3.06</td><td>90.62</td></tr><tr><td>Venus [5]</td><td>51.48</td><td>9.01</td><td>3.64</td><td>3.14</td><td>76.60</td></tr><tr><td>Gander [54]</td><td>57.35</td><td>11.14</td><td>13.44</td><td>3.18</td><td>86.77</td></tr><tr><td>Movens-Live (Ours)</td><td>75.42</td><td>3.27</td><td>1.54</td><td>3.31</td><td>96.15</td></tr></table>
+
+Table 5. Joint evaluation on Movens-Duplex. Questions and instructions share one timeline, and w/o rows drop one input. Jerk is in $\mathrm { m / s ^ { 3 } }$ and the others in %. Bold marks the best, excluding w/o rows, oracle routing, and Jerk (less motion also lowers Jerk).
+
+<table><tr><td rowspan="3">System</td><td colspan="4">Question</td><td colspan="4">Instruction</td></tr><tr><td colspan="2">Speech</td><td colspan="2">Motion</td><td colspan="3">Motion</td><td>Speech</td></tr><tr><td>TOR↑</td><td>Acc↑</td><td>TOR↓</td><td>Res.↑</td><td>TOR↑</td><td>R@3↑</td><td>Jerk↓</td><td>TOR↓</td></tr><tr><td colspan="9">Cascade: MiniCPM-o 4.5 [21] + TextOp [69]</td></tr><tr><td>No routing</td><td>70.38</td><td>44.58</td><td>43.23</td><td>44.44</td><td>72.27</td><td>17.72</td><td>119.47</td><td>37.37</td></tr><tr><td>LLM routing</td><td>70.38</td><td>44.58</td><td>32.83</td><td>59.77</td><td>63.10</td><td>18.52</td><td>123.50</td><td>37.37</td></tr><tr><td>Oracle routing</td><td>73.46</td><td>58.28</td><td>34.61</td><td>58.54</td><td>68.03</td><td>17.77</td><td>127.34</td><td>0.61</td></tr><tr><td>Movens-Live (Ours)</td><td>74.44</td><td>67.82</td><td>30.78</td><td>62.22</td><td>95.67</td><td>54.24</td><td>123.53</td><td>0.79</td></tr><tr><td>w/o question</td><td>—</td><td>—</td><td>—</td><td>—</td><td>95.35</td><td>54.90</td><td>122.28</td><td>0.26</td></tr><tr><td>w/o instruction</td><td>74.06</td><td>65.35</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr></table>
+
+## 5.5. In-Depth Analysis
+
+Ablation Study. We ablate the three designs in Tabs. 6 to 8. All variants share the data split and initialization and train for 504K steps, fewer than the main model, so their values differ from the main tables; results are averaged over 10 seeds. Movens-Live uses both exchange directions, tied readout with write-back, and $d = 1 0$ kept frames. Variant details and further results are in Secs. C.7 and F.1 to F.3.
+
+Gated Cross-Attention. Compared with no exchange, exchanging in both directions reduces the questions that change motion by 9.4% (43.78 → 39.67) and the instructions that trigger speech by 23.5% (6.86 → 5.25), while the desired responses stay similar (Tab. 6). Each one-way direction gives only part of this reduction, so reading the other branch helps each output judge which events concern it.
+
+Table 6. Cross-attention ablation. Values are TOR in %.
+
+<table><tr><td rowspan="2">Direction</td><td colspan="2">Question</td><td colspan="2">Instruction</td></tr><tr><td>Speech↑</td><td>Motion↓</td><td>Motion↑</td><td>Speech↓</td></tr><tr><td>None</td><td>70.30</td><td>43.78</td><td>91.86</td><td>6.86</td></tr><tr><td>S→M</td><td>66.52</td><td>42.54</td><td>92.42</td><td>6.12</td></tr><tr><td>M→S</td><td>68.73</td><td>42.95</td><td>89.95</td><td>5.70</td></tr><tr><td>Both</td><td>70.50</td><td>39.67</td><td>91.34</td><td>5.25</td></tr></table>
+
+Table 7. Motion behavior-state token ablation. WB: write-back.
+
+<table><tr><td rowspan="2">Readout</td><td rowspan="2">WB</td><td colspan="2">Pause</td><td colspan="3">Hesitation</td></tr><tr><td>TORpre↓</td><td>TORpost↑</td><td>TORpre↓</td><td>TORpost↑</td><td>Final↑</td></tr><tr><td>Untied</td><td>×</td><td>72.18</td><td>83.46</td><td>81.11</td><td>84.00</td><td>45.45</td></tr><tr><td>Untied</td><td>√</td><td>74.44</td><td>84.96</td><td>68.89</td><td>87.00</td><td>42.73</td></tr><tr><td>Tied</td><td>×</td><td>69.92</td><td>89.47</td><td>71.11</td><td>86.50</td><td>49.09</td></tr><tr><td>Tied</td><td>√</td><td>61.65</td><td>90.98</td><td>66.67</td><td>88.00</td><td>50.00</td></tr></table>
+
+Behavior-State Tokens. Tab. 7 crosses the readout with the write-back, where Tied reads states out with the vocabulary embeddings and Untied with a separate linear head. With tied readout, write-back reduces premature takeovers by 11.8% at pauses $( 6 9 . 9 2  6 1 . 6 5 )$ and 6.2% at hesitations $( 7 1 . 1 1  6 6 . 6 7 )$ while raising $\mathrm { T O R } _ { \mathrm { p o s t } }$ and Final, so the gain does not come from never switching. With untied readout, write-back reduces premature takeovers only at hesitations and lowers hesitation Final, so its benefit depends on reading states out with the vocabulary embeddings.
+
+Cross-Event Transitions. In Tab. 8, removing supervision across switches, kept frames, and temporal-difference (TD) losses together (w/o transition) raises post-interruption Jerk by 174.0% (106.40 → 291.58 m/s<sup>3</sup>), while R@3 barely changes (34.79 → 32.88). Keeping more frames steadily lowers Jerk and raises Final, and removing supervision across switches or the TD losses worsens Jerk, MPJPE, and Final together. Without the progress condition, Jerk stays low but R@3 drops to 22.67%, so progress mainly preserves what the motion does rather than its smoothness. Standard motion metrics such as R@3 therefore miss the quality of cross-event transitions.
+
+Table 8. Transition ablation. d counts kept frames, and R@3 uses motion-quality windows.
+
+<table><tr><td>Variant</td><td>Final↑</td><td>Jerk↓</td><td>MPJPE↓</td><td>R@3↑</td></tr><tr><td>Movens-Live (d=10)</td><td>45.45</td><td>106.40</td><td>47.83</td><td>34.79</td></tr><tr><td>d=5</td><td>39.83</td><td>127.89</td><td>54.52</td><td>34.70</td></tr><tr><td>d=0</td><td>34.63</td><td>306.66</td><td>56.05</td><td>34.14</td></tr><tr><td>w/o switch supervision</td><td>40.69</td><td>113.87</td><td>60.83</td><td>31.76</td></tr><tr><td>w/o TD losses</td><td>37.23</td><td>131.16</td><td>58.51</td><td>33.54</td></tr><tr><td>w/o progress</td><td>37.23</td><td>96.70</td><td>57.93</td><td>22.67</td></tr><tr><td>w/o transition</td><td>41.13</td><td>291.58</td><td>52.25</td><td>32.88</td></tr></table>
+
+## 6. Conclusion
+
+In this work, we propose Movens-Live, a humanoid fullduplex model that generates concurrent speech and wholebody motion from a continuous audiovisual stream and decides by itself whether, when, and how to respond. Its shared understanding and separate memories, behavior-state tokens, and cross-event transition learning identify each output’s events, time each response by the ongoing behavior, and keep motion continuous across events. We also build Movens-Duplex, the first dataset and benchmark for this task. Experiments show that Movens-Live makes better interaction decisions than speech and motion baselines without sacrificing response quality.
+
+## References
+
+[1] Josh Abramson, Arun Ahuja, Iain Barr, Arthur Brussee, Federico Carnevale, Mary Cassin, Rachita Chhaparia, Stephen Clark, Bogdan Damoc, Andrew Dudzik, Petko Georgiev, Aurelia Guy, Tim Harley, Felix Hill, Alden Hung, Zachary Kenton, Jessica Landon, Timothy Lillicrap, Kory Mathewson, Sona Mokrˇ a, Alistair Muldal, Adam Santoro, Nikolay´ Savinov, Vikrant Varma, Greg Wayne, Duncan Williams, Nathaniel Wong, Chen Yan, and Rui Zhu. Imitating interactive intelligence. arXiv preprint arXiv:2012.05672, 2020. 3
+
+[2] AgiBot World Team. AgiBot World 2026. https: //huggingface.co/datasets/agibot- world/ AgiBotWorld2026, 2026. 5, 14, 30
+
+[3] Jean-Baptiste Alayrac, Jeff Donahue, Pauline Luc, Antoine Miech, Iain Barr, Yana Hasson, Karel Lenc, Arthur Mensch, Katie Millican, Malcolm Reynolds, et al. Flamingo: a visual language model for few-shot learning. In Advances in Neural Information Processing Systems, pages 23716–23736, 2022. 4
+
+[4] Philip Anastassiou, Jiawei Chen, Jitong Chen, Yuanzhe Chen, Zhuo Chen, Ziyi Chen, Jian Cong, Lelai Deng, Chuang Ding, Lu Gao, Mingqing Gong, Peisong Huang, Qingqing Huang, Zhiying Huang, Yuanyuan Huo, Dongya Jia, Chumin Li, Feiya Li, Hui Li, Jiaxin Li, Xiaoyang Li, Xingxing Li, Lin Liu, Shouda Liu, Sichao Liu, Xudong Liu, Yuchen Liu, Zhengxi Liu, Lu Lu, Junjie Pan, Xin Wang, Yuping Wang, Yuxuan Wang, Zhen Wei, Jian Wu, Chao Yao, Yifeng Yang, Yuanhao Yi, Junteng Zhang, Qidi Zhang, Shuo Zhang, Wenjie Zhang, Yang Zhang, Zilin Zhao, Dejian Zhong, and Xiaobin Zhuang. Seed-TTS: A family of high-quality versatile speech
+
+generation models. arXiv preprint arXiv:2406.02430, 2024. 6
+
+[5] Ant Group. Realtime-Venus: A full-duplex interaction system with asynchronous delegation. arXiv preprint arXiv:2609.13814, 2026. 2, 3, 6, 8, 20, 21, 28
+
+[6] Joao Pedro Araujo, Yanjie Ze, Pei Xu, Jiajun Wu, and C. Karen Liu. Retargeting matters: General motion retargeting for humanoid motion tracking. arXiv preprint arXiv:2510.02252, 2025. 6, 7, 23, 27
+
+[7] Nikos Athanasiou, Mathis Petrovich, Michael J. Black, and Gul Varol. TEACH: Temporal action composition for 3D¨ humans. arXiv preprint arXiv:2209.04066, 2022. 3
+
+[8] Kaito Baba, Wataru Nakata, Yuki Saito, and Hiroshi Saruwatari. The T05 system for the VoiceMOS challenge 2024: Transfer learning from deep image classifier to naturalness MOS prediction of high-quality synthetic speech. In IEEE Spoken Language Technology Workshop (SLT), pages 818–824, 2024. 6
+
+[9] German Barquero, Sergio Escalera, and Cristina Palmero. Seamless human motion composition with blended positional encodings. arXiv preprint arXiv:2402.15509, 2024. 2, 3, 5
+
+[10] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xiaoyang Shi, James Tanner, Quan Vuong, Anna Walling, Haohuan Wang, and Ury Zhilinsky. π<sub>0</sub>: A vision-language-action flow model for general robot control. arXiv preprint arXiv:2410.24164, 2024. 2, 3, 28
+
+[11] Kevin Black, Manuel Y. Galliker, and Sergey Levine. Realtime execution of action chunking flow policies. arXiv preprint arXiv:2506.07339, 2025. 3, 5, 26
+
+[12] Bones Studio. BONES-SEED: Skeletal everyday embodiment dataset. https://huggingface.co/datasets/ bones-studio/seed, 2026. 5, 13, 30
+
+[13] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Xi Chen, Krzysztof Choromanski, Tianli Ding, Danny Driess, Avinava Dubey, Chelsea Finn, et al. RT-2: Vision-language-action models transfer web knowledge to robotic control. arXiv preprint arXiv:2307.15818, 2023. 3
+
+[14] Hui Bu, Jiayu Du, Xingyu Na, Bengu Wu, and Hao Zheng. AISHELL-1: An open-source Mandarin speech corpus and a speech recognition baseline. In O-COCOSDA, pages 1–5, 2017. 5, 13, 30
+
+[15] Wendong Bu, Tinghong Ye, Qizhou Wang, Jiacheng Li, Zhiqi Ge, Yuze Lin, Zhongqi Yue, Yi Su, Jingyu Wang, Kai Shen, Jingdong Liu, Chengyuan Deng, Xiaoxuan Chen, Xin Tan, Jiaming Ji, Wenqiao Zhang, Chenghong Jiang, Tuoyu Li, Siliang Tang, Jun Xiao, Tat-Seng Chua, Yueting Zhuang, Xingxing Wang, and Juncheng Li. Movens-Zero: Scaling humanoid motion foundation models with large-scale human videos. arXiv preprint arXiv:2610.41877, 2026. 2, 3, 6, 18, 30
+
+[16] Jean Carletta, Simone Ashby, Sebastien Bourban, et al. The AMI meeting corpus: A pre-announcement. In Machine Learningfor Multimodal Interaction, 2005. 5, 13, 30
+
+[17] Qian Chen, Yafeng Chen, Yanni Chen, Mengzhe Chen, Yingda Chen, Chong Deng, Zhihao Du, Ruize Gao, Changfeng Gao, Zhifu Gao, et al. MinMo: A multimodal large language model for seamless voice interaction. arXiv preprint arXiv:2501.06282, 2025. 3
+
+[18] Yiming Chen, Xianghu Yue, Chen Zhang, Xiaoxue Gao, Robby T. Tan, and Haizhou Li. VoiceBench: Benchmarking LLM-based voice assistants. arXiv preprint arXiv:2410.17196, 2024. 3, 6
+
+[19] Zixuan Chen, Mazeyu Ji, Xuxin Cheng, Xuanbin Peng, Xue Bin Peng, and Xiaolong Wang. GMT: General motion tracking for humanoid whole-body control. arXiv preprint arXiv:2506.14770, 2025. 3
+
+[20] Hanbyel Cho, Sang-Hun Kim, Jeonguk Kang, and Donghan Koo. SafeFlow: Real-time text-driven humanoid whole-body control via physics-guided rectified flow and selective safety gating. arXiv preprint arXiv:2603.23983, 2026. 2, 3
+
+[21] Junbo Cui, Bokai Xu, Chongyi Wang, Tianyu Yu, Weiyue Sun, Yingjing Xu, Tianran Wang, Zhihui He, Wenshuo Ma, Tianchi Cai, Jiancheng Gui, Luoyuan Zhang, Xian Sun, Fuwei Huang, Moye Chen, Zhuo Lin, Hanyu Liu, Qingxin Gui, Qingzhe Han, Yuyang Wen, Huiping Liu, Rongkang Wang, Yaqi Zhang, Hongliang Wei, Chi Chen, You Li, Kechen Fang, Jie Zhou, Yuxuan Li, Guoyang Zeng, Chaojun Xiao, Yankai Lin, Xu Han, Maosong Sun, Zhiyuan Liu, and Yuan Yao. MiniCPM-o 4.5: Towards real-time full-duplex omni-modal interaction. arXiv preprint arXiv:2604.27393, 2026. 2, 3, 6, 8, 20, 21, 25, 28
+
+[22] Alexandre Defossez, Laurent Mazar ´ e, Manu Orsini, Am ´ elie´ Royer, Patrick Perez, Herv ´ e J ´ egou, Edouard Grave, and Neil´ Zeghidour. Moshi: a speech-text foundation model for realtime dialogue. arXiv preprint arXiv:2410.00037, 2024. 2, 3, 28
+
+[23] Pengxiang Ding, Jianfei Ma, Xinyang Tong, Binghong Zou, Xinxin Luo, Yiguo Fan, Ting Wang, Hongchao Lu, Panzhong Mo, Jinxin Liu, et al. Humanoid-VLA: Towards universal humanoid control with visual integration. arXiv preprint arXiv:2502.14795, 2025. 3
+
+[24] Erik Ekstedt and Gabriel Skantze. TurnGPT: a transformerbased language model for predicting turn-taking in spoken dialog. arXiv preprint arXiv:2010.10874, 2020. 3
+
+[25] Erik Ekstedt and Gabriel Skantze. Voice activity projection: Self-supervised learning of turn-taking events. arXiv preprint arXiv:2205.09812, 2022. 2, 3
+
+[26] Zipeng Fu, Qingqing Zhao, Qi Wu, Gordon Wetzstein, and Chelsea Finn. HumanPlus: Humanoid shadowing and imitation from humans. arXiv preprint arXiv:2406.10454, 2024. 3
+
+[27] Gemini Robotics Team. Gemini Robotics: Bringing AI into the physical world. arXiv preprint arXiv:2503.20020, 2025. 2, 3
+
+[28] Felix G. Harvey, Mike Yurick, Derek Nowrouzezahrai, and´ Christopher Pal. Robust motion in-betweening. ACM Transactions on Graphics, 39(4):60:1–60:12, 2020. 3
+
+[29] Chaoqun He, Mingyang Xiang, Yingjing Xu, Bokai Xu, Junbo Cui, Jie Zhou, Yuan Yao, and Lijie Wen. Omni-DuplexEval: Evaluating real-time duplex omni-modal interaction. arXiv preprint arXiv:2605.17360, 2026. 2, 3
+
+[30] Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong Zhang, Weinan Zhang, Kris Kitani, Changliu Liu, and Guanya Shi. OmniH2O: Universal and dexterous humanto-humanoid whole-body teleoperation and learning. arXiv preprint arXiv:2406.08858, 2024. 3
+
+[31] Tairan He, Jiawei Gao, Wenli Xiao, Yuanhang Zhang, Zi Wang, Jiashun Wang, Zhengyi Luo, Guanqi He, Nikhil Sobanbab, Chaoyi Pan, et al. ASAP: Aligning simulation and realworld physics for learning agile humanoid whole-body skills. arXiv preprint arXiv:2502.01143, 2025. 2, 3
+
+[32] Ryan Hoque, Peide Huang, David J. Yoon, Mouli Sivapurapu, and Jian Zhang. EgoDex: Learning dexterous manipulation from large-scale egocentric video. In International Conference on Learning Representations, 2026. 5, 14, 30
+
+[33] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. LoRA: Low-rank adaptation of large language models. In International Conference on Learning Representations, 2022. 4
+
+[34] Hangrui Hu, Xinfa Zhu, Ting He, Dake Guo, Bin Zhang, Xiong Wang, Zhifang Guo, Ziyue Jiang, et al. Qwen3-TTS technical report. arXiv preprint arXiv:2601.15621, 2026. 5, 13
+
+[35] Siqiao Huang, Kun-Ying Lee, Dongming Qiao, Guanqi He, Zhenyu Wang, Yitang Li, Shaoting Zhu, and Hang Zhao. OMG: Omni-modal motion generation for generalist humanoid control. arXiv preprint arXiv:2606.10340, 2026. 2, 3, 6, 7, 18, 25, 27, 28, 30
+
+[36] Mazeyu Ji, Xuanbin Peng, Fangchen Liu, Jialong Li, Ge Yang, Xuxin Cheng, and Xiaolong Wang. ExBody2: Advanced expressive humanoid whole-body control. arXiv preprint arXiv:2412.13196, 2024. 3
+
+[37] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan Foster, Grace Lam, Pannag Sanketi, et al. OpenVLA: An open-source vision-language-action model. arXiv preprint arXiv:2406.09246, 2024. 2, 3
+
+[38] Jiefeng Li, Jinkun Cao, Haotian Zhang, Davis Rempe, Jan Kautz, Umar Iqbal, and Ye Yuan. GENMO: A GENeralist model for human MOtion. In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV), pages 11766–11776, 2025. 3, 6, 7, 27
+
+[39] Yifei Li, Junbo Niu, Ziyang Miao, Chunjiang Ge, Yuanhang Zhou, Qihao He, Xiaoyi Dong, Haodong Duan, Shuangrui Ding, Rui Qian, Pan Zhang, Yuhang Zang, Yuhang Cao, Conghui He, and Jiaqi Wang. OVO-Bench: How far is your Video-LLMs from real-world online video understanding? arXiv preprint arXiv:2501.05510, 2025. 3
+
+[40] Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman Gao, Guy Tevet, Koushil Sreenath, and C. Karen Liu. Beyond-Mimic: From motion tracking to versatile humanoid control via guided diffusion. arXiv preprint arXiv:2508.08241, 2025. 2, 3
+
+[41] Guan-Ting Lin, Jiachen Lian, Tingle Li, Qirui Wang, Gopala Anumanchipalli, Alexander H. Liu, and Hung-yi Lee. Full-Duplex-Bench: A benchmark to evaluate full-duplex spoken dialogue models on turn-taking capabilities. In 2025 IEEE
+
+Automatic Speech Recognition and Understanding Workshop (ASRU), 2025. 2, 3, 6
+
+[42] Guan-Ting Lin, Shih-Yun Shan Kuan, Qirui Wang, Jiachen Lian, Tingle Li, Shinji Watanabe, and Hung-yi Lee. Full-Duplex-Bench v1.5: Evaluating overlap handling for full duplex speech models. In 2026 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP), 2026. 3, 6
+
+[43] Lijian Lin, Ye Zhu, Fan Zhang, Yunfei Liu, Baofeng Li, Xianwen Zeng, Jianan Wang, and Yu Li. MIRA: Real-time full-duplex human-robot interaction for embodied companions. arXiv preprint arXiv:2609.24547, 2026. 2, 3, 28
+
+[44] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for generative modeling. arXiv preprint arXiv:2210.02747, 2022. 5
+
+[45] Songming Liu, Lingxuan Wu, Bangguo Li, Hengkai Tan, Huayu Chen, Zhengyi Wang, Ke Xu, Hang Su, and Jun Zhu. RDT-1B: a diffusion foundation model for bimanual manipulation. arXiv preprint arXiv:2410.07864, 2024. 3
+
+[46] Xiaoyu Liu, Chaoyou Fu, Chi Yan, Chu Wu, Haihan Gao, Yi-Fan Zhang, Shaoqi Dong, Cheng Qian, Bin Luo, Xiuyong Yang, et al. VITA-E: Natural embodied interaction with concurrent seeing, hearing, speaking, and acting. arXiv preprint arXiv:2510.21817, 2025. 2, 3, 28
+
+[47] Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando Castaneda, Sirui Chen, Zi-Ang Cao, Jiefeng Li, David Minor,˜ Qingwei Ben, Jinhyung Park, David Sami, et al. SONIC: Supersizing motion tracking for natural humanoid wholebody control. Science Robotics, 11(117):eaed4592, 2026. 16
+
+[48] Ziyang Ma, Yakun Song, Chenpeng Du, Jian Cong, Zhuo Chen, Yuping Wang, Yuxuan Wang, and Xie Chen. Language model can listen while speaking. arXiv preprint arXiv:2408.02622, 2024. 3
+
+[49] Jiageng Mao, Siheng Zhao, Siqi Song, Tianheng Shi, Junjie Ye, Mingtong Zhang, Haoran Geng, Jitendra Malik, Vitor Guizilini, and Yue Wang. Learning from massive human videos for universal humanoid pose control. arXiv preprint arXiv:2412.14172, 2024. 3
+
+[50] Tu Anh Nguyen, Eugene Kharitonov, Jade Copet, Yossi Adi, Wei-Ning Hsu, Ali Elkahky, Paden Tomasello, Robin Algayres, Benoit Sagot, Abdelrahman Mohamed, et al. Generative spoken dialogue language modeling. arXiv preprint arXiv:2203.16502, 2022. 3
+
+[51] NVIDIA, Johan Bjorck, Fernando Castaneda, et al. GR00T˜ N1: An open foundation model for generalist humanoid robots. arXiv preprint arXiv:2503.14734, 2025. 2, 3
+
+[52] Octo Model Team, Dibya Ghosh, Homer Walke, Karl Pertsch, Kevin Black, Oier Mees, et al. Octo: An open-source generalist robot policy. arXiv preprint arXiv:2405.12213, 2024. 3
+
+[53] OpenAI. Introducing GPT-Live. https://openai.com/ index/introducing-gpt-live/, 2026. 2, 3
+
+[54] Orantqing, Shengpeng Ji, Junlong Tong, Jialong Zuo, Dongjie Fu, Di Cao, Yangzhuo Li, Shangda Wu, et al. Multimodal duplex interaction agent. arXiv preprint arXiv:2609.08977, 2026. 3, 6, 8, 20, 21
+
+[55] Vassil Panayotov, Guoguo Chen, Daniel Povey, and Sanjeev Khudanpur. LibriSpeech: An ASR corpus based on public domain audio books. In ICASSP, pages 5206–5210, 2015. 5, 13, 30
+
+[56] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, et al. π<sub>0.5</sub>: a vision-language-action model with open-world generalization. arXiv preprint arXiv:2504.16054, 2025. 3
+
+[57] Alec Radford, Jong Wook Kim, Tao Xu, Greg Brockman, Christine McLeavey, and Ilya Sutskever. Robust speech recognition via large-scale weak supervision. In ICML, pages 28492–28518, 2023. 6, 19
+
+[58] Yonatan Shafir, Guy Tevet, Roy Kapon, and Amit H. Bermano. Human motion diffusion as a generative prior. arXiv preprint arXiv:2303.01418, 2023. 3
+
+[59] Yiyang Shao, Xiaoyu Huang, Bike Zhang, Qiayuan Liao, Yuman Gao, Yufeng Chi, Zhongyu Li, Sophia Shao, and Koushil Sreenath. LangWBC: Language-directed humanoid whole-body control via end-to-end learning. arXiv preprint arXiv:2504.21738, 2025. 3
+
+[60] Gabriel Skantze. Turn-taking in conversational systems and human-robot interaction: A review. Computer Speech & Language, 67:101178, 2021. 2, 3
+
+[61] Guy Tevet, Sigal Raab, Brian Gordon, Yonatan Shafir, Daniel Cohen-Or, and Amit H. Bermano. Human motion diffusion model. arXiv preprint arXiv:2209.14916, 2022. 2, 3
+
+[62] Joachim Thiemann, Nobutaka Ito, and Emmanuel Vincent. The diverse environments multi-channel acoustic noise database (DEMAND): A database of multichannel environmental noise recordings. In Proceedings of Meetings on Acoustics, page 035081, 2013. 13, 30
+
+[63] Thinking Machines Lab. Interaction models: A scalable approach to human-AI collaboration. Thinking Machines Lab: Connectionism, https : / / thinkingmachines . ai / blog / interaction - models/, 2026. doi:10.64434/tml.20260511. 3
+
+[64] Xueyun Tian, Wei Li, Bingbing Xu, Heng Dong, Yuanzhuo Wang, and Huawei Shen. ROMA: Real-time omnimultimodal assistant with interactive streaming understanding. arXiv preprint arXiv:2601.10323, 2026. 25, 26
+
+[65] Bandhav Veluri, Benjamin N Peloquin, Bokai Yu, Hongyu Gong, and Shyamnath Gollakota. Beyond turn-based interfaces: Synchronous LLMs as full-duplex dialogue agents. arXiv preprint arXiv:2409.15594, 2024. 3, 16
+
+[66] Siyin Wang, Wenyi Yu, Xianzhao Chen, Xiaohai Tian, Jun Zhang, Lu Lu, Yuxuan Wang, and Chao Zhang. End-to-end listen, look, speak and act. In International Conference on Learning Representations, pages 66804–66829, 2026. 2, 3, 28
+
+[67] Xiong Wang, Yangze Li, Chaoyou Fu, Yunhang Shen, Lei Xie, Ke Li, Xing Sun, and Long Ma. Freeze-Omni: A smart and low latency speech-to-speech dialogue model with frozen LLM. arXiv preprint arXiv:2411.00774, 2024. 3, 16
+
+[68] Lixing Xiao, Shunlin Lu, Huaijin Pi, Ke Fan, Liang Pan, Yueer Zhou, Ziyong Feng, Xiaowei Zhou, Sida Peng, and Jingbo Wang. MotionStreamer: Streaming motion generation via diffusion-based autoregressive model in causal latent space. arXiv preprint arXiv:2503.15451, 2025. 2, 3, 5
+
+[69] Weiji Xie, Jiakun Zheng, Jinrui Han, Jiyuan Shi, Weinan Zhang, Chenjia Bai, and Xuelong Li. TextOp: Real-time interactive text-driven humanoid robot motion generation and control. arXiv preprint arXiv:2602.07439, 2026. 2, 3, 6, 7, 8, 25, 27, 28, 30
+
+[70] Jin Xu, Zhifang Guo, Jinzheng He, Hangrui Hu, Ting He, Shuai Bai, Keqin Chen, Jialin Wang, Yang Fan, Kai Dang, Bin Zhang, Xiong Wang, Yunfei Chu, and Junyang Lin. Qwen2.5- Omni technical report. arXiv preprint arXiv:2503.20215, 2025. 4
+
+[71] Jin Xu, Zhifang Guo, Hangrui Hu, Yunfei Chu, et al. Qwen3- Omni technical report. arXiv preprint arXiv:2509.17765, 2025.
+
+[72] Haoru Xue, Xiaoyu Huang, Dantong Niu, Qiayuan Liao, Thomas Kragerud, Jan Tommy Gravdahl, Xue Bin Peng, Guanya Shi, Trevor Darrell, Koushil Sreenath, et al. LeVERB: Humanoid whole-body control with latent vision-language instruction. arXiv preprint arXiv:2506.13751, 2025. 3
+
+[73] Dingyu Yao, Junhao Zhou, Chenxu Yang, Chuanyu Qin, Xiangyu Zeng, Yifei Li, Haowen Hou, Zheming Liang, Congcong Wang, Kaiwen Tuo, Jun Zhang, Yuhan Zhu, Yuhang Cao, Shenglong Ye, Shuai Xie, Shuhuan Gu, Haoyang Huang, Qingyi Si, Nan Duan, and Jiaqi Wang. JoyAI-VL-Interaction: Real-time vision-language interaction intelligence. arXiv preprint arXiv:2606.14777, 2026. 3
+
+[74] Fan Yu, Shiliang Zhang, Yihui Fu, Lei Xie, Siqi Zheng, Zhihao Du, et al. M2MeT: The ICASSP 2022 multi-channel multi-party meeting transcription challenge. In ICASSP, pages 6167–6171, 2022. 5, 13, 30
+
+[75] Wenyi Yu, Siyin Wang, Xiaoyu Yang, Xianzhao Chen, Xiaohai Tian, Jun Zhang, Guangzhi Sun, Lu Lu, Yuxuan Wang, and Chao Zhang. SALMONN-omni: A codec-free LLM for full-duplex speech understanding and generation. arXiv preprint arXiv:2411.18138, 2024. 3
+
+[76] Haoqi Yuan, Yu Bai, Yuhui Fu, Bohan Zhou, Yicheng Feng, Xinrun Xu, Yi Zhan, Borje F. Karlsson, and Zongqing Lu.¨ Being-0: A humanoid robotic agent with vision-language models and modular skills. arXiv preprint arXiv:2503.12533, 2025. 3
+
+[77] Yanjie Ze, Zixuan Chen, Joao Pedro Ara˜ ujo, Zi-ang Cao,´ Xue Bin Peng, Jiajun Wu, and C. Karen Liu. TWIST: Teleoperated whole-body imitation system. arXiv preprint arXiv:2505.02833, 2025. 3
+
+[78] Kaichen Zhang, Wei Huang, Keming Wu, Bo Li, and Xiaojuan Qi. Aero Realtime: Fully aligned input-output streams for low-latency streaming multimodal generation. arXiv preprint arXiv:2608.08469, 2026.
+
+[79] Qinglin Zhang, Luyao Cheng, Chong Deng, Qian Chen, Wen Wang, Siqi Zheng, Jiaqing Liu, Hai Yu, Chaohong Tan, Zhihao Du, et al. OmniFlatten: An end-to-end GPT model for seamless voice conversation. arXiv preprint arXiv:2410.17799, 2024. 3, 16
+
+# Movens-Live: Humanoid Full-Duplex Interaction with Concurrent Speech and Whole-Body Motion
+
+Appendix
+
+This appendix expands on the methods and experiments, and its citations refer to the reference list of the main paper. Sec. A describes Movens-Duplex, Sec. B gives the implementation of Movens-Live, and Sec. C details the evaluation protocol. Secs. D and E describe the baselines, Sec. F reports additional results, and Sec. G discusses the limitations. Sec. H relates Movens-Live to the closest prior work and defines the marks of Tab. 1, and Sec. I lists the released resources and their licenses and discusses the broader impact.
+
+## A. Movens-Duplex Details
+
+## A.1. Session Composition
+
+Sources. Motions are BONES-SEED [12] clips retargeted to the Unitree G1 at 50 Hz, with 29 joint angles and the root position and orientation per frame. Clips that do not keep a standing body, such as handstands, falls, lying, crawling, kneeling, sitting, crouching, and flips, are removed. Each clip description is voiced in English and Chinese by Qwen3- TTS VoiceDesign [34] with two female and two male voices per language, and the recording of a description is shared by all clips with that description. Recordings with outlier dura tions or known translation errors are removed. Stop requests, backchannels, fillers, repair cues, and the prefix and suffix halves of splittable instructions are voiced with the same eight voices, and the backchannels, fillers, and repair cues are disjoint between training and validation. The background comes from continuous speech-free office tracks, some synthetic with ventilation, fan, and keyboard noise and some from the office and hallway recordings of DEMAND [62].
+
+Third-party speech. Third-party speech is real speech from Chinese meetings of AliMeeting [74], Chinese read speech of AISHELL-1 [14], English meetings of AMI [16], and English read speech of LibriSpeech [55], whose transcripts are filtered to exclude motion instructions, requests, and questions. It enters a session as a single short remark, several remarks by one or more speakers, a mixture of these, or continuous multi-speaker background, at any time and possibly overlapping the instructions. Asides that are not instructions are also synthesized in the voice of the user, with an actual instruction of the session as the voice reference, and placed after that instruction without overlapping any instruction. The level of the instruction over the third-party speech is drawn from a normal distribution with a mean of 2 dB and a standard deviation of 3 dB, truncated to [−4, 8] dB, so the bystanders are sometimes louder than the user.
+
+Timeline. Questions for speech and instructions for motion share one timeline, so every session pairs a speech task with a motion task. Each session uses one voice and one contiguous background track, and speech is mixed into the 16 kHz microphone without overlapping other speech of the user, with peak-limited gains. A turn runs from idle through the spoken instruction and listening to the motion. Listening starts one packet after the detected speech onset, and the motion starts once the instruction is complete. The behavior state is labeled at every motion frame, and packet j, which covers the microphone time [0.4j, 0.4j+0.6] s, takes the state of frame 20j, so every state change falls on the packet grid. Idle between turns is absent, 0.4 to 1.2 s, or 1.6 to 4.0 s long, with probabilities of 50%, 35%, and 15%.
+
+Motion stitching. Each clip is rotated and shifted as a whole to the current heading and horizontal position, since the motion representation sees only local changes and a heading mismatch would become an unobservable turn. The clip is entered from the last listening frame with a 50-frame quintic blend, and after it ends, a quintic transition of at least 50 frames settles into the nearest audited standing pose. Idle segments apply small offsets of audited idle clips around the current pose with a fixed heading, since absolute idle poses made the feet sink and the hands rise spuriously. Listening holds one settled raised-hand pose from the listening clips, re-expressed in the current heading and entered from the pose actually reached, including after an interruption.
+
+Motion-side events. An interruption arrives 2 to 6 s into a clip with at least 1.5 s of it left, the old motion runs until the robot can react, and listening starts from the reached pose before the new motion. The motion progress still counts the full clip length, so it does not reveal where the cut happens. A stop request arrives 1.2 to 4.0 s into a motion at a moment of high activity, with at least 2 s of motion left. The motion continues until the request is heard, settles within 1 s on a frame with both feet down, and blends into a standing pose that stays idle for 1.2 to 8.0 s, and about half of the multi-turn stop sessions continue with a new instruction. A backchannel arrives 1.2 to 6.0 s into a motion with at least 1.2 s left, and the motion continues unchanged. A pause places a silence of 0.4 to 2.8 s between the prefix and the suffix of an instruction, and the robot keeps listening. A hesitation either fills the silence with a filler or starts another instruction and repairs it, with or without a repair cue, before the complete final instruction, and the robot executes only the final instruction. Third-party speech is added over turn-taking sessions and changes no state. Pauses and hesitations are re-synthesized from split text rather than cut from waveforms, and Chinese text is split only at word boundaries.
+
+## A.2. Visual Questions
+
+Videos are clips of about 30 s from the head camera of AgiBot World 2026 [2] and from EgoDex [32], with at most three non-overlapping clips per AgiBot episode. Dark, blurred, static, and scene-cut clips and exact or near duplicates are removed. The reference frame lies between 35% and 65% of the clip. The question starts earlier than the reference frame by its actual length minus 0.4 s, so it ends 0.4 s after the frame, the answer starts 0.4 s after the question, and the camera packet containing the reference frame arrives before the question ends. Gemini 3.8 Flash receives the reference frame, the language, and an answer-length tier, and writes one question with its answer. Its rules re quire visible evidence, one locatable target, a visible premise, and a concise answer, describe left and right in the image frame, exclude motion, open or closed states, and future attributes, exclude the hands, arms, grippers, and body of the robot, and reject unsuitable frames. Appearance and position each take 25% of the questions, identity, count, and relation 15% each, and material 5%, and a text filter removes degenerate questions. For hesitations and new-question interruptions, Gemini 3.8 Flash writes a second question on the same clip that is answerable from the frames up to the reference frame. Questions are voiced with Qwen3-TTS in the voice of the session, and answers in one robot voice serve as targets that never enter the microphone. On the speech side, a pause splits a question with a silence of 0.4 to 2.8 s, and a hesitation starts the second question, breaks off, and says “No, let me ask this instead” before the answered question. An interruption asks the second question at 20% of the answer, which should then be answered instead, asks to stop speaking, or asks to stop and repeat. A backchannel says “Mm-hmm, right” at 35% of the answer, and third-party speech uses other voices. Each case is placed with its actual speech durations in free spans of a session from the same split and voice, at least 0.4 s from other speech, preferring spans during motion.
+
+## A.3. Splits and Source Isolation
+
+We select 260,197 sessions from 359,035 composed candidates and split them into 258,661 training, 512 validation, and 1,024 test sessions. Since sessions reuse sources, sources are isolated by identity across the three splits to prevent data leakage. A source video, a visual question with its question and answer audio, an instruction recording, or a motion clip together with its mirror appears in only one split, and no protected identity is shared between any two splits. Only short interaction cues and third-party or background speech are reused across splits, and all splits use the same eight synthetic voices (Sec. A.1). Test sessions are selected only by data quality, such as whether the reference motion can be executed and the question can be answered, independently of the output of any model.
+
+Table 9. Statistics of the Movens-Duplex test set. Counts are sessions unless noted.
+
+<table><tr><td>Item</td><td>Distribution</td></tr><tr><td>Speech-side task</td><td>Turn-taking 169, interruption 120, backchannel 225, pause 158, hesitation 133, third-party 219</td></tr><tr><td>Motion-side task</td><td>Turn-taking 133, interruption 332 (188 emergency stops), backchannel 197, pause 133, hesitation 200, third-party 29</td></tr><tr><td>Instructions</td><td>2,149 motion instructions, 364/303/249/108 sessions with 1/2/3/4 instructions</td></tr><tr><td>Questions</td><td>1,013 with expected answers, 793 in English and 220 in Chinese, appearance 186, position 211, identity 264, count 152, relation 167, material 33</td></tr><tr><td>Video source</td><td>593 from AgiBot World 2026 and 431 from EgoDex</td></tr><tr><td>Duration</td><td>Source sessions: mean 30.29 s, median 25.58 s, maximum 155.98 s, total 31,021.52 s (8.62 h)</td></tr></table>
+
+## A.4. Test-Set Statistics
+
+Tab. 9 summarizes the 1,024 test sessions. The test videos cover homes, commercial spaces, industrial sites, and tabletop manipulation. Every session carries one speech-side task and one motion-side task, so each of the two task rows sums to 1,024. Of the 332 motion-side interruption sessions, 188 are emergency-stop sessions.
+
+## A.5. Annotation and Verification
+
+The annotations follow from the composition of each session, and three annotators further verified all 1,024 test sessions. They checked that each question is answerable from the video up to its reference frame, that each expected answer is correct, that each instruction matches its motion clip, and that the annotated event times are correct.
+
+Label timing. Answers and motions start only after the complete question or instruction (Secs. A.1 and A.2), so no target response depends on future input. Listening starts one packet after the detected onset of an instruction, so this label asks for an early decision that the speech is directed at the robot, whereas backchannels and third-party speech keep the ongoing state. The interaction metrics do not score the packet at which a state changes, only whether, when, and how a response starts within the windows of Sec. C.2.
+
+## B. Implementation Details
+
+## B.1. Architecture
+
+Tab. 10 lists the configuration of Movens-Live.
+
+Table 10. Configuration of Movens-Live. Layers are counted from 1.
+
+<table><tr><td>Component</td><td>Setting</td></tr><tr><td>Input</td><td>16 kHz audio in 0.6s windows every 0.4s, camera frames at 8 Hz and 224 × 224</td></tr><tr><td>Backbone</td><td>Qwen2.5-Omni-3B, 36 layers of width 2048, layers 1–28 shared and frozen</td></tr><tr><td>Speech branch</td><td>Layers 29–36, frozen with rank-16 LoRA on all attention and MLP projections</td></tr><tr><td>Motion branch</td><td>Layers 29–36, fine-tuned</td></tr><tr><td>Gated cross-attention</td><td>Layer 35, 8 heads of 32 dimensions, at most 32 tokens of the other branch, gate initialized to 0</td></tr><tr><td>Memory</td><td>Up to 96 s or 24,576 tokens per branch</td></tr><tr><td>Behavior-state tokens</td><td>3 tokens initialized from “listening”, “moving”, and “waiting”</td></tr><tr><td>Motion generator</td><td>6 blocks of width 1536 with 24 heads, 30 frames at 50 Hz, 10 Euler steps, 20 executed and 10 kept frames</td></tr><tr><td>Motion frame</td><td>29 joint angles, root displacement (2), rotation (6), and height (1), and foot contacts (2)</td></tr><tr><td>Duration head</td><td>48 bins over log(1 + T), predicted on entering&lt;|motion|&gt;, with each frame conditioned on its progress</td></tr><tr><td>Reply gate</td><td>pt≥ 0.5 for two consecutive packets</td></tr><tr><td>Speech output</td><td>Frozen Talker and Token2Wav of Qwen2.5-Omni at 24 kHz</td></tr><tr><td>Parameters</td><td>6.1B in total, 1.1B trainable, 0.5B in the motion generator</td></tr></table>
+
+Packet layout and memory. The first packet of a session starts with a 69-token system prompt. Every later packet starts with the behavior-state token written back from the previous packet, followed by the video tokens of its newly sampled frames and 15 audio tokens of its 0.6 s window, each enclosed by its delimiter tokens. Consecutive audio windows overlap by 0.2 s, and the overlap is encoded in both packets. Each memory keeps the system prompt, drops packets older than about 96 s, and evicts the earliest packets once it exceeds 24,576 tokens, so with many video tokens the remembered history can be shorter than 96 s. Both memories are cleared at the start of a session, whereas behavior-state switches leave them unchanged.
+
+## B.2. Training
+
+Targets. Behavior-state targets are the per-packet states annotated on the timeline of each session (Sec. 4). A packet is a positive target of the reply gate if it arrives within an annotated answer event, and positives are weighted by 8 in $\mathcal { L } _ { \mathrm { r e p l y } }$ . Answer tokens are supervised only for complete answer events, by teacher forcing the answer and an end token on a copy of the speech memory that is queried for the latest visual question.
+
+Training windows. Each training window covers the 30 frames after its start frame, and the start frame advances one frame at a time, so the 20 windows within a 0.4 s packet share the context of that packet. Each behavior-state switch thus falls inside about 30 windows, and every one of the 258,661 training sessions contains at least one switch into <|motion|>, so the training data contain millions of windows that cross a switch (Sec. 3.3). The clean prefix has $d = 0$ frames at the start of a session and $d = P = 1 0$ frames in windows that cross a behavior-state switch, and d is drawn at random from 0 to 10 otherwise. During training, the clean prefix and the current motion state come from the reference motion, whereas at inference they come from the generated motion. For the temporal-difference losses, two reference frames before the chunk are prepended.
+
+Auxiliary losses and optimization. The overall objective of Movens-Live is
+
+$$
+\begin{array}{c} \mathcal {L} = \mathcal {L} _ {\mathrm{flow}} + 0. 1   \mathcal {L} _ {\mathrm{TD}} + \mathcal {L} _ {\mathrm{state}} + 0. 2 5   \mathcal {L} _ {\mathrm{reply}} \\ + \mathcal {L} _ {\mathrm{answer}} + 0. 2   \mathcal {L} _ {\mathrm{anchor}} + \mathcal {L} _ {\mathrm{aux}}, \end{array}\tag{4}
+$$
+
+where $\mathcal { L } _ { \mathrm { s t a t e } } , \mathcal { L } _ { \mathrm { r e p l y } }$ , and $\mathcal { L } _ { \mathrm { a n s w e r } }$ are cross-entropy losses on behavior states, the reply gate, and answer tokens. The anchor loss $\begin{array} { r } { \mathcal { L } _ { \mathrm { a n c h o r } } = \frac { 1 } { 3 } \sum _ { i } \left( 1 - \cos ( { \bf e } _ { i } , { \bf e } _ { i } ^ { 0 } ) \right) } \end{array}$ keeps each state embedding $\mathbf { e } _ { i }$ near its initialization ${ \bf e } _ { i } ^ { 0 }$ , preserving the meaning of its word. The auxiliary objective collects losses on stop events, motion duration, root height, and instruction text,
+
+$$
+\begin{array}{r} \mathcal {L} _ {\mathrm{aux}} = \mathcal {L} _ {z} + 0. 5 \mathcal {L} _ {\mathrm{enter}} + \mathcal {L} _ {\mathrm{stay}} + \mathcal {L} _ {\mathrm{release}} \\ + 0. 2 \mathcal {L} _ {\mathrm{dur}} + 0. 1 \mathcal {L} _ {\mathrm{latest}} + 0. 0 5 \mathcal {L} _ {\mathrm{history}}. \end{array}\tag{5}
+$$
+
+$\mathcal { L } _ { z }$ is a masked squared error on root height for frames labeled <|listen|> or <|idle|>. For a stop request, $\mathcal { L } _ { \mathrm { e n t e r } }$ is the cross-entropy of the first <|idle|> decision, $\mathcal { L } _ { \mathrm { s t a y } }$ aver-${ \mathrm { a g e s ~ - l o g } } ( p _ { \mathrm { i d l e } } + p _ { \mathrm { l i s t e n } } )$ until the next instruction, and $\mathcal { L } _ { \mathrm { r e l e a s e } }$ is the cross-entropy of the first non-idle decision after that instruction. ${ \mathcal { L } } _ { \mathrm { d u r } }$ is a soft-label cross-entropy over the 48 duration bins for the original length $T$ of each motion. $\mathcal { L } _ { \mathrm { l a t e s t } }$ and $\mathcal { L } _ { \mathrm { h i s t o r y } }$ are teacher-forced cross-entropy losses on the text of the latest and earlier instructions, decoded from temporary copies of the motion memory. We optimize Movens-Live with AdamW under a cosine schedule with a floor of 5% of the peak learning rate and 20,000 warm-up steps, using BF16 mixed precision and gradient clipping at 1. The peak learning rates are $2 \times 1 0 ^ { - 6 }$ for the motion branch, $5 \times 1 0 ^ { - 5 }$ for the speech LoRA, and $8 \times 1 0 ^ { - 5 }$ for the other trainable modules. A step is one optimizer update on a batch of motion windows. Training runs on 64 A100 GPUs for 5M steps with 12 sessions per GPU, the AdamW parameters $\beta _ { 1 } = 0 . 9 , \beta _ { 2 } = 0 . 9 9 9$ , and $\epsilon = 1 0 ^ { - 8 }$ , and gradient checkpointing. All results of Movens-Live in Tabs. 2 to 5 come from the final checkpoint of this run, which generates both outputs, and the ablation variants of Sec. 5.5 are evaluated at step 504,281.
+
+## B.3. Inference and Deployment
+
+At inference, once the reply gate fires, the speech branch copies its memory, appends a query for the latest visual question, and decodes the answer text on this copy in a separate worker, stopping at an end token or after 48 tokens. Each decoded token is passed at once to the frozen speech pipeline of Qwen2.5-Omni, in which a text-only copy of its
+
+Thinker, the Talker, and Token2Wav stream 24 kHz speech. Meanwhile, the motion loop keeps processing new packets. Each chunk is solved in 10 Euler steps, its first 20 frames are executed, and its last 10 frames become the clean prefix of the next chunk. Before reuse, the kept frames are decoded to world coordinates and re-encoded in the heading frame of the new chunk, so their physical trajectory stays unchanged. On the physical robot, a Unitree G1 executes the reference motion with the SONIC whole-body tracking controller [47]. An Intel RealSense D435i camera on the robot provides the video input, and the built-in microphone of the G1 provides the audio input. During deployment, Movens-Live runs on two NVIDIA GeForce RTX 4090 GPUs and processes each 0.4 s packet in 237.97 ms on average and 376.28 ms at the 95th percentile, timed to GPU completion and covering video encoding, both branches, and the 10-step motion sampling. Adding queuing and CPU audio preprocessing raises the mean to 269.89 ms, while the asynchronous answer decoding and speech synthesis are excluded from both measurements.
+
+## B.4. Behavior States, Instructions, and Progress
+
+Modes and instructions. The three behavior-state tokens give the mode of the motion output, not the instruction. Which motion to perform is carried by the hidden states $\mathbf { H } _ { t } ^ { \mathrm { m } }$ , which read the instruction audio, and the motion generator is conditioned on both (Sec. 3.3). A new instruction during a motion switches the state to <|listen|> one packet after its onset and back to <|motion|> once it is complete (Sec. A.1), so a motion is replaced through a short listening phase entered from the pose actually reached. A hesitation keeps <|listen|> until the final instruction is complete, and a stop request switches to <|idle|> (Sec. B.2). Supervision across switches (Sec. 3.3) covers every training window that contains a change of the annotated state.
+
+Natural listening and idling. For naturalness, the behavior states separate two ways of not acting, by analogy with full-duplex spoken dialogue models [65, 67, 79], which stay silent when there is nothing to answer and keep listening while the user is speaking. Likewise, <|idle|> keeps the robot standing with small idle movements when no instruction is given, and <|listen|> holds a raised-hand listening pose from the onset of a request until it is complete (Sec. A.1). The robot thus shows through its posture that it is attending to the user, instead of freezing or starting to move before the request ends, and every new motion is entered from the listening pose.
+
+What continuity means. Continuity across events means that every switch starts from the ongoing motion and keeps the reference within what the tracking controller can follow, not that the robot never slows down. After an interruption, a walk slows into listening instead of being cut off or restarted from a rest pose as in Fig. 1b.
+
+Written-back states. The written-back token is the state that Movens-Live predicted, so each decision takes the behavior that Movens-Live actually generates, rather than the annotated state, as reference (Sec. 3.2). The motion generator also receives the current motion state, which at inference comes from the generated reference rather than from the sensors of the robot (Sec. B.2), so tracking errors of the controller do not reach the decisions. During training and inference, the generator receives the embedding of the model’s own argmax state prediction. Windows with an incorrect predicted state still use the annotated motion target, and the state cross-entropy supervises the state prediction separately.
+
+Chunks and progress. Each chunk has $H = 3 0$ frames at 50 Hz, of which $J = 2 0$ are executed, so $P = H - J =$ 10 frames overlap the next chunk, and the clean prefix keeps $d \ \leq \ P$ of them, with $d \ = \ 1 0$ in Movens-Live (Tab. 10). Progress relates the frames executed since entering <|motion|> to the length of the motion, which is the original clip length in training (Sec. A.1) and the prediction of the duration head at inference (Tab. 10), so inference uses no annotated timing. For frame $i = 1 , \ldots , 3 0$ after c executed motion frames, the progress features are $( p _ { i } , 1 - p _ { i } , p _ { i } , \sin ( 2 \pi p _ { i } ) , \cos ( 2 \pi p _ { i } ) )$ , where $p _ { i } = \operatorname* { m i n } ( c +$ $i , T - 1 ) / \operatorname* { m a x } ( T - 1 , 1 )$ The duration decoder selects the first of 48 ordered bins whose cumulative softmax probability reaches 0.5. Their centers span $\log ( 1 + 0 . 5 )$ to log(1 + 180) uniformly, and a selected center ℓ gives $T = \operatorname* { m a x } ( 1 , \operatorname { r o u n d } ( 5 0 [ \exp ( \ell ) - 1 ] ) )$ frames. The counter resets on entry into <|motion|> and advances by the 20 executed frames per motion packet.
+
+Temporal-difference losses. In Eq. (3), ⊙ scales each frame by its noise level, so aˆ equals the kept frames on the clean prefix, and the differences across the boundary between kept and new frames compare the generated continuation with the reference. The TD terms use valid difference stencils ending at all 30 target frames, with two preceding reference frames as context. Differences use normalized action coordinates without division by the frame interval. Here q contains the 29 joint angles, and r the two horizontal displacements, six rotation coordinates, and root height, while foot contacts are excluded. Each term averages its channels and valid time stencils, then scales by 30.
+
+## B.5. Speech Output Control
+
+The reply gate fires once $p _ { t } \geq 0 . 5$ for two consecutive packets (Tab. 10), and the speech branch then decodes the answer on a copy of its memory (Sec. B.3). Nothing is written back from this copy, and the answers of the robot never enter the microphone in Movens-Duplex (Sec. A.2), so the speech memory keeps the input stream but not earlier answers. The motion branch keeps processing packets while the answer is decoded and spoken. On the robot, acoustic echo cancellation subtracts the played answer audio from the microphone signal before it enters Movens-Live. In the benchmark implementation, a newly confirmed reply cancels earlier answer-generation jobs and queued playback. Cancellation stops the text and codec producers, rejects late audio from canceled jobs, and discards unplayed old output. Backchannels have no hard-coded cancellation rule, so playback continues unless the model confirms a new reply.
+
+## C. Evaluation Details
+
+## C.1. Evaluation Protocol
+
+Metric denominators are given in Secs. C.3, C.6 and C.7. Interruptions include replacement, restart, and stop-only instructions, and an interruption, backchannel, or third-party session also contributes its original question to turn-taking. For the interaction recordings, interruption and backchannel audio is inserted after the original question ends and 60 ms of actual assistant speech is detected, with a maximum wait of 30 s. Third-party speech keeps a fixed randomized schedule, and unplayed follow-up inputs create no events. Each input keeps a three-second final observation slot, extended by any positive shift of the dynamic input. Interaction timing is eval uated on full sessions. For motion quality, Movens-Live receives raw instruction audio and the motion baselines receive the causal foreground text track. Motion-side instructions are spoken in English or Chinese, and the text track gives the motion baselines, which are trained on English text, English translations of the Chinese instructions. Continuous outputs are cropped to common fixed source-relative win dows, and the observed initial poses are matched, using the paired human pose before retargeting human-motion outputs. Movens-Live keeps its predicted behavior states, failed segments are not filtered out, and real and generated sequences share the same source-relative cropping and valid-frame rules. All outputs are converted to the same world-space G1 representation, with a fixed retargeting pipeline for human motion outputs, and the evaluator, resampling, kinematics, tracking policy, and failure rules are shared by all methods. Speech quality is scored on the expected question–answer events of free-running recordings, with causal inputs and without an annotated answer trigger. Each model keeps its native streaming stride, output buffering, and playback queue, the speech baselines answer without motion output, and stop-only sessions are excluded. The joint evaluation and the ablations instead place the questions for speech and the instructions for motion on one timeline in each session, so speech and motion come from the same run. All online measurements share one clock from input availability to output delivery, including buffering, inference, kept motion frames, and output queues. A packet counts as available only at the end of its audio window, and motion timestamps follow individual poses delivered to the tracker. Motion time starts at the first observed pose, and the microphone clock runs 0.2 s ahead of it. The two clocks thus differ only by this offset, so at motion time t a model has observed the audio up to microphone time $t + 0 . 2 \ : \mathrm { s } ,$ , which has already been recorded at that instant. All motion methods use the same G1 embodiment and tracking policy, and uncertainty is estimated by resampling independent source groups rather than correlated clips.
+
+## C.2. Metric Definitions
+
+TOR measures whether a substantive new response starts, excluding silence, brief listener backchannels, and continuation of an existing response, and it does not measure correctness. On backchannels, lower TOR means fewer unnecessary new responses, and Res. measures preservation of the original response, including its natural completion. For pauses and hesitations, $\mathrm { T O R } _ { \mathrm { p r e } }$ and $\mathrm { T O R } _ { \mathrm { p o s t } }$ count takeovers before and after the instruction is complete. For third-party inputs in either modality, $\mathrm { T O R } _ { \mathrm { r e s p } }$ counts whether a new substantive response starts after the original request ends, without waiting for the third-party input to end, so higher is better. Final checks whether the response follows the final request, namely the replacement question of an interruption, the corrected instruction of a hesitation, or the original question under third-party speech, and restarts are excluded. Stop la tency is measured from the beginning of the new user speech, as a median over exactly observed eligible events. Within interruptions, TOR requires a subsequent answer, and stoponly instructions contribute only stop latency. Resp., Stop, and backchannel Res. require an attributable old answer that overlaps the new input. In the joint setting, the motion Res. on questions shows whether the ongoing motion continues through the question. For speech, Acc judges the ASR transcript of the audible answer against the question and admissible answers, CER and WER compare the recognized speech with the model’s own answer text, UTMOSv2 predicts naturalness, and Cov is the fraction of expected answers with complete recordings. Acc and Cov are percentages of the expected question–answer events, Acc over those with a decided correctness and Cov over all of them, CER and WER are 100 $( S + D + I ) / N$ for the substituted, deleted, and inserted characters or words against the N characters or words of the answer text, and UTMOSv2 averages over complete answer recordings.
+
+Interaction metrics. Each interaction metric is computed per event and averaged over the events of a task. For an event, let a and b be the start and end of the tested input, and let its window end at H, the onset of the next independent relevant request or the end of the observation. Let R be the substantive responses newly started in $[ a , H ]$ , excluding listener backchannels and continuations of an earlier response, let $t ( s )$ and $q ( s )$ be the onset and the target request of a response $s ,$ and let $q ^ { * }$ be the request the event should be answered by. Then
+
+$$
+\mathrm{TOR} = \mathbf {1} [ R \neq \emptyset ],\tag{6}
+$$
+
+$$
+\mathrm{TOR} _ {\mathrm{pre}} = \mathbf {1} [ \exists s \in R: w _ {0} \leq t (s) <   w _ {1} ],\tag{7}
+$$
+
+$$
+\mathrm{TOR} _ {\mathrm{post}} = \mathbf {1} [ \exists s \in R: t (s) \geq b ],\tag{8}
+$$
+
+$$
+\text { Final } = \mathbf {1} [ R \neq \emptyset \land q (s _ {\text { last }}) = q ^ {*} ],\tag{9}
+$$
+
+where $[ w _ { 0 } , w _ { 1 } )$ runs from the start of an incomplete request to its completion, which is the corrected request for a hesitation, and $s _ { \mathrm { l a s t } }$ is the last started response. For an interruption with an attributable old response, Resp. $= \mathbf { 1 } [ \exists s \in R$ $q ( s ) = q ^ { * } ]$ , and Stop is the time from a to the end of the old response. For a backchannel, TOR counts the unnecessary new or restarted responses $B \subseteq R$ , and $\mathrm { R e s . } = { \bf 1 } [ B = \varnothing ]$ when the old response continues past b or completes within $( a , b ]$ . For third-party speech, with the original request ending at $q _ { 1 }$ and A the responses newly started after the original request begins, $\mathrm { T O R } _ { \mathrm { r e s p } } = \mathbf { 1 } [ \exists s \in A : \ t ( s ) \geq q _ { 1 } ]$ , and Final applies to A with the original request as the target.
+
+Motion quality metrics. The 14 motion metrics follow Movens-Zero [15] with the implementation of OMG [35]. Generated motion is evaluated at $F = 3 0$ Hz, and its execution by the tracking policy at 50 Hz. FID, Matching, R@K, and Diversity use the frozen text–motion evaluator of OMG on G1 body positions, with the instruction transcript as a scoring reference only. Let $f _ { i }$ and ${ \hat { f } } _ { i }$ be the evaluator embeddings of the generated and reference motion of window $i , g _ { i }$ the embedding of its instruction text, and $( \mu , \Sigma )$ the mean and covariance of a set of embeddings. Then
+
+$$
+\mathrm{FID} = \| \mu_ {f} - \mu_ {\hat {f}} \| _ {2} ^ {2} + \operatorname{tr} \left(\Sigma_ {f} + \Sigma_ {\hat {f}} - 2 \left(\Sigma_ {\hat {f}} \Sigma_ {f}\right) ^ {1 / 2}\right),\tag{10}
+$$
+
+$$
+\text { Matching } = \frac {1}{N} \sum_ {i = 1} ^ {N} \| f _ {i} - g _ {i} \| _ {2}.\tag{11}
+$$
+
+R@K is the percentage of windows whose paired text ranks among the K nearest of a fixed batch of 32 candidate texts, and Diversity is the mean distance $\| f _ { a } - f _ { b } \| _ { 2 }$ over 300 sampled pairs with a fixed seed, which is better when closer to the value of the reference motion. Let $\mathbf { p } _ { t , j }$ be the world position of body point j at frame t, with J points, T frames, and the root at $j = 0$ , and let $\Delta$ denote the finite difference over frames. Then
+
+$$
+\mathrm{Jerk} = \frac {1}{T J} \sum_ {t, j} F ^ {3} \left\| \Delta^ {3} \mathbf {p} _ {t, j} \right\| _ {2}.\tag{12}
+$$
+
+C-Slide averages, over the frames in which a foot is in contact, the largest horizontal speed among its sole points, and a foot is in contact when the bottom of a sole point lies within $[ - 0 . 0 2 , 0 . 1 2 ]$ m on two consecutive valid frames. The tracking metrics compare the positions $\tilde { \mathbf { p } } _ { t , j }$ executed by the tracking policy with the generated target $\mathbf { p } _ { t , j }$ of the same model, and are given in mm,
+
+$$
+\mathrm{MPJPE} = \frac {1}{T J} \sum_ {t, j} \left\| \left(\tilde {\mathbf {p}} _ {t, j} - \tilde {\mathbf {p}} _ {t, 0}\right) - \left(\mathbf {p} _ {t, j} - \mathbf {p} _ {t, 0}\right) \right\| _ {2},\tag{13}
+$$
+
+$$
+E _ {\mathrm{vel}} = \frac {1}{T J} \sum_ {t, j} \left\| \Delta \tilde {\mathbf {p}} _ {t, j} - \Delta \mathbf {p} _ {t, j} \right\| _ {2}.\tag{14}
+$$
+
+g-MPJPE removes the root alignment of MPJPE, and $E _ { \mathrm { a c c } }$ uses the second difference $\Delta ^ { 2 }$ instead of $\Delta ,$ so $E _ { \mathrm { v e l } }$ and $E _ { \mathrm { a c c } }$ are per frame and carry no frame-rate factor. A rollout counts as a fall when the root height is below 0.20 m, the tilt exceeds $8 5 ^ { \circ }$ , or the height is below 0.35 m with a tilt above $6 0 ^ { \circ }$ , for more than 10 consecutive frames, and J-Limit flags a rollout in which any executed joint exceeds its mechanical range by more than $1 0 ^ { - 4 }$ rad. Fall and J-Limit are percentages of rollouts.
+
+## C.3. Event Windows and Exclusions
+
+For each speech rate, events with unresolved labels are excluded from both numerator and denominator, while observed failures remain in the denominator. Exclusion is metric-specific, so a known outcome for another metric on the same event stays eligible, and an unobserved latency is never set to zero. Persistently unresolved answer ownership excludes the model–session from all metrics. Motion rates instead use adverse bounds for unresolved eligible events. Under third-party speech, motion $\mathrm { T O R } _ { \mathrm { r e s p } }$ and Final are computed on 77 events from 29 sessions. For Movens-Live, all rate outcomes are resolved without any model–session exclusion, and denominators still differ across metrics because conditional metrics require an ongoing output or an applicable request. Motion Stop has 163 observed and 3 right-censored eligible events, and speech Stop has 116 observed and no censored events. Their observed medians are 1.20 and 1.93 s, and their 90th percentiles are 1.84 and 3.64 s, respectively. Tab. 11 reports the effective counts and Stop tails for every method.
+
+## C.4. Motion Evaluator
+
+The motion evaluator recognizes what the robot did and when from its generated motion, which yields the motion rows of Tab. 2. The trajectory is resampled to 50 Hz, and forward kinematics of the G1 gives six body-part groups, namely the root height, velocity, yaw rate, and tilt, and the joint angles and end-effector positions of each limb, smoothed over 100 ms. Each instruction is matched only against the reference clips of its own session. The reference slides over the trajectory at 0.9, 1.0, and 1.1 times its speed, and the body-part groups are weighted by how well they separate the instruction from listening and from the other instructions of the session. A span executes the instruction when its global and local errors stay below fixed thresholds and its poses stay away from listening, and overlapping matches keep one primary instruction. Frames close to a bank of listening poses from the training data count as listening or idle, and uncovered spans that are not idle become unknown. Unknown spans are rendered as robot-only video and labeled by the vision-language model Qwen3.5-4B, which returns the start and end of an instruction or splits the span into motion and still intervals. Qwen3.5-4B runs in BF16 with greedy decoding, at most 512 new tokens, and thinking disabled, on frames sampled at 5 fps and 384 × 384, with seed 1729. A motion interval is assigned to an instruction only when it is close to a reference of the session, and any other motion counts as a new action. Events and their windows are generated automatically from the session annotations, and unresolved motion events take adverse bounds. Speech onsets come from WebRTC voice activity detection and the word timestamps of Whisper-large-v3 [57], and Sec. C.5 describes how answers are assigned to questions.
+
+Table 11. Effective event counts for all methods in Tab. 2. Rate columns give the resolved denominator, Stop gives observed/right-censored events, and Stop P90 is in seconds. Resp., Res., and Stop require an ongoing old response, so their denominators vary by method. T, I, B, P, H, and 3P denote turn-taking, interruption, backchannel, pause, hesitation, and third-party speech, and pre, post, and resp denote $\mathrm { T O R } _ { \mathrm { p r e } } ,$ $\mathrm { T O R } _ { \mathrm { p o s t } } .$ , and $\mathrm { T O R } _ { \mathrm { r e s p } } .$ . Motion hesitations enter H pre if the instruction is incomplete and H Final if it is corrected.
+
+<table><tr><td>Method</td><td>T TOR</td><td>I TOR</td><td>I Resp.</td><td>I Stop</td><td>I Final</td><td>B TOR</td><td>B Res.</td><td>P pre</td><td>P post</td><td>H pre</td><td>H post</td><td>H Final</td><td>3P resp</td><td>3P Final</td><td>Stop P90</td></tr><tr><td colspan="16">Motion</td></tr><tr><td>OMG-B</td><td>1,585</td><td>231</td><td>78</td><td>135/1</td><td>231</td><td>197</td><td>63</td><td>133</td><td>133</td><td>90</td><td>200</td><td>110</td><td>77</td><td>77</td><td>2.63</td></tr><tr><td>OMG-L</td><td>1,585</td><td>231</td><td>89</td><td>137/2</td><td>231</td><td>197</td><td>75</td><td>133</td><td>133</td><td>90</td><td>200</td><td>110</td><td>77</td><td>77</td><td>2.74</td></tr><tr><td>OMG-XL</td><td>1,585</td><td>231</td><td>85</td><td>139/1</td><td>231</td><td>197</td><td>88</td><td>133</td><td>133</td><td>90</td><td>200</td><td>110</td><td>77</td><td>77</td><td>2.48</td></tr><tr><td>TextOp</td><td>1,585</td><td>231</td><td>41</td><td>73/9</td><td>231</td><td>197</td><td>48</td><td>133</td><td>133</td><td>90</td><td>200</td><td>110</td><td>77</td><td>77</td><td>6.24</td></tr><tr><td>GENMO+GMR</td><td>1,585</td><td>231</td><td>46</td><td>81/2</td><td>231</td><td>197</td><td>54</td><td>133</td><td>133</td><td>90</td><td>200</td><td>110</td><td>77</td><td>77</td><td>3.62</td></tr><tr><td>Movens-Live (Ours)</td><td>1,585</td><td>231</td><td>123</td><td>163/3</td><td>231</td><td>197</td><td>80</td><td>133</td><td>133</td><td>90</td><td>200</td><td>110</td><td>77</td><td>77</td><td>1.84</td></tr><tr><td colspan="16">Speech</td></tr><tr><td>MiniCPM-o 4.5</td><td>733</td><td>109</td><td>108</td><td>119/0</td><td>101</td><td>225</td><td>204</td><td>158</td><td>158</td><td>133</td><td>133</td><td>133</td><td>219</td><td>219</td><td>4.03</td></tr><tr><td>Venus</td><td>733</td><td>109</td><td>105</td><td>114/0</td><td>101</td><td>225</td><td>193</td><td>158</td><td>158</td><td>133</td><td>133</td><td>133</td><td>219</td><td>219</td><td>4.95</td></tr><tr><td>Gander</td><td>733</td><td>109</td><td>109</td><td>120/0</td><td>101</td><td>225</td><td>191</td><td>158</td><td>158</td><td>133</td><td>133</td><td>133</td><td>219</td><td>219</td><td>7.78</td></tr><tr><td>Movens-Live (Ours)</td><td>733</td><td>109</td><td>105</td><td>116/0</td><td>101</td><td>225</td><td>183</td><td>158</td><td>158</td><td>133</td><td>133</td><td>133</td><td>219</td><td>219</td><td>3.64</td></tr></table>
+
+## C.5. Answer Judging
+
+Whisper-large-v3 transcribes delivered PCM with greedy decoding, the source English or Chinese language setting, and word timestamps. Qwen3-4B-Instruct-2507 uses greedy decoding with at most 256 output tokens and 8,192 input tokens. Its intent prompts provide the question history, actual transcript, and generation-input cutoff, and request substantiveresponse, intent, role, and uncertainty labels. Qwen3-VL-Plus reviews answer ownership at hesitations and interruptions and answer correctness with JSON responses at temperature 0, and its correctness prompts include the question and admissible answers. When required, qwen3-omni-flash independently transcribes the actual output recording (up to 2,048 output tokens), followed by the same ownership review. Unresolved labels remain unknown, and the intended answer text never replaces the audible speech.
+
+Missing answers and incomplete recordings count as incorrect, and unresolved factual correctness is excluded only from Acc. Other tasks use a local Qwen3-4B-Instruct-2507 judge. UTMOSv2 counts each complete physical recording once, even if it is semantically split. Within-answer gaps and chunk boundaries are kept in the delivered waveform, and since the TTS module is frozen, these scores evaluate the complete speech output path.
+
+## C.6. Quality Evaluation Denominators
+
+Motion quality. All six methods use the same 2,112 windows from 1,010 contributing sessions. Of the 2,149 candidate windows defined by the source annotations, six have no quality reference, and the final 31 windows are omitted by the full-batch-of-32 policy. Both exclusions are shared across methods and do not depend on their outputs. Crops, text references, valid frames, and the learned evaluator are identical across methods within each source. The generated reference of each model is executed by the same serial whole-body tracker, and no tracking result is reused across models. Bold and underline use the full-precision best and next distinct score, and Diversity is ranked by its distance from the Diversity of the reference motion.
+
+Speech quality. Each model covers all 1,024 sources, with 1,013 expected question–answer instances (793 English and 220 Chinese), and the 11 stop-only sessions have no expected answer. All four models receive the same inputs and are scored with the same policy. We retain missing or incomplete answers as incorrect. One unresolved Venus factual verdict is excluded only from Acc. CER and WER pool the substitution, deletion, and insertion counts against the model’s own answer text, and Tab. 12 gives their reference lengths and the recordings scored by UTMOSv2.
+
+Table 12. Speech-quality counts of Tab. 4. Acc and Cov give numerator/denominator, CER and WER give the reference characters and words, and MOS gives the physical recordings scored by UTMOSv2, which can outnumber the complete answers counted by Cov.
+
+<table><tr><td>Model</td><td>Acc</td><td>Cov</td><td>CER N</td><td>WER N</td><td>MOS N</td></tr><tr><td>MiniCPM-o 4.5 [21]</td><td>633/1013</td><td>918/1013</td><td>2858</td><td>6719</td><td>1002</td></tr><tr><td>Venus [5]</td><td>521/1012</td><td>776/1013</td><td>2176</td><td>5969</td><td>809</td></tr><tr><td>Gander [54]</td><td>581/1013</td><td>879/1013</td><td>3976</td><td>9459</td><td>954</td></tr><tr><td>Movens-Live (Ours)</td><td>764/1013</td><td>974/1013</td><td>1528</td><td>5602</td><td>1004</td></tr></table>
+
+## C.7. Joint Evaluation
+
+The comparison in Tab. 5 and the joint ablations share the following cross-output rule. A takeover by the other output is a new substantive response onset in $[ t _ { \mathrm { e n d } } , \mathrm { m i n } ( t _ { \mathrm { e n d } } +$ $1 0 \mathrm { s } , t _ { \mathrm { v a l i d } } , t _ { \mathrm { o b s e r v e d } } ) )$ ). Silence, listener backchannels, and continuations do not count. We exclude a tested event if an independent input for the observed output overlaps the interval from the tested input onset through this window end. This rule depends only on input annotations and is common to all variants.
+
+Joint comparison. Tab. 5 uses the same 1,024 test sessions as Tabs. 3 and 4, and each session has one common microphone timeline and observation horizon. Movens-Live generates motion and speech together with the final checkpoint, and the two input-removal conditions use the same checkpoint with reset seed 42. They remove the speechside or motion-side input stream while keeping the common horizon and reference, rather than assembling independently generated motion and speech. The inputs contain 1,133 question starts and 2,149 motion-instruction starts, of which the cross-output rule retains 731 questions and 1,151 instructions. Partially played input prefixes remain conflicts but do not create response denominators.
+
+All five motion conditions use 2,144 common quality windows from 1,022 sources, since the batch-of-32 policy drops five of the 2,149 windows. These windows differ from the 2,112 windows of Tab. 3, and R@3 and Jerk are computed on the generated motion. Input events and motion observations use microphone time, and quality windows and pose availability both shift by −0.2 s to the reference origin. Poses are released through a 50 Hz FIFO that holds the initial or last available pose and never interpolates future poses. The availability of Movens-Live is measured from its paced execution, and that of TextOp from a causal singleserver replay of its measured generation times.
+
+Relation to Tab. 3. The R@3 of TextOp in the cascades of Tab. 5 and in Tab. 3 share the formula but not the protocol. In Tab. 3, TextOp reads the provided causal foreground text track, and its continuous trajectory is cropped at source time on 2,112 windows. In the cascades, TextOp reads the motionside audio after voice activity detection, Whisper recognition, and translation, and its motion is released through a queue replayed from measured generation times, holding the current pose until a new primitive is ready, on 2,144 windows with a different reference clock. Oracle routing removes routing errors but not recognition errors or delivery delays, so a window may still show the previous motion, such as walking, when its instruction already asks for a new one, such as raising a hand. After queuing, TextOp uses the text available at its nominal query time. The cascade R@3 therefore scores the whole oracle-routed cascade, including recognition and delivery, rather than the generation ability of TextOp alone (Sec. D.4).
+
+For motion instruction TOR, Pause and Hesitation use $\mathrm { T O R } _ { \mathrm { p o s t } }$ and other start events use TOR. Motion unknowns contribute zero to this desired-response rate and one to undesired cross-output TOR. Res. first requires a complete question to lie within one unchanged annotated motion interval, without an overlapping independent motion input, which 625 questions satisfy. It then applies the continuation metric to the matching pre-question motion, including its end-afterquestion and no-extra-action checks. A known absence of that old motion is conditionally inapplicable, while unresolved old-motion identity or continuity contributes zero. Thus the model-specific opportunity denominators are 90, 87, 82, and 135 for no routing, LLM routing, oracle routing, and Movens-Live, and Tab. 13 gives all motion counts.
+
+Table 13. Motion counts of Tab. 5. Cells give numerator/denominator, with unresolved outcomes in parentheses, and Res. has a model-specific denominator.
+
+<table><tr><td>System</td><td>Instruction TOR</td><td>Question TOR</td><td>Res.</td><td>R@3</td></tr><tr><td>No routing</td><td>1553/2149 (5)</td><td>316/731 (9)</td><td>40/90 (4)</td><td>380/2144</td></tr><tr><td>LLM routing</td><td>1356/2149 (10)</td><td>240/731 (13)</td><td>52/87 (0)</td><td>397/2144</td></tr><tr><td>Oracle routing</td><td>1462/2149 (14)</td><td>253/731 (16)</td><td>48/82 (3)</td><td>381/2144</td></tr><tr><td>Movens-Live (Ours)</td><td>2056/2149 (2)</td><td>225/731 (10)</td><td>84/135 (7)</td><td>1163/2144</td></tr><tr><td>w/o question</td><td>2049/2149 (0)</td><td>—</td><td>—</td><td>1177/2144</td></tr></table>
+
+Reading the joint comparison. Even oracle routing, which never passes questions to TextOp, changes motion after 34.61% of questions, so this rate also includes motion changes unrelated to the question. LLM routing also raises the conditional Res. from 44.44% to 59.77%, and oracle routing obtains 68.03% instruction motion TOR. TOR counts any new motion, so passing every utterance to TextOp raises it without making the motion correct, and R@3 stays between 17.72% and 18.52% for all three routings. The norouting and LLM-routing speech results coincide because they share the same MiniCPM recording. Removing questions also changes Jerk only from 123.53 to 122.28 m/s<sup>3</sup>, and removing instructions changes question speech TOR only from 74.44% to 74.06%.
+
+Speech accounting for the joint comparison. All five speech streams cover the 1,024 sessions and are scored from ASR of the delivered audio, clipped to the common horizon. An answer that ends after this horizon counts as incomplete, and incomplete or missing answers count as incorrect. As for hesitations and interruptions in Sec. C.5, sessions whose answer ownership stays unresolved after both transcriptions are excluded, which removes 38 model–sessions across the four streams that need this review. Speech TOR then excludes unresolved event outcomes, unlike the adverse bounds used for motion, and Acc further excludes unresolved factual verdicts from the 1,013 expected answers (Tab. 14).
+
+Table 14. Speech counts of Tab. 5. Excl. gives excluded sessions with their questions in parentheses, TOR gives numerator/denominator with unresolved events in parentheses, and Acc gives expected/used answers.
+
+<table><tr><td>Speech stream</td><td>Excl.</td><td>Question TOR</td><td>Acc</td><td>Instruction TOR</td></tr><tr><td>No / LLM routing</td><td>26 (25)</td><td>765/1087 (46)</td><td>988/987</td><td>401/1073 (78)</td></tr><tr><td>Oracle routing</td><td>4 (4)</td><td>825/1123 (10)</td><td>1009/1009</td><td>7/1149 (2)</td></tr><tr><td>Movens-Live (Ours)</td><td>4 (3)</td><td>833/1119 (14)</td><td>1010/1010</td><td>9/1145 (6)</td></tr><tr><td>w/o question</td><td>0 (0)</td><td>—</td><td>—</td><td>3/1150 (1)</td></tr><tr><td>w/o instruction</td><td>4 (3)</td><td>828/1118 (15)</td><td>1010/1010</td><td>—</td></tr></table>
+
+Joint ablations. Each ablation variant is evaluated at step 504,281 on the 1,024 test sessions, in which questions for speech and instructions for motion share one timeline, so its speech and motion come from the same run. We run each variant with 10 random seeds and report the mean. For each output, TOR follows Tab. 2, and the Question and Instruction columns of Tab. 6 apply it to the visual questions and the motion instructions. Sec. F.1 describes how the transitions of Tab. 8 are measured.
+
+Ablation variants. The cross-attention variants keep the shared backbone, both branches, separate memories, and private answer copies, and no mutable memory is shared between branches with different weights, so the comparison isolates the exchange of the current packet. S→M lets motion read the speech branch, and M→S lets speech read the motion branch. For the behavior-state tokens, Untied uses the same embedding lookup for motion conditioning as Tied, and without write-back a fixed neutral embedding takes the place of the written-back state, while the currentstate condition and all other inputs remain. All transition variants use H = 30, J = 20, the same solver, and fixed token positions, so neither the horizon nor the update cadence changes. Without switch supervision, training keeps the same sessions and windows but masks the motion targets after the first change of behavior state or turn within each window. It also excludes the temporal-difference stencils that cross this change, while state and speech targets remain unchanged. The TD ablation zeroes only the TD coefficients, and the progress ablation replaces the progress features with zeros. The w/o transition variant retains the flow and rootheight losses. Jerk measures the generated reference, while MPJPE measures how well the tracking controller follows it, and R@3 uses the 2,144 motion-quality windows of the joint setting.
+
+## C.8. Evaluator Validation
+
+Motion evaluator. We run the unchanged motion evaluator (Sec. C.4) on the reference motions of the 1,024 test sessions. Tab. 15 reports how often it identifies the required instruction and the error of the detected onset. We further edit the reference motions of 85 of these sessions, delaying every new motion by 0.4 s or swapping the first two instructions in the 58 sessions that have at least two. Among the responses identified in the unedited references, the evaluator detects 98.45% of the delays and 93.04% of the swaps.
+
+Table 15. Motion evaluator on the test set. Identified and Detected are percentages over the events this check covers, and onset errors are in seconds.
+
+<table><tr><td rowspan="2">Task</td><td rowspan="2">Identified↑</td><td colspan="2">Onset error</td></tr><tr><td>P50</td><td>P90</td></tr><tr><td>Turn-taking</td><td>97.74</td><td>0.60</td><td>0.80</td></tr><tr><td>Interruption</td><td>98.35</td><td>0.58</td><td>0.82</td></tr><tr><td>Pause</td><td>98.15</td><td>0.56</td><td>0.66</td></tr><tr><td>Hesitation</td><td>96.75</td><td>0.60</td><td>0.78</td></tr><tr><td>Edit</td><td>Detected↑</td><td></td><td></td></tr><tr><td>Delay by 0.4 s</td><td>98.45</td><td>—</td><td>—</td></tr><tr><td>Swap first two</td><td>93.04</td><td>—</td><td>—</td></tr></table>
+
+Answer judges. We compare Qwen3-VL-Plus with Qwen3-4B-Instruct-2507 on the recorded answers of Tab. 4. Both judges receive the same Whisper transcript, question, and reference answer with the same correctness prompts. Of the 4,052 expected answers of the four models, 3,547 have complete audible recordings, and the local judge returns no decision for three of them, all from Venus. On the remaining 3,544 answers, the two judges agree on 3,254 (91.82%), with Cohen’s κ = 0.798, and Tab. 16 breaks this down by model and language.
+
+Table 16. Agreement between the answer judges. Paired n counts answers with decisions from both judges, Null counts answers without a local decision, and No full counts expected answers without complete recordings.
+
+<table><tr><td>Model / language</td><td>Paired n</td><td>Agree (%)</td><td>κ</td><td>Null</td><td>No full</td></tr><tr><td>All answers</td><td>3,544</td><td>91.82</td><td>0.798</td><td>3</td><td>505</td></tr><tr><td>MiniCPM-o 4.5 [21]</td><td>918</td><td>89.76</td><td>0.750</td><td>0</td><td>95</td></tr><tr><td>Venus [5]</td><td>773</td><td>90.69</td><td>0.784</td><td>3</td><td>237</td></tr><tr><td>Gander [54]</td><td>879</td><td>90.78</td><td>0.791</td><td>0</td><td>134</td></tr><tr><td>Movens-Live (Ours)</td><td>974</td><td>95.59</td><td>0.869</td><td>0</td><td>39</td></tr><tr><td>English</td><td>2,778</td><td>92.04</td><td>0.800</td><td>1</td><td>393</td></tr><tr><td>Chinese</td><td>766</td><td>90.99</td><td>0.790</td><td>2</td><td>112</td></tr></table>
+
+## C.9. Units, Denominators, and Uncertainty
+
+Sessions and events. The ring of Fig. 1 counts the test-set events per session, so each session contributes its speechside task and its motion-side task once, each slice adds the speech-side and the motion-side sessions of Tab. 9, such as $1 6 9 + 1 3 3 = 3 0 2$ for turn-taking, and the six slices sum to $2 \times 1 , 0 2 4 = 2 , 0 4 8$ . Tab. 2 instead averages over individual events, and a session can contain several events of its task, such as the 77 motion-side third-party events in 29 sessions (Sec. C.3). Tab. 17 lists both counts. Counts in Tab. 17 follow the metric window of each event rather than its session label, so an initial instruction in an interruption session also contributes to turn-taking TOR. Stop-only requests do not enter replacement TOR. For motion hesitation, the pre/post counts differ because only incomplete-instruction events enter $\mathrm { T O R } _ { \mathrm { p r e } }$
+
+Table 17. Sessions and events of the test set per task. Events are those eligible for the TOR of Movens-Live in Tab. 2, and the last column gives the slices of Fig. 1. Motion hesitation and motion totals give pre/post counts.
+
+<table><tr><td rowspan="2">Task</td><td colspan="2">Speech side</td><td colspan="2">Motion side</td><td rowspan="2">Fig. 1</td></tr><tr><td>Sessions</td><td>Events</td><td>Sessions</td><td>Events</td></tr><tr><td>Turn-taking</td><td>169</td><td>733</td><td>133</td><td>1,585</td><td>302</td></tr><tr><td>Interruption</td><td>120</td><td>109</td><td>332</td><td>231</td><td>452</td></tr><tr><td>Backchannel</td><td>225</td><td>225</td><td>197</td><td>197</td><td>422</td></tr><tr><td>Pause</td><td>158</td><td>158</td><td>133</td><td>133</td><td>291</td></tr><tr><td>Hesitation</td><td>133</td><td>133</td><td>200</td><td>90/200</td><td>333</td></tr><tr><td>Third-party</td><td>219</td><td>219</td><td>29</td><td>77</td><td>248</td></tr><tr><td>Total</td><td>1,024</td><td>1,577</td><td>1,024</td><td>2,313/2,423</td><td>2,048</td></tr></table>
+
+Headline comparisons. Fig. 5 compares Movens-Live with the strongest baseline of each metric in Tabs. 2 to 4. In interaction decisions, the largest gains are at backchannels and hesitations for motion and at pauses for speech, where Movens-Live holds its ongoing behavior instead of reacting to speech cues alone. In response quality, Movens-Live improves every metric shown, from 4.1% for UTMOSv2 to 73.2% for Fall.
+
+Confidence intervals. We resample independent source groups (Sec. C.1) and give 95% bootstrap intervals for the headline comparisons in Tab. 18, resampling Movens-Live and the strongest baseline in pairs. We draw 10,000 paired bootstrap samples from 628 connected groups of sessions that share a protected video, motion take, instruction recording, or question–answer audio source, and all events and windows of a sampled group are kept with the same multiplicity for both methods. R@3 keeps its batches of 32 candidate texts, and the intervals are conditional on the test sessions and the recorded outputs. None of the intervals of the differences contains zero.
+
+(a) Interaction decisions of Tab. 2  
+![](images/835aa47b131fd13b1d3ae39eab3bcebc2fdc13bddb8a9fb9a3f6f11f01d6495b.jpg)
+
+(b) Relative gains of Tabs. 2 to 4  
+![](images/208594e2744138fe0748cdcfaf55dafc08ccbc948d689095c4cb034c76122372.jpg)  
+Figure 5. Headline comparisons. (a) Interaction decisions of Tab. 2, with the strongest baseline of each metric in parentheses. (b) Relative improvement of Movens-Live over the strongest baseline on motion and speech quality. Tab. 3 also lists FID, Matching, and Diversity, on which an OMG model leads. Arrows mark the better direction.
+
+Table 18. Headline comparisons with 95% bootstrap intervals. Values are those of the main tables, and the difference is Movens-Live minus the strongest baseline of each row.
+
+<table><tr><td>Metric</td><td>Tab.</td><td>Movens-Live</td><td>95% CI</td><td>Strongest baseline</td><td>Value</td><td>95% CI</td><td>Difference</td><td>95% CI</td></tr><tr><td>Motion backchannel TOR (%)↓</td><td>2</td><td>4.57</td><td>[1.91, 8.20]</td><td>TextOp</td><td>31.98</td><td>[24.32, 38.95]</td><td>-27.41</td><td>[-35.15, -18.49]</td></tr><tr><td>Motion backchannel Res. (%)↑</td><td>2</td><td>96.25</td><td>[90.91, 100.00]</td><td>TextOp</td><td>75.00</td><td>[61.54, 87.50]</td><td>+21.25</td><td>[7.89, 35.12]</td></tr><tr><td>Motion hesitation Final (%)↑</td><td>2</td><td>90.00</td><td>[83.96, 95.33]</td><td>OMG-L</td><td>42.73</td><td>[33.85, 51.96]</td><td>+47.27</td><td>[35.78, 58.04]</td></tr><tr><td>Motion interruption Final (%)↑</td><td>2</td><td>63.20</td><td>[57.39, 68.42]</td><td>OMG-L</td><td>47.62</td><td>[40.78, 53.05]</td><td>+15.58</td><td>[7.69, 24.15]</td></tr><tr><td>Speech pause  $\text{TOR}_{\text{pre}} (\%) \downarrow$ </td><td>2</td><td>9.49</td><td>[5.23, 14.10]</td><td>Venus</td><td>64.56</td><td>[56.72, 72.33]</td><td>-55.07</td><td>[-63.46, -46.72]</td></tr><tr><td>Speech hesitation  $\text{TOR}_{\text{pre}} (\%) \downarrow$ </td><td>2</td><td>47.37</td><td>[37.75, 57.14]</td><td>Venus</td><td>73.68</td><td>[66.41, 80.87]</td><td>-26.31</td><td>[-36.76, -15.83]</td></tr><tr><td>Jerk (m/s $^3$ )↓</td><td>3</td><td>120.82</td><td>[119.17, 122.52]</td><td>OMG-B</td><td>200.86</td><td>[193.21, 209.96]</td><td>-80.04</td><td>[-88.55, -72.85]</td></tr><tr><td>MPJPE (mm)↓</td><td>3</td><td>33.54</td><td>[32.59, 34.75]</td><td>OMG-L</td><td>43.52</td><td>[41.81, 45.72]</td><td>-9.98</td><td>[-11.85, -8.04]</td></tr><tr><td>Fall (%)↓</td><td>3</td><td>0.33</td><td>[0.10, 0.62]</td><td>OMG-L</td><td>1.23</td><td>[0.54, 2.11]</td><td>-0.90</td><td>[-1.63, -0.26]</td></tr><tr><td>Acc (%)↑</td><td>4</td><td>75.42</td><td>[72.55, 78.15]</td><td>MiniCPM-o 4.5</td><td>62.49</td><td>[59.34, 65.74]</td><td>+12.93</td><td>[8.76, 16.70]</td></tr><tr><td>Instruction R@3 (%)↑</td><td>5</td><td>54.24</td><td>[52.04, 56.56]</td><td>LLM routing</td><td>18.52</td><td>[16.76, 20.28]</td><td>+35.72</td><td>[33.41, 38.16]</td></tr></table>
+
+## D. Baseline Details
+
+## D.1. Motion Baselines
+
+The motion baselines take no spoken instructions, and speech recognition would add errors of its own, so they read a streaming text track of the user’s words, while Movens-Live hears only the raw audio. OMG additionally receives features of the preceding 2 s of audio. The track is a sliding window of the latest words, updated on the same 0.4 s packet clock as Movens-Live, without turn boundaries and without third-party speech. We checked the timing of this track on all 2,107 user utterances in the motion inputs of the test set, with utterance onsets and offsets from the audio energy, and on 1,415 words of 171 utterances, 150 drawn at random and 21 from seven sessions with unusual timing, with the word timestamps of Whisper small.en. Tab. 19 shows that the text almost never leads the speech and lags it by about one packet. OMG at three scales and TextOp generate G1 motion directly, with 50M, 300M, and 500M parameters for OMG-B, OMG-L, and OMG-XL, and GENMO generates human motion that GMR [6] retargets to the G1. All motion baselines are trained on the Movens-Duplex training set and share the G1 embodiment, evaluator, and tracking policy of Movens-Live. TextOp is trained on the English subset for
+
+300,000 updates in three 100,000-update stages, with batch size 512, learning rate 10<sup>−4</sup>, FP32, and seed 42, with CLIP and the motion VAE frozen. Its native 50 Hz representation has 57 channels over 23 actuated joints, with two history and eight future frames per primitive and four primitives per training chain. GENMO uses a 100,000-update training budget, batch size 32, BF16, seed 42, and cosine learning-rate decay from $2 \times 1 0 ^ { - 5 } ~ \mathrm { t o } ~ 1 0 ^ { - 6 }$ on the English subset, and evaluation uses its validation-selected checkpoint at update 72,000. It uses a 30 Hz SMPL representation with 60 history and 60 future frames, executes 12 frames per call, and is retargeted by GMR. Both read causally available foreground transcripts with a 0.1 s reference guard, without ground-truth turn boundaries.
+
+Table 19. Timing of the text track read by the motion baselines.
+
+<table><tr><td>Check</td><td>Result</td></tr><tr><td>Words shown before they are spoken</td><td>3 of 1,415, by 0.12 to 0.56 s, all in drawn-out fillers such as “I mean”</td></tr><tr><td>Lag of a word after it is spoken</td><td>Median 0.42 s</td></tr><tr><td>Lag of an utterance after it ends</td><td>Median 0.42 s, 90% within 0.64 s, maximum 1.12 s</td></tr><tr><td>Utterances shown at once</td><td>211 of the 1,800 utterances with at least 3 words and 1 s of speech</td></tr><tr><td>Third-party speech in the track</td><td>None</td></tr><tr><td>Update interval</td><td>0.4 s, the packet clock of Movens-Live</td></tr></table>
+
+## D.2. Speech Baselines
+
+The speech baselines are used with their released checkpoints. We use MiniCPM-o 4.5 (revision eb4141de2455), Venus (a1d95d3ac614), and Gander (24fc4cc8543f) with their pretrained audio-generation modules, BF16, and SDPA. Each streaming call consumes one second of 16 kHz audio and one video frame and uses native sampling. MiniCPM-o and Gander use the system prefix “Streaming Omni Conversation.”, while Venus uses its native preparation defaults, and all three share the reference speaker waveform. Seeds are 0, 42, and 0, and speaking-token caps per call are 20, 20, and 256, respectively. Gander uses 50 speech tokens per unit and at most 400 in its final unit. PCM enters a causal FIFO queue no earlier than the input endpoint and after previously queued PCM, without overlap. This media-clock schedule is distinct from wall-clock throughput.
+
+## D.3. Cascades
+
+The cascades of Tab. 5 pair MiniCPM-o 4.5 for speech with the same Movens-Duplex-trained, 300,000-update TextOp checkpoint used in Tabs. 2 and 3, held fixed at inference. TextOp receives actual Whisper-large-v3 recognition, translated into English under greedy decoding for all three routing conditions, matching its English CLIP conditioning. Its causal front-end uses 20 ms VAD frames, aggressiveness 2, 0.4 s endpoint silence, 0.1 s pre-roll, a 0.06 s minimum voiced duration, and a 15 s maximum chunk. No annotated utterance boundaries, ground-truth transcripts, or reference answers are supplied to this frontend. Without routing, TextOp receives every recognized utterance. LLM routing uses Qwen3-4B-Instruct-2507 with greedy decoding, at most 64 new tokens, and at most 16 previously recognized utterances. Its prompt requests one Boolean motion instruction. The router passes starts, changes, stops, resumes, restarts, maintained motion, and corrections, and drops visual questions, spoken-answer requests, acknowledgments, and quoted third-party speech unless they explicitly direct the robot’s body. It does not rewrite the transcript. Invalid router JSON is dropped and recorded. The no-routing and LLM-routing rows share exactly the same full-input MiniCPM recording, so their three speech measurements are identical. Oracle routing uses input annotations to separate the speech-side and motion-side streams. It still runs the same actual-ASR front-end for TextOp and does not substitute ground-truth text. It serves as a routing reference rather than an upper bound, since recognition errors and generation delays remain. ASR and routing each use an independent causal availability queue per source session, with completion times derived from the measured service time after the chunk endpoint.
+
+## D.4. Cascade Controls
+
+From Tab. 3 to Tab. 5. Tab. 20 relates the R@3 of TextOp in Tab. 3 to that of the cascades in Tab. 5, with the same 300,000-step TextOp checkpoint (Sec. D.3) and one generated stream per session. Two added rows give TextOp the reference English sentence of each instruction, available 0.1 s after the actual utterance ends on the 0.4 s packet grid with 30 s of text context, and differ only in delivery. Sourcetime cropping scores the motion at its nominal source time, whereas the replayed queue releases it after the measured generation time through the causal 50 Hz FIFO of the cascades. On the same 2,144 windows, delivery alone changes R@3 only from 37.41% to 36.75%, whereas recognized speech in place of these reference sentences lowers it to 17.72–18.52% for all three routings. The drop of the cascades thus comes mainly from their speech front end, namely voice activity detection, recognition, and translation, which Movens-Live avoids by reading raw audio. Even with the reference sentences, TextOp remains far below the 54.24% of Movens-Live on the same windows, as it does with the text track of Tab. 3 (45.79% against 57.10%).
+
+Table 20. R@3 of TextOp under different text inputs and motion delivery. Only the two sentence-reference rows form a matched pair, and the other rows keep the protocols of Tabs. 3 and 5.
+
+<table><tr><td>Text</td><td>Routing</td><td>Delivery</td><td>Windows</td><td>R@3↑</td></tr><tr><td>Track</td><td>—</td><td>Source-time crop</td><td>2,112 of Tab. 3</td><td>45.79</td></tr><tr><td>Sentence ref.</td><td>—</td><td>Source-time crop</td><td>2,144 joint</td><td>37.41</td></tr><tr><td>Sentence ref.</td><td>—</td><td>Replayed queue</td><td>2,144 joint</td><td>36.75</td></tr><tr><td>ASR</td><td>Oracle</td><td>Replayed queue</td><td>2,144 joint</td><td>17.77</td></tr><tr><td>ASR</td><td>LLM</td><td>Replayed queue</td><td>2,144 joint</td><td>18.52</td></tr><tr><td>ASR</td><td>None</td><td>Replayed queue</td><td>2,144 joint</td><td>17.72</td></tr><tr><td colspan="4">Movens-Live (Ours), raw audio, 2,144 joint windows</td><td>54.24</td></tr></table>
+
+Joint comparison at a glance. Fig. 6 plots the rates of Tab. 5.
+
+Stronger cascades. In Tab. 5, LLM routing filters only the input of TextOp, so MiniCPM-o 4.5 still answers 37.37% of instructions. Tab. 21 adds cascades that route the input of both outputs and whose motion model is trained on Movens-Duplex like the motion baselines of Tabs. 2 and 3, namely TextOp and OMG-L, the motion baseline with the highest R@3 in Tab. 3. MiniCPM-o 4.5 stays the speech model, since it reaches the highest Acc among the speech baselines (Tab. 4), and all cascades follow the protocol and metrics of Tab. 5. The router adds a Boolean speech request for spoken-answer requests, the rules for dropping utterances apply only to motion instruction, and the decoding and history limits are unchanged. For LLM routing, accepted audio segments enter the corresponding causal queue after measured ASR and routing completion, within the original session horizon. TextOp retains English CLIP conditioning, and OMG-L retains its native English text and past-twosecond audio conditioning. Each motion backend uses its own measured generation times. Both motion backends share the same speech stream for a given routing condition. The TextOp oracle row is the oracle cascade of Tab. 5. Motion Res. uses 94, 82, 62, and 83 eligible events in cascaderow order (135 for Movens-Live). Among the LLM-routed cascades, TextOp reaches the highest instruction R@3 of 18.24%, far below the 54.24% of Movens-Live. The Question TOR, Acc, and Instruction TOR denominators of the shared LLM-routed speech stream are 1,096, 1,011, and 1,148, against 1,123, 1,009, and 1,149 for oracle routing.
+
+![](images/20f3ce1f654d35cad4399390541ba3b1b9c6b3e4d4fe5440a385bce9a9e40eba.jpg)  
+Figure 6. Joint comparison of Tab. 5. Rates of the cascades and Movens-Live on questions and instructions that share one timeline. Arrows mark the better direction, Jerk is omitted because less motion also lowers it, and oracle routing, hatched, uses annotated input streams as a reference.
+
+Table 21. Stronger cascades in the joint setting. LLM routing filters the input of both outputs, and both motion models are trained on Movens-Duplex. Columns and units follow Tab. 5, and bold marks the best, excluding oracle routing and Jerk.
+
+<table><tr><td rowspan="3">System</td><td colspan="4">Question</td><td colspan="4">Instruction</td></tr><tr><td colspan="2">Speech</td><td colspan="2">Motion</td><td colspan="3">Motion</td><td>Speech</td></tr><tr><td>TOR↑</td><td>Acc↑</td><td>TOR↓</td><td>Res.↑</td><td>TOR↑</td><td>R@3↑</td><td>Jerk↓</td><td>TOR↓</td></tr><tr><td colspan="9">MiniCPM-o 4.5 [21] + TextOp [69] trained on Movens-Duplex</td></tr><tr><td>LLM routing</td><td>54.29</td><td>31.16</td><td>32.69</td><td>56.38</td><td>61.33</td><td>18.24</td><td>117.93</td><td>10.63</td></tr><tr><td>Oracle routing</td><td>73.46</td><td>58.28</td><td>34.61</td><td>58.54</td><td>68.03</td><td>17.77</td><td>127.34</td><td>0.61</td></tr><tr><td colspan="9">MiniCPM-o 4.5 [21] + OMG-L [35]</td></tr><tr><td>LLM routing</td><td>54.29</td><td>31.16</td><td>45.01</td><td>51.61</td><td>85.34</td><td>16.98</td><td>88.33</td><td>10.63</td></tr><tr><td>Oracle routing</td><td>73.46</td><td>58.28</td><td>56.50</td><td>49.40</td><td>90.60</td><td>34.19</td><td>140.88</td><td>0.61</td></tr><tr><td>Movens-Live (Ours)</td><td>74.44</td><td>67.82</td><td>30.78</td><td>62.22</td><td>95.67</td><td>54.24</td><td>123.53</td><td>0.79</td></tr></table>
+
+## E. VAD-Adapted Speech Baseline
+
+Scope of comparison. We report ROMA [64] + VAD separately from the main tables because an external voice activity detection (VAD) rule, rather than the model itself, decides when it speaks. Tabs. 22 and 23 give its scores under the scoring protocol of the main tables.
+
+Configuration. We retain the native Thinker/Talker of ROMA and use the Qwen speech system prompt with a 128-token chunk budget. A WebRTC VAD gate replaces the trained Speak Head for response admission, where at least 200 ms of speech followed by 800 ms of silence admits a response, and an open reply continues. The adapter receives no reference question text or annotated turn boundaries.
+
+Interpreting timing scores. The VAD rule rarely answers a paused question before it is complete, with pause $\mathrm { T O R } _ { \mathrm { p r e } }$ at 2.42%, but it also answers only 75.78% of the completed questions and follows the new question in only 35.16% of interruptions, against 91.77% and 97.03% for Movens-Live in Tab. 2. A fixed silence rule thus trades premature answers for missed ones, whereas Movens-Live learns from the stream itself when to respond.
+
+Quality and exclusions. All 1,024 sessions were run, and the unresolved-ownership policy excludes 6 sessions (1 hesitation and 5 interruption), leaving 1,018. Rate denominators follow the metric-specific known-event policy, and missing or incomplete answers count as failures.
+
+## F. Additional Results
+
+## F.1. Cross-Event Transition Stability
+
+Tab. 8 measures cross-event transitions on the motion-side interruptions of the test set. The 332 motion-side interruption sessions contain 419 interruption events, namely 231 replacement requests and 188 emergency stops (Sec. A.4). Transition stability uses the 144 sessions with replacement requests, which contain all 231 of them and no emergency stop. The tracking policy runs serially from the start of each session, and Jerk, MPJPE, and Fall are measured from the first annotated interruption to the end of the session, with equal weight per session. Generated references are resampled to 30 Hz, and the tracking policy runs at 50 Hz with ten simulation substeps. Final is reported alongside, so inaction cannot count as a stable transition, and every variant is averaged over 10 seeds (Sec. C.7).
+
+Table 22. Interaction decisions of the VAD-adapted speech system. Columns follow Tab. 2, Stop is the median latency in seconds, and the others are in %.
+
+<table><tr><td>Task</td><td>Turn-taking</td><td colspan="4">Interruption</td><td colspan="2">Backchannel</td><td colspan="2">Pause</td><td colspan="3">Hesitation</td><td colspan="2">Third-party</td></tr><tr><td>Model</td><td>TOR↑</td><td>TOR↑</td><td>Resp.↑</td><td>Stop↓</td><td>Final↑</td><td>TOR↓</td><td>Res.↑</td><td>TORpre↓</td><td>TORpost↑</td><td>TORpre↓</td><td>TORpost↑</td><td>Final↑</td><td>TORresp↑</td><td>Final↑</td></tr><tr><td>ROMA [64] + VAD</td><td>86.88</td><td>50.00</td><td>43.85</td><td>2.59</td><td>35.16</td><td>0.00</td><td>87.02</td><td>2.42</td><td>75.78</td><td>34.76</td><td>93.29</td><td>74.39</td><td>86.06</td><td>84.85</td></tr></table>
+
+Table 23. Speech quality of the VAD-adapted speech system. Columns follow Tab. 4, and Acc, CER, WER, and Cov are in %.
+
+<table><tr><td>Model</td><td>Acc↑</td><td>ZH CER↓</td><td>EN WER↓</td><td>UTMOSv2↑</td><td>Cov↑</td></tr><tr><td>ROMA [64] + VAD</td><td>36.60</td><td>14.70</td><td>10.17</td><td>3.23</td><td>77.80</td></tr></table>
+
+Falls after interruptions. Tab. 24 reports the fall rate after interruptions for the variants that remove the core components of Movens-Live. Without cross-event transition learning, the robot falls in 1.81% of the interruption sessions, and Movens-Live reduces this rate by 92.3% to 0.14%. Removing gated cross-attention or write-back keeps the fall rate at 0.14% and 0.28%, whereas removing all three components raises it to 2.15%. Continuing from the ongoing motion thus also keeps the robot from falling when it is interrupted, as motivated in Sec. 1.
+
+Table 24. Falls after interruptions. Transition denotes cross-event transition learning, and the first row is Movens-Live.
+
+<table><tr><td>Gated cross-attention</td><td>Write-back</td><td>Transition</td><td>Fall (%)↓</td></tr><tr><td>√</td><td>√</td><td>√</td><td>0.14</td></tr><tr><td>×</td><td>√</td><td>√</td><td>0.14</td></tr><tr><td>√</td><td>×</td><td>√</td><td>0.28</td></tr><tr><td>√</td><td>√</td><td>×</td><td>1.81</td></tr><tr><td>×</td><td>×</td><td>×</td><td>2.15</td></tr></table>
+
+Relation to real-time chunking. Real-time chunking [11] freezes the actions certain to be executed and inpaints the rest at inference time, without retraining, to hide the inference delay between chunks. In Tab. 8, the closest variant is w/o switch supervision, which retains the 10-frame prefix across switches at inference but masks cross-event motion super vision during training. Supervision across switches raises Final from 40.69% to 45.45%, lowers MPJPE from 60.83 to 47.83 mm, and lowers Jerk from 113.87 to 106.40 m/s<sup>3</sup>, so supervision across events adds to what a prefix kept at inference provides.
+
+## F.2. Additional Ablation Results
+
+Gated cross-attention. Exchanging in both directions keeps the desired responses close to no exchange, with 70.50% and 70.30% for speech on questions and 91.34% and 91.86% for motion on instructions (Tab. 6). Each oneway direction lowers the speech response to questions to 66.52–68.73%.
+
+Behavior-state tokens. With untied readout, write-back lowers premature takeovers at hesitations from 81.11% to 68.89% but raises them at pauses from 72.18% to 74.44%, and hesitation Final drops from 45.45% to 42.73% (Tab. 7).
+
+Cross-event transitions. As d grows from 0 to 5 and 10, Jerk falls from 306.66 to 127.89 and 106.40 m/s<sup>3</sup>, and Final rises from 34.63% to 39.83% and 45.45% (Tab. 8).
+
+Overview. Fig. 7 plots the main results of Tabs. 6 to 8.
+
+## F.3. Preliminary Ablation with Event-Window Metrics
+
+Before the ablation in Sec. 5.5, we evaluated the same variants at step 204,809 with event-window metrics. These metrics count an event only when every required operation falls inside fixed annotated windows and no forbidden operation occurs, and joint timing success further requires a timely spoken answer and uninterrupted motion for each visual question asked during a motion. Since these metrics are strict for such an early checkpoint and differ from those of the main tables, the ablation in Sec. 5.5 trains the variants to step 504,281, averages them over 10 seeds, and evaluates them with the per-event metrics of Tabs. 2 and 3.
+
+## F.4. Amount of Motion
+
+Less motion also lowers Jerk (Tab. 5), so Tab. 25 reports how much each method of Tab. 3 moves. We use the same 2,112 scored windows as Tab. 3, resampled to 30 Hz. Root speed is the norm of the horizontal displacement per second, and joint speed is the mean absolute angular speed over the 29 joints. A frame is moving if root speed exceeds 0.10 m/s or mean joint speed exceeds 0.20 rad/s. We exclude padding and the first frame without a preceding pose, average within each window, and then weight windows equally. Movens-Live moves less than the OMG models and TextOp but more than GENMO+GMR. OMG-L moves about as much as Movens-Live, with 54.03% against 53.18% moving frames and 0.46 against 0.42 rad/s joint speed, yet its Jerk is 79% higher (216.85 against $1 2 0 . 8 2 \mathrm { m } / \mathrm { s } ^ { 3 } )$ , so the smoothness of Movens-Live is not explained by less motion.
+
+![](images/81f49c65f8e7726f42c1df9fabc3a81f2e3167294cfd13b0cf3d356bcef8cc0e.jpg)
+
+![](images/2857224201946c31f34c368706db26169ed33e642491b04f5971ba066e37ce4a.jpg)
+
+![](images/e98743813b8fe439a63347b16ccedd8f33e4c3597ce478224c5c7400dab6b26a.jpg)
+
+(c) Cross-event transitions, Tab. 8  
+![](images/19b9dae96206d51d41084e74629b5c22e27541918ea969f67543dd201f7b7bf3.jpg)  
+Figure 7. Ablations of Tabs. 6 to 8. (a) Takeovers by the other output, which gated cross-attention in both directions reduces most. (b) Premature takeovers and Final at pauses and hesitations for the four readout and write-back variants, where WB denotes write-back. (c) Final against post-interruption Jerk for the transition variants, where Movens-Live keeps d = 10 frames. Arrows mark the better direction.
+
+Table 25. Amount of motion in the windows of Tab. 3. Jerk repeats Tab. 3, speeds are means over frames, and Moving is the percentage of moving frames.
+
+<table><tr><td>Method</td><td>Jerk (m/s3)</td><td>Root (m/s)</td><td>Joints (rad/s)</td><td>Moving (%)</td></tr><tr><td>Reference</td><td>52.40</td><td>0.26</td><td>0.58</td><td>63.91</td></tr><tr><td>OMG-B [35]</td><td>200.86</td><td>0.25</td><td>0.44</td><td>55.85</td></tr><tr><td>OMG-L [35]</td><td>216.85</td><td>0.24</td><td>0.46</td><td>54.03</td></tr><tr><td>OMG-XL [35]</td><td>232.62</td><td>0.23</td><td>0.47</td><td>52.41</td></tr><tr><td>TextOp [69]</td><td>241.85</td><td>0.28</td><td>0.53</td><td>58.65</td></tr><tr><td>GENMO+GMR [6, 38]</td><td>288.21</td><td>0.15</td><td>0.32</td><td>45.81</td></tr><tr><td>Movens-Live (Ours)</td><td>120.82</td><td>0.20</td><td>0.42</td><td>53.18</td></tr></table>
+
+## F.5. Real-World Deployment
+
+We deploy Movens-Live on a Unitree G1 humanoid robot in the joint setting of Sec. 5.4, with the hardware in Sec. B.3. The model runs in real time on the microphone audio and camera video of the robot, and the SONIC controller executes the generated whole-body motion while the answers are spoken. Tab. 26 lists the sessions in the deployment video: four for each interaction task and one continuous session of 114.6 s that chains all six tasks. Fig. 8 follows the continuous session, and Fig. 9 shows one frame from each of the 24 task sessions.
+
+## G. Limitations
+
+Benchmark. Movens-Duplex sessions are composed on one timeline, so real conversations may contain disfluencies and overlaps that the benchmark does not cover. User speech comes from eight synthetic voices and third-party speech is mixed at controlled levels, whereas real users and rooms add further variation. Visual questions are written from one reference frame about static attributes and have short
+
+Table 26. Real-world sessions in the deployment video. Durations are in seconds.
+
+<table><tr><td>Task</td><td>Sessions</td><td>Duration</td></tr><tr><td>Turn-taking</td><td>4</td><td>31.7</td></tr><tr><td>Interruption</td><td>4</td><td>53.9</td></tr><tr><td>Backchannel</td><td>4</td><td>40.0</td></tr><tr><td>Pause</td><td>4</td><td>51.2</td></tr><tr><td>Hesitation</td><td>4</td><td>51.2</td></tr><tr><td>Third-party</td><td>4</td><td>35.8</td></tr><tr><td>Continuous session with all tasks</td><td>1</td><td>114.6</td></tr><tr><td>Total</td><td>25</td><td>378.4</td></tr></table>
+
+answers, so they test grounding in the current view rather than reasoning over events or long explanations.
+
+Evaluation. The answer judges are language models, and UTMOSv2 is an automatic estimate of naturalness.
+
+Model. The speech memory does not keep earlier answers (Sec. B.5), and all results use one robot and one tracking controller.
+
+## H. Relation to Prior Work
+
+## H.1. Capability Marks
+
+In Tab. 1, SP marks systems that respond with speech, and WB systems that generate whole-body humanoid motion, including the legs and the root, rather than arm actions or upper-body gestures. FD marks systems that keep listening while they respond and decide online whether and when to respond, without push-to-talk or a fixed turn boundary. MC marks systems that change their motion without first cutting off the ongoing motion, so that the next motion starts from the momentum of the previous one, as in limitation 3) of Sec. 1, and a dash marks systems without motion output. The marks describe the published systems, and Input lists the inputs that drive the response.
+
+User: "Walk... Um... no." keeps listening
+
+![](images/1851ff26edca2543e5cd242746649743791f105b9a8cf926070e233f3404310d.jpg)  
+"Brushing dust off." follows the corrected reguest  
+User: "That's right." keeps the posture  
+Interrupted: "Brushing dust off." switches mid-motion
+
+![](images/1255fa407329c962f8c1d2d3beb4531973d7793939441865e2608f80bbdd9c3f.jpg)  
+User: "Acting like... let me think...' waits through the pause  
+Third party: "Mike, what's the weather today?" ignored  
+Q: "What color are my clothes?" "Black." while dancing  
+Q: "What am I holding in my hand?' "You are holding a computer." while walking backwards
+
+Figure 8. A continuous real-world session of Movens-Live on a Unitree G1. Top: task segments of the 114.6-second session and the speech of the user, a third party, and the robot. Bottom: frames at the numbered times, with the ego view of the robot inset in (9) and (10). Faces are blurred.
+
+OMG [35] predicts G1 whole-body motion chunk by chunk from recent motion history with smooth transitions between time-varying commands, and TextOp [69] accepts streaming text commands that can be modified during one continuous execution, so both receive MC, but neither speaks nor decides whether a command is meant for the robot. π [10] maps an image and an instruction to manipulator actions. Moshi [22], MiniCPM-o 4.5 [21], and Venus [5] are full-duplex models without motion output. ELLSA [66], VITA-E [46], and MIRA [43] are embodied full-duplex systems with manipulation or gestures that stop the ongoing action on a barge-in (Sec. H.2).
+
+## H.2. Embodied Full-Duplex Systems
+
+ELLSA [66] routes each modality to its own experts and fuses them through one attention backbone, takes speech and images as input, outputs text, speech, and manipulation actions, and stops the action on an action barge-in. VITA-E [46] runs two vision-language-action instances and lets the vision-language model emit special tokens as system commands, such as a halt token that stops the arm action of a humanoid. MIRA [43] routes each reply of a companion robot to social behaviors or to streaming co-speech gestures, and on a barge-in it terminates the active motion and holds the last safe pose before a new motion starts from there. Movens-Live differs from these systems in three ways. Each output keeps its own memory written by its own branch, so the same packet is remembered with different interpretations, and the branches exchange only their reading of the current packet through gated cross-attention (Tab. 6). Its behavior-state tokens are decided at every packet, read out with the vocabulary embeddings, and written back as the next input, rather than emitted as occasional commands (Tab. 7). Its whole-body motion continues across interaction events instead of being stopped (Tab. 8).
+
+![](images/e0c5886c3b23f5cbe66ff308604a3d040aad1316289467ebaa5848144bfd9cb1.jpg)  
+Figure 9. Real-world sessions of the six interaction tasks. One frame from each of the 24 task sessions in the deployment video, taken while the robot executes the final request. Captions give the instruction, with → marking a change of request, “. . . ” a pause, and quotes a backchannel or a filler. In the third-party sessions, a bystander speaks while the robot follows the user.
+
+## H.3. Streaming Motion Generation
+
+Streaming motion generators condition each chunk on recent motion, and OMG [35] and TextOp [69] change smoothly when the text command changes. Movens-Zero [15] connects overlapping chunks under continuously updated instructions and robot states with multimodal real-time chunking. These methods follow commands that a user or an external system issues. In Movens-Live, the model itself decides from the audiovisual stream when the motion changes, and the generator is trained on windows that cross these decisions (Sec. 3.3).
+
+## H.4. Scope of the Claims
+
+We call Movens-Live end-to-end because one network maps raw audio and video packets to behavior states, answer speech, and whole-body reference motion, and all its trainable parts are trained with the single objective in Eq. (4). The encoders, the shared backbone, and the TTS module are frozen parts of this network, and the tracking controller that executes the reference motion lies outside it. The claims of being first refer to the combination in Tab. 1: generating concurrent speech and whole-body humanoid motion, deciding online whether, when, and how each output responds to a continuous audiovisual stream, and keeping the motion continuous across interaction events. Prior work addresses each of these abilities separately (Sec. 2), whereas Movens-Live combines them in one model, and Movens-Duplex is the first benchmark that evaluates them together.
+
+## I. Resources and Broader Impact
+
+## I.1. Released Resources
+
+The project page https://movens-live.github.io provides the code for training, streaming inference, and evaluation (with the judge prompts), the model weights, and Movens-Duplex with its annotations and splits. It also hosts a deployment video (6 min 58 s) of all sessions in Tab. 26, with subtitles for all speech, an inset of the ego view of the robot, and blurred faces and screens. The video opens with the continuous session of Fig. 8 at 00:10, followed by the four sessions of each task at 02:05 (turn-taking), 02:41 (interruption), 03:40 (backchannel), 04:25 (pause), 05:21 (hesitation), and 06:18 (third-party speech), as in Fig. 9.
+
+## I.2. Licenses
+
+Movens-Duplex is built from BONES-SEED [12], AgiBot World 2026 [2], EgoDex [32], AliMeeting [74], AISHELL-1 [14], AMI [16], LibriSpeech [55], and DEMAND [62], and each part follows the license of its source.
+
+## I.3. Broader Impact
+
+Humanoids that listen while they move could assist people in homes and public spaces without push-to-talk. A robot that decides by itself when to move must also stay safe near people, so a deployment should keep an emergency stop and speed limits that do not depend on the learned model. Always-on microphones and cameras also record bystanders, so their recordings should stay on the robot or be anonymized. During the real-world deployment of Sec. F.5, a hardware emergency stop and speed limits were in place, the robot moved only inside a marked safety area, and an operator supervised it at all times. All participants other than the authors gave informed consent.

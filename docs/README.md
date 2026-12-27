@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-10-26 ~ 2026-11-24</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-27</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 52 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 26 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>41</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>15</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-11-24 17:40:12 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-27 23:48:57 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期（2026-10-26~11-24）共筛选52篇论文，其中精读41篇、速读11篇，重点关注人形机器人的反应式物体交互与感知运动。最值得看的两篇满分精读是《ReGATE》的循环门控视觉融合方案和《STEP》的显式预测时空训练框架；速读论文中，《Zero-HLM》则展示了无真机数据也能泛化的移动操作。普通读者可优先从这两篇精读入手，理解“感知-预测-动作”闭环，再按需查阅速读中的轻量化部署案例。</p>
+<p>今天更新26篇论文（精读15篇、速读11篇），人形机器人的全身控制与泛化评测成为焦点。最值得看的是《WBC-Agent》（9.0/10）提出的自改进智能体规模化路线，以及《EmbodiGrade》（9.0/10）从实验室技能到真实世界应用的具身泛化基准。普通读者可先读这两篇的摘要，判断自改进与人形全身控制是否值得长期跟进。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">41 篇</strong>
+    <strong class="dpr-home-dashboard-count">15 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ReGATE: Recurrent Gated Visual Fusion for Reactive Humanoid-Object Interaction">ReGATE: Recurrent Gated Visual Fusion for Reactive Humanoid-Object Interaction</span></li><li><span class="dpr-home-dashboard-paper-title" title="STEP: Spatiotemporal Training with Explicit Prediction for Perceptive Humanoid Locomotion">STEP: Spatiotemporal Training with Explicit Prediction for Perceptive Humanoid Locomotion</span></li><li><span class="dpr-home-dashboard-paper-title" title="LocoMuJoCo: A Comprehensive Imitation Learning Benchmark for Whole-Body Control">LocoMuJoCo: A Comprehensive Imitation Learning Benchmark for Whole-Body Control</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="WBC-Agent: Scaling Self-Improving Agents for Humanoid Whole-Body Control">WBC-Agent: Scaling Self-Improving Agents for Humanoid Whole-Body Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="EmbodiGrade: Benchmarking Embodied Generalization from Lab Skills to Real-World Works">EmbodiGrade: Benchmarking Embodied Generalization from Lab Skills to Real-World Works</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Dive to Rise: Motion-Driven Humanoid Goalkeeping with Diving Saves and Whole-Body Recovery">From Dive to Rise: Motion-Driven Humanoid Goalkeeping with Diving Saves and Whole-Body Recovery</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid <strong>41</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid <strong>15</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Zero-HLM: Generalizable Humanoid Loco-Manipulation without Real Robot Data">Zero-HLM: Generalizable Humanoid Loco-Manipulation without Real Robot Data</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning Multi-Phase Robot Loco-Manipulation via Phase-Conditioned Policy Optimization">Learning Multi-Phase Robot Loco-Manipulation via Phase-Conditioned Policy Optimization</span></li><li><span class="dpr-home-dashboard-paper-title" title="SONIC-K1: Porting a Universal Humanoid Motion Tracker to a Small Humanoid on a Single GPU">SONIC-K1: Porting a Universal Humanoid Motion Tracker to a Small Humanoid on a Single GPU</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="When Does a Spare Arm Steady the Torso? Reach-Dependent Counterbalancing on a Full-Size Humanoid with Learned Locomotion Policies">When Does a Spare Arm Steady the Torso? Reach-Dependent Counterbalancing on a Full-Size Humanoid with Learned Locomotion Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="PACEM: A Policy-Aware Coverage Expansion Method for Iterative Self-Augmentation of Humanoid Motion Libraries">PACEM: A Policy-Aware Coverage Expansion Method for Iterative Self-Augmentation of Humanoid Motion Libraries</span></li><li><span class="dpr-home-dashboard-paper-title" title="Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation">Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid <strong>11</strong></span></div>
 </section>

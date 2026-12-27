@@ -1,0 +1,661 @@
+# COLM: CONTROLLABLE GENERATION FOR TEXT-DRIVEN HUMANOID LOCO-MANIPULATION
+
+Han Jiang<sup>∗</sup> Siheng Zhao<sup>∗‡</sup> Ting-Hsuan Chen Yue Wang<sup>†</sup>
+
+USC Physical Superintelligence (PSI) Lab
+
+<sup>∗</sup>Equal contribution <sup>†</sup>Corresponding author <sup>‡</sup>Project lead
+
+<sup></sup> Project Page <sup>§</sup> Code
+
+![](images/5910a3705792e022d5d9259f205f658547683ba9a3805aab643b1396b20dd58a.jpg)  
+Figure 1: CoLM generates diverse loco-manipulation motions conditioned on text and spatial constraints and demonstrates its applicability to real-world tasks.
+
+## ABSTRACT
+
+Humanoid loco-manipulation requires coordinated whole-body motion that is semantically aligned, contact-consistent, spatially controllable, and physically executable. However, collecting such motion data through teleoperation or motion capture is costly, while existing generative approaches do not model or control the manipulated object. To this end, we present CoLM, a framework for generating and executing humanoid loco-manipulation from language and explicit object-level spatial constraints. Given a text description, object geometry, and the initial humanoid and object states, CoLM jointly generates humanoid and object motion while supporting spatial control ranging from a target object pose to a full trajectory. To provide training data at scale, we construct a humanoid loco-manipulation dataset by retargeting existing human-object interaction data to humanoid with contact-guided refinement. We further introduce the interaction field, a dense representation of humanoid-object spatial relations that serves as a shared interaction objective across generation and execution. Experiments show that CoLM outperforms existing baselines in motion quality, semantic fidelity, contact preservation, and dynamic executability, while satisfying specified object-level spatial constraints without sacrificing contact quality. We further demonstrate the real-world applicability of CoLM through successful execution of diverse loco-manipulation tasks on a Unitree G1 humanoid. Additional results are available on our website.
+
+## 1 INTRODUCTION
+
+Humanoid loco-manipulation is more than generating plausible whole-body motion. A humanoid must coordinate locomotion and contact to move an object to a desired pose or along a prescribed path. This calls for controllability at both the semantic and geometric levels: language specifies what interaction to perform, while object-level spatial constraints specify where the object should go and how it should move. Additionally, the humanoid must preserve the robot–object contacts required by the interaction throughout the motion. However, obtaining such motion remains a major bottleneck. Teleoperation (He et al., 2024; Ben et al., 2025; Ze et al., 2025) and motion capture (Li et al., 2023; Bhatnagar et al., 2022) provide high-quality references but are difficult to scale due to the need for specialized setups and manual operation. Generative model, however, offers a scalable alternative by synthesizing diverse humanoid loco-manipulation motion from user-specified conditions.
+
+Despite recent advances in humanoid motion generation, most existing approaches (Rempe et al., 2026; Mao et al., 2025; Xie et al., 2026b; Li et al., 2026) generate diverse body-only motions from text but do not model or control the manipulated object. Prior human–object interaction methods (Peng et al., 2025; Diller & Dai, 2024; Xu et al., 2023) bring objects into the generation process, but adapting their outputs to humanoid robots introduces a substantial embodiment gap. Consequently, generating humanoid loco-manipulation that follows both task descriptions and specified object motion while preserving physical interaction remains challenging.
+
+We present CoLM, a framework for generating and executing humanoid loco-manipulation from language and object-level spatial constraints (Fig. 1). Given a text description, object geometry, and the initial states of the humanoid and object, CoLM jointly generates humanoid and object motion. In addition to language, it supports spatial control from an object target pose to a complete trajectory, enforced as hard spatial constraint. A goal-conditioned RL policy then tracks the generated motion for physical execution. To provide training data at scale, we retarget six public human– object interaction datasets to humanoid robot and introduce contact-guided refinement to recover contacts lost during body-only retargeting, producing around 10k humanoid loco-manipulation trajectories. To preserve interaction geometry during both generation and execution, we introduce an interaction field, a dense representation of robot–object spatial relations. During generation, the field is jointly predicted with motion and used to enforce geometric consistency. During execution, it defines a dense tracking reward that encourages the robot to preserve the reference interaction geometry. Experiments show that CoLM generates humanoid loco-manipulation motions with more accurate object contact than existing baselines, satisfies specified object spatial constraints while maintaining contact, and improves physical execution through interaction-aware tracking. We further demonstrate the successful deployment of CoLM on a real Unitree G1 robot.
+
+In summary, our contributions are threefold:
+
+• We introduce CoLM, a unified framework for language-conditioned humanoid loco-manipulation generation with explicit object-level spatial control and physical robot execution.
+
+• To support scalable learning of contact-rich interactions, we build a 10K-scale humanoid locomanipulation dataset using a retargeting pipeline with explicit contact-guided refinement.
+
+• We introduce interaction field, which explicitly models humanoid-object spatial relations and improves both motion generation and tracking when used as a shared interaction objective.
+
+## 2 RELATED WORKS
+
+<table><tr><td>Method</td><td>Emb.</td><td>Object</td><td>Text</td><td>Object Control</td><td>Constraint</td></tr><tr><td>CHOIS (2024)</td><td>Human</td><td>√</td><td>√</td><td>√</td><td>Soft</td></tr><tr><td>DreamControl (2025)</td><td>Human</td><td>✗</td><td>√</td><td>✗</td><td>✗</td></tr><tr><td>Kimodo (2026)</td><td>Robot</td><td>✗</td><td>√</td><td>✗</td><td>✗</td></tr><tr><td>OMG (2026)</td><td>Robot</td><td>✗</td><td>√</td><td>✗</td><td>✗</td></tr><tr><td>GRAIL (2026a)</td><td>Robot</td><td>√</td><td>√</td><td>✗</td><td>✗</td></tr><tr><td>VLK (2026)</td><td>Robot</td><td>√</td><td>√</td><td>✗</td><td>✗</td></tr><tr><td>CoLM</td><td>Robot</td><td>√</td><td>√</td><td>√</td><td>Hard</td></tr></table>
+
+Table 1: Comparison of representative methods.
+
+![](images/dfdfd32d7076b3a2c04f10d4b1e66587baa8a4d8ca8f0672018a42b7723718e0.jpg)  
+Figure 2: Distribution of our curated dataset.
+
+Humanoid Loco-Manipulation Early humanoid loco-manipulation methods address individual tasks through reward engineering (Liu et al., 2025; Dao et al., 2024), or use specialized architectures such as skill blending and hierarchical task policies (Kuang et al., 2025; Zhang et al., 2025). More recent approaches formulate loco-manipulation as a motion-tracking problem, training policies to jointly follow reference humanoid and object trajectories and thereby reducing the need for taskspecific reward design (Weng et al., 2025; Zhao et al., 2025; Xie et al., 2026a; Zhao et al., 2026). This paradigm, however, relies on suitable reference motions, which are typically acquired through teleoperation (He et al., 2024; Ze et al., 2025), motion capture (Li et al., 2023; Bhatnagar et al., 2022), or video reconstruction (Weng et al., 2025; Xie et al., 2026a) and remain costly and difficult to obtain at scale. In contrast, CoLM directly generates humanoid loco-manipulation data from text and explicit object-level spatial constraints, providing a scalable data source for physical execution.
+
+![](images/82308759432bd3f627cb506497a3b0b48a6b944eafbb3db3c4ddf1ab34dce819.jpg)  
+Figure 3: Overview of CoLM, including humanoid loco-manipulation dataset curation, interactionaware controllable motion generation, and whole-body tracking.
+
+Motion and Interaction Generation. Text-to-motion models (Tevet et al., 2022; Chen et al., 2023; Zhang et al., 2024) synthesize human motion from language but typically omit objects and their interactions. Human-object interaction generation methods, such as CHOIS (Li et al., 2024), jointly model human and object motion but are designed for human embodiments. Recent works extend generation to humanoids: DreamControl (Kalaria et al., 2025) controls human joints before retargeting the generated motion to humanoid robot, whereas Kimodo (Rempe et al., 2026) directly generates motion on the robot embodiment. However, these methods impose spatial control on body motion without explicitly modeling or controlling the manipulated object. In contrast, CoLM jointly generates humanoid and object motion under explicit object-level spatial constraints (Table 1), supporting control through target poses, intermediate waypoints, and full trajectories.
+
+## 3 METHOD
+
+## 3.1 DATASET CURATION
+
+Our dataset is constructed from six public human–object interaction datasets (Li et al., 2023; Bhatnagar et al., 2022; Jiang et al., 2023; Zhang et al., 2023; Zhao et al., 2024; Huang et al., 2022). Each clip consists of paired human and object motion trajectories $\{ ( \mathbf { h } _ { t } , \mathbf { m } _ { t } ) \} _ { t = 1 } ^ { T }$ , together with the corresponding object mesh $\mathcal { M } .$ To convert these clips into humanoid loco-manipulation trajectories $\{ ( \mathbf { r } _ { t } , \mathbf { \dot { o } } _ { t } ) \} _ { t = 1 } ^ { T }$ , we first retarget the human motion $\mathbf { h } _ { t }$ to an initial robot motion b<sub>t</sub> (Araujo et al., 2025), as shown in Fig. 3. Since body-only retargeting does not accurately preserve physical contacts, we subsequently apply contact-guided refinement using contacts extracted from the source data. Specifically, we first adjust the object motion $\mathbf { m } _ { t }$ to align with the original contact locations, yielding $\mathbf { o } _ { t }$ . We then refine $\mathbf { b } _ { t }$ to recover these contacts while preserving motion fidelity. The optimization further encourages temporal smoothness and stable foot placement while enforcing jointlimit and nonpenetration constraints, ultimately producing $\mathbf { r } _ { t } .$ Fig. 2 shows the dataset distribution across source datasets, object types, and motion types. More details are provided in Appendix A.2.
+
+## 3.2 COLM-GENERATOR
+
+Using the curated trajectories, CoLM-Generator jointly models robot motion, object motion, and their interaction geometry. Conditioned on a text prompt and object geometry, it generates humanoid loco-manipulation trajectories while optionally satisfying user-specified spatial constraints.
+
+## 3.2.1 MOTION REPRESENTATION
+
+At each sequence timestep t, we represent the motion as $\mathbf { x } _ { t } ~ = ~ \left[ \mathbf { r } _ { t } ~ \left| ~ \mathbf { o } _ { t } ~ \right| ~ \mathbf { L } _ { t } \right]$ . Here, $\mathbf { r } _ { t }$ encodes the robot motion, including the root pose, joint poses, joint velocities, and binary foot-contact. $\mathbf { o } _ { t }$ encodes the object pose and velocity and $\mathbf { L } _ { t }$ encodes the interaction field.
+
+Interaction Field. Although interaction geometry is implicit in the motion trajectories, we encode it explicitly as a dense interaction field $\mathbf { L } _ { t }$ to provide direct supervision for their spatial coupling, and facilitate the learning of coordinated robot–object motion. Let $\mathbf { p } _ { t } \in \mathbb { R } ^ { K \times 3 }$ denote robot body keypoints in the object-centric frame, and let $\mathbf { q } \in \breve { \mathbb { R } } ^ { M \times 3 }$ denote farthest-point samples of the object mesh $\mathcal { M }$ . We stack $\mathbf { p } _ { t }$ and q as $\mathbf { V } _ { t } \in \mathbb { R } ^ { ( K + M ) \times 3 }$ , whose i-th row is $\mathbf { v } _ { t , i } ,$ and treat the $K { + } M$ points as nodes of a fully connected graph and assign normalized inverse-distance weights:
+
+$$
+d _ {t, i j} = \| \mathbf {v} _ {t, i} - \mathbf {v} _ {t, j} \| _ {2}, \qquad W _ {t, i j} = \frac {d _ {t , i j} ^ {- 1}}{\sum_ {\ell \neq i} d _ {t , i \ell} ^ {- 1}} \quad \text { for } i \neq j, \qquad W _ {t, i i} = 0.\tag{1}
+$$
+
+The interaction field is then defined as:
+
+$$
+\mathbf {L} _ {t} = (\mathbf {I} - \mathbf {W} _ {t}) \mathbf {V} _ {t} = \mathbf {V} _ {t} - \mathbf {W} _ {t} \mathbf {V} _ {t} \in \mathbb {R} ^ {(K + M) \times 3}.\tag{2}
+$$
+
+Each row of $\mathbf { L } _ { t }$ represents the offset of a robot keypoint or object surface point from its surrounding spatial configuration. The inverse-distance weighting emphasizes nearby geometry, causing robot– object relations to change smoothly as the robot approaches and contacts the object. This provides a dense interaction signal beyond binary contact states. We then flatten $\mathbf { L } _ { t }$ into a feature vector.
+
+## 3.2.2 MODEL ARCHITECTURE
+
+Multi-Stream Transformer. CoLM-Generator adopts a multi-stream Transformer (Vaswani et al., 2017) with separate streams for robot motion $\mathbf { r } _ { t } ,$ object motion $\mathbf { o } _ { t } ,$ and interaction field $\mathbf { L } _ { t } .$ . We prepend three conditioning tokens to each stream: the diffusion step, object geometry, and text prompt. The object geometry is encoded using a Basis Point Set representation (Prokudin et al., 2019), while the text prompt is encoded using CLIP (Radford et al., 2021). Each stream first processes its modality independently. A three-way cross-attention module then enables information exchange among the robot, object, and interaction streams. By explicitly encoding the relative geometry between the robot and object, the interaction stream provides interaction-aware features that guide the two motion streams toward geometrically consistent robot-object interactions.
+
+Training Objective. We train CoLM-Generator with the $\mathbf { x } _ { \mathrm { 0 } }$ -prediction formulation of DDPM (Ho et al., 2020). We first apply a component-wise reconstruction loss $\mathcal { L } _ { \mathrm { r e c } }$ to supervise the predicted robot motion, object motion, and interaction field. However, component-wise reconstruction alone doesn’t ensure consistent interaction geometry. We thus apply forward kinematics to the predicted robot motion, recompute the interaction field from the predicted robot and object motions, and align its body-keypoint features with the ground truth:
+
+$$
+\mathcal {L} _ {\mathrm{cons}} = \sum_ {t = 1} ^ {T} \sum_ {k = 1} ^ {K} w _ {t, k} \left\| \mathbf {L} _ {t, k} ^ {\mathrm{fk}} (\hat {\mathbf {x}} _ {0}) - \mathbf {L} _ {t, k} ^ {\mathrm{gt}} \right\| _ {2} ^ {2}, \qquad w _ {t, k} = \frac {\exp \left(- d _ {t , k} ^ {\mathrm{gt}} / \tau\right)}{\sum_ {j = 1} ^ {K} \exp \left(- d _ {t , j} ^ {\mathrm{gt}} / \tau\right)}.\tag{3}
+$$
+
+Here, $\mathbf { L } _ { t , k } ^ { \mathrm { f k } }$ and $\mathbf { L } _ { t , k } ^ { \mathrm { g t } }$ denote the recomputed and ground-truth interaction field for body keypoint k at timestep $t . \ w _ { t , k }$ is a softmax over the distance $d _ { t , k } ^ { \mathrm { g t } }$ from keypoint k to its nearest object-surface sample, so the loss concentrates on keypoints near contact. The final objective is $\begin{array} { r } { \mathcal { L } = \mathcal { L } _ { \mathrm { r e c } } + \mathcal { L } _ { \mathrm { c o n s } } . } \end{array}$
+
+## 3.2.3 SPATIAL CONTROL
+
+Beyond text-conditioned generation, practical tasks may specify how the object should move. CoLM-Generator supports three forms of spatial control: a full object trajectory, a target object pose, and a set of intermediate waypoints. We unify them through masked conditioning. The fulltrajectory mode conditions the object pose at every frame, whereas the target and waypoint modes condition it only at the specified frames. During training, entries of the noisy sequence $\mathbf { x } _ { t }$ selected by a binary mask m are replaced with their clean values from $\mathbf { x } _ { 0 } .$ . In all modes, the complete first frame is conditioned to specify the initial state. The model then predicts the remaining robot motion, object motion, and interaction field. At inference time, we reimpose the constraints before each network evaluation and after each denoising update:
+
+$$
+\mathbf {x} _ {t} \leftarrow \mathbf {m} \odot \mathbf {x} ^ {\mathrm{cond}} + (1 - \mathbf {m}) \odot \mathbf {x} _ {t},\tag{4}
+$$
+
+where $\mathbf { x } ^ { \mathrm { c o n d } }$ contains the clean first-frame features and specified object poses. For the target and waypoint modes, we additionally apply endpoint gradient guidance to shape the approach toward the final pose. Hard conditioning ensures that the generated kinematic reference exactly satisfies the specified poses, while guidance shapes the motion between them. More details are in Appendix B.5.
+
+## 3.3 COLM-TRACKER
+
+While CoLM-Generator produces reference data, physical execution requires a policy that tracks them under robot and object dynamics. We therefore train an interaction-aware whole-body tracking policy with an asymmetric actor-critic architecture optimized using PPO (Schulman et al., 2017). Standard robot and object tracking rewards supervise the two trajectories separately but do not explicitly preserve their relative geometry. We address this with an additional interaction reward.
+
+Interaction Reward. We define the interaction reward using the same interaction field employed by CoLM-Generator (Eq. 2). At each timestep $t ,$ we compute $\bar { \mathbf { L } } _ { t } ^ { \mathrm { c u r } }$ from the simulated state and $\dot { \bf L } _ { t } ^ { \mathrm { r e f } }$ from the reference trajectory:
+
+$$
+r _ {t} ^ {\mathrm{IF}} = \exp \left(- \frac {1}{\sigma} \sum_ {i = 1} ^ {K + M} \alpha_ {i} \left\| \mathbf {L} _ {t, i} ^ {\mathrm{cur}} - \mathbf {L} _ {t, i} ^ {\mathrm{ref}} \right\| _ {2}\right),\tag{5}
+$$
+
+where $\alpha _ { i }$ applies the same distance-based softmax weighting as in ${ \mathcal { L } } _ { \mathrm { c o n s } } ,$ computed from the reference keypoint-to-anchor distances, and σ controls the reward sensitivity. This reward encourages the tracker to preserve the reference robot–object geometry throughout execution. Additional policy and training details are provided in Appendix C.
+
+## 4 EXPERIMENTS
+
+We evaluate CoLM from data construction to physical execution. We first assess motion quality in the retargeted dataset (Sec. 4.1), then evaluate the generator’s semantic fidelity and executability (Sec. 4.2.1) and its ability to satisfy object-level spatial constraints (Sec. 4.2.2). We further evaluate loco-manipulation tracking in simulation (Sec. 4.3) and demonstrate the complete framework on a real humanoid (Sec. 4.4). Finally, ablations examine the contributions of interaction-field prediction, geometric consistency, and the interaction reward (Sec. 4.5).
+
+## 4.1 RETARGETING QUALITY EVALUATION
+
+<table><tr><td>Method</td><td>Jitter ( $10^{2}$  m/s $^{3}$ ) ↓</td><td>Contact F1 (%) ↑</td><td>Gap (cm) ↓</td></tr><tr><td>OmniRetarget</td><td>2.45</td><td>43.1</td><td>6.60</td></tr><tr><td>GMR</td><td>0.85</td><td>28.8</td><td>10.26</td></tr><tr><td>Ours</td><td>0.47</td><td>82.5</td><td>4.42</td></tr></table>
+
+Table 2: Quantitative results of retargeting. Best results are in bold. Our method best preserves source contacts, with the highest Contact F1, smallest contact gap, and lowest jitter.
+
+![](images/d465aadb1485d1ef0319a53c197bdc9b54b7910266ab95c5aa98701d26f91d82.jpg)  
+Figure 4: Qualitative results of retargeting. Our method preserves accurate contact.
+
+We evaluate whether contact-guided refinement recovers source contacts while preserving motion smoothness. All methods are compared on the 9,130 clips for which OmniRetarget returns feasible solutions (Appendix E.2).
+
+Baselines. We compare our method against existing methods. GMR (Araujo et al., 2025) is a general retargeting method that optimizes body motion without explicitly modeling the object. OmniRetarget (Yang et al., 2025) explicitly preserves human-object spatial relations during retargeting.
+
+Metrics. Jitter measures the third-order smoothness of joint positions. Contact F1 compares binary contact labels for each frame and body region, using human-object proximity for source labels and robot-link–object proximity for retargeted labels. We report the harmonic mean of precision and recall. Gap measures link-to-object surface distance where source contacts are lost.
+
+Results. Table 2 shows that contact-guided refinement recovers accurate contact while improving motion smoothness. Contact F1 reaches 82.5%, exceeding the interaction-aware OmniRetarget by 39.4 percentage points and GMR by 53.7 points. The contact gap decreases to 4.42 cm from 6.60 cm and 10.26 cm, respectively, while jitter is lowest at 0.47. These gains provide more faithful contact references for downstream training without sacrificing motion smoothness. Fig. 4 illustrates that while GMR and OmniRetarget lose contact, our method preserves it.
+
+## 4.2 COLM-GENERATOR EVALUATION
+
+## 4.2.1 TEXT-CONDITIONED GENERATION
+
+We evaluate on 597 of the 600 test sequences after filtering short clips, covering diverse object and motion categories. All methods share the train/test split (Appendix E.3).
+
+Baselines. DreamControl (Kalaria et al., 2025) generates human motion under joint-level control before retargeting to G1; Kimodo (Rempe et al., 2026) directly generates robot motion with end-effector control. For both methods, we extract end-effector poses from ground-truth motions as control conditions and pair the generated body motions with ground-truth object trajectories for evaluation. CHOIS (Li et al., 2024) jointly generates human and object motion from object waypoints. CHOIS + Retarget applies our contact-guided retargeting pipeline to the generated human motion; CHOIS (G1) directly generates robot and object motion on the same embodiment as our model. Ours (Human) + Retarget uses our generator on a human skeleton before retargeting, testing the embodiment gap against direct robot-space generation.
+
+Metrics. We evaluate all the methods from three aspects. Details are provided in Appendix E.1. Semantic fidelity. We evaluate whether the generated motion matches the text description and follows the distribution of real motions. We use a TMR (Petrovich et al., 2023) evaluator trained on our training split and report FID between generated and reference motion embeddings, R@3 for text-motion retrieval, MM-Dist between motion and text embeddings, and Diversity.
+
+Kinematic quality. We evaluate whether the generated motion preserves meaningful humanoidobject interaction geometry. We report Contact F1, Foot Skate, and Jitter. Contact F1 compares generated contacts with robot reference contacts; Jitter measures third-order positional variation. Foot Skate measures foot speed over frames labelled as foot contact, quantifying unintended sliding. Dynamic executability. We evaluate whether generated motions can be executed in a physical environment. Joint Limit measures the fraction of joint-angle samples outside the URDF limits, while Tracking SR measures whether a physics-based tracker successfully follows each generated sequence. Tracking SR uses the same 100 clips and success criterion as Sec. 4.3.
+
+Results. CoLM-Generator improves semantic fidelity, contact preservation, and executability together (Table 3). Compared with CHOIS (G1) on the same embodiment, it reduces FID by 43% (3.14 to 1.80) and improves Contact F1 and Tracking SR by 21.9 and 30.6 percentage points, reaching 71.2% and 89.9%. It also achieves the best R@3 and MM-Dist among generated methods, with near-ground-truth diversity (1.39 vs. 1.40). Direct robot-space generation improves Contact F1 by 2.5 points and SR by 5.6 points over Ours (Human) + Retarget, bringing it within 1.5 points of ground truth. Foot skating remains low, although retargeting-based methods achieve fewer jointlimit violations. The higher SR despite this trade-off suggests that kinematic validity alone does not determine interaction executability. Compared with Kimodo, Contact F1 and SR improve by 15.3 and 21.4 points despite its ground-truth end-effector conditions. This gap highlights the value of jointly modeling body-object interaction beyond specifying body-level control signals. Fig. 5 illustrates improved contact preservation. In Pull Chair, CHOIS + Retarget, CHOIS (G1), and Kimodo lose hand contact; in Carry Trashcan, Kimodo places the object against the torso instead of maintaining hand contact. DreamControl totally fails to preserve interaction across all the tasks. Our method maintains the intended hand-object contacts in these examples.
+
+## 4.2.2 SPATIAL CONTROL
+
+We evaluate whether CoLM-Generator can satisfy spatial constraints while preserving interaction.
+
+![](images/46c473c4d3a8b69612757f8e084c08aafa24e840af4c0da2bdddc6c2e95201eb.jpg)  
+Figure 5: Qualitative results of CoLM-Generator and other methods. Green dashed circles denote correct contacts, while red dashed circles denote lost contacts or wrong contacts.
+
+Table 3: Quantitative results and ablations of loco-manipulation generation. IF denotes the Interaction Field generation branch and ${ \mathcal { L } } _ { \mathrm { c o n s } }$ the geometric consistency loss. FID is multiplied by 100 for readability. Foot Skate is in cm/s and Jitter is in $1 0 ^ { 2 } \mathrm { m } / \mathrm { s } ^ { 3 }$ . Contact F1, Joint Limit and Tracking SR are in %. Best and second best results are highlighted.
+
+<table><tr><td rowspan="2">Method</td><td colspan="4">Semantic Fidelity</td><td colspan="3">Kinematic Quality</td><td colspan="2">Dynamic Executability</td></tr><tr><td>FID ↓</td><td>R@3 ↑</td><td>MM-Dist ↓</td><td>Diversity →</td><td>Contact F1 ↑</td><td>Foot Skate ↓</td><td>Jitter ↓</td><td>Joint Limit ↓</td><td>Tracking SR ↑</td></tr><tr><td>Ground Truth</td><td>0.10</td><td>0.709</td><td>0.690</td><td>1.40</td><td>100.0</td><td>3.45</td><td>0.45</td><td>0.70</td><td>91.4</td></tr><tr><td>DreamControl</td><td>4.89</td><td>0.545</td><td>0.760</td><td>1.27</td><td>28.5</td><td>8.98</td><td>1.58</td><td>1.69</td><td>35.8</td></tr><tr><td>Kimodo</td><td>3.79</td><td>0.661</td><td>0.756</td><td>1.33</td><td>55.9</td><td>5.81</td><td>0.43</td><td>2.59</td><td>68.5</td></tr><tr><td>CHOIS + Retarget</td><td>3.56</td><td>0.583</td><td>0.775</td><td>1.34</td><td>51.2</td><td>7.52</td><td>0.29</td><td>0.28</td><td>64.3</td></tr><tr><td>CHOIS (G1)</td><td>3.14</td><td>0.659</td><td>0.734</td><td>1.37</td><td>49.3</td><td>8.21</td><td>0.57</td><td>0.95</td><td>59.3</td></tr><tr><td>Ours (Human) + Retarget</td><td>2.83</td><td>0.667</td><td>0.703</td><td>1.37</td><td>68.7</td><td>4.13</td><td>0.17</td><td>0.33</td><td>84.3</td></tr><tr><td>Ours w/o IF</td><td>2.92</td><td>0.676</td><td>0.715</td><td>1.38</td><td>63.2</td><td>4.42</td><td>0.40</td><td>0.84</td><td>75.3</td></tr><tr><td>Ours w/o  $\mathcal{L}_{\text{cons}}$ </td><td>2.76</td><td>0.680</td><td>0.705</td><td>1.36</td><td>62.0</td><td>4.31</td><td>0.39</td><td>0.81</td><td>76.4</td></tr><tr><td>Ours w/o IF &amp;  $\mathcal{L}_{\text{cons}}$ </td><td>3.24</td><td>0.665</td><td>0.726</td><td>1.37</td><td>56.0</td><td>4.49</td><td>0.42</td><td>0.91</td><td>71.1</td></tr><tr><td>Ours</td><td>1.80</td><td>0.687</td><td>0.697</td><td>1.39</td><td>71.2</td><td>4.34</td><td>0.41</td><td>0.82</td><td>89.9</td></tr></table>
+
+Baselines. Since DreamControl (Kalaria et al., 2025) and Kimodo (Rempe et al., 2026) do not support object-level spatial control, we include CHOIS + Retarget, CHOIS (G1), and the humanskeleton variant of our method. Ours (Human) + Retarget tests the effect of imposing spatial constraints before retargeting, while CHOIS (G1) compares object-level control on the same robot embodiment without subsequent retargeting.
+
+Metrics. Control accuracy is measured by translation and orientation errors. We report both finalframe errors, $T _ { \mathrm { o b j } } ^ { \mathrm { e n d } }$ and $O _ { \mathrm { o b j } } ^ { \mathrm { e n d } }$ , and sequence-level errors, $T _ { \mathrm { o b j } }$ and $O _ { \mathrm { o b j } }$ , averaged over all frames. Translation error is measured by Euclidean distance, while orientation error is measured by geodesic rotation distance. Interaction quality is evaluated using Contact F1, Foot Skate, and Jitter, following the same definitions as in Sec. 4.2.1.
+
+Results. CoLM-Generator satisfies hard object-level spatial constraints while maintaining contact (Fig. 6 and Table 4). Contact F1 remains at 70.1–72.3% across control modes, close to the default 71.2% and above all compared methods. Conditioned poses are fixed during denoising, giving zero final-pose errors in all modes and zero sequence-level errors under full-trajectory control; these guarantees apply to generated references. In contrast, the human-skeleton variant incurs 13.23 cm final translation error after retargeting even with full-trajectory control. Direct robot-space generation also improves Contact F1 over this variant by 4.8, 1.0, and 3.0 points under target, waypoint, and full-trajectory control, respectively, combining accurate spatial control with better interaction quality. Adding waypoints reduces our sequence-level translation and orientation errors from 24.07 cm and 32.00<sup>◦</sup> to 19.39 cm and 24.98<sup>◦</sup>. CHOIS (G1) has similar sequence-level errors but misses the endpoint by 8.12 cm and 12.15<sup>◦</sup>, with 46.3% Contact F1.
+
+![](images/ea4e04c5d4700d251b654b6509180e76ecb7a2451a3d5904203e5e665d4baae3.jpg)  
+Figure 6: Qualitative results of spatial control ability. The setup illustrates the initial object positions and the target pattern formed by moving the objects to desired locations. Our method accurately fulfills these spatial constraints, forming exactly the target pattern in all three control modes.
+
+Table 4: Quantitative results of motion generation with spatial control. $T _ { \mathrm { o b j } } ^ { \mathrm { e n d } }$ and $T _ { \mathrm { o b j } }$ are in cm, O<sup>end</sup><sub>obj</sub> and $O _ { \mathrm { o b j } }$ are in degrees. Best and second best results are highlighted.
+
+<table><tr><td rowspan="2">Method</td><td rowspan="2">Mode</td><td colspan="4">Control Accuracy</td><td colspan="3">Kinematic Quality</td></tr><tr><td> $T_{\text{obj}}^{\text{end}} \downarrow$ </td><td> $O_{\text{obj}}^{\text{end}} \downarrow$ </td><td> $T_{\text{obj}} \downarrow$ </td><td> $O_{\text{obj}} \downarrow$ </td><td>Contact F1 ↑</td><td>Foot Skate ↓</td><td>Jitter ↓</td></tr><tr><td>Ground Truth</td><td>-</td><td>0</td><td>0</td><td>0</td><td>0</td><td>100.0</td><td>3.45</td><td>0.45</td></tr><tr><td>CHOIS + Retarget</td><td>waypoints</td><td>17.37</td><td>46.70</td><td>20.80</td><td>41.23</td><td>51.2</td><td>7.52</td><td>0.29</td></tr><tr><td>CHOIS (G1)</td><td>waypoints</td><td>8.12</td><td>12.15</td><td>19.45</td><td>21.57</td><td>46.3</td><td>9.93</td><td>0.56</td></tr><tr><td rowspan="3">Ours (Human) + Retarget</td><td>target</td><td>20.90</td><td>1.59</td><td>28.88</td><td>35.49</td><td>67.5</td><td>3.29</td><td>0.19</td></tr><tr><td>waypoints</td><td>20.70</td><td>1.59</td><td>25.34</td><td>28.83</td><td>69.1</td><td>3.32</td><td>0.20</td></tr><tr><td>full trajectory</td><td>13.23</td><td>1.56</td><td>11.02</td><td>1.56</td><td>68.8</td><td>3.43</td><td>0.20</td></tr><tr><td rowspan="3">Ours</td><td>target</td><td>0.00</td><td>0.00</td><td>24.07</td><td>32.00</td><td>72.3</td><td>4.21</td><td>0.45</td></tr><tr><td>waypoints</td><td>0.00</td><td>0.00</td><td>19.39</td><td>24.98</td><td>70.1</td><td>4.28</td><td>0.41</td></tr><tr><td>full trajectory</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0.00</td><td>71.8</td><td>4.41</td><td>0.48</td></tr></table>
+
+## 4.3 COLM-TRACKER EVALUATION
+
+We evaluate 100 CoLM-Generator references from the test set: 20 each for carry, push, pull, kick, and sit. They cover 48 objects from all six datasets and two-hand, one-hand, foot, and pelvis contacts. Each tracker trains one policy per clip; we report category-wise and overall averages.
+
+Baselines. We compare with HDMI (Weng et al., 2025) and OmniRetarget (Yang et al., 2025). OmniRetarget follows reference body and object trajectories through standard motion tracking rewards. HDMI jointly introduces a reward to encourage contacts.
+
+Metrics. We report success rate (SR) and final object pose errors. SR is the percentage of rollouts completed without termination and with mean object position error at most 20 cm. Final translation and orientation errors, $T _ { \mathrm { o b j } } ^ { \mathrm { e n d } }$ and $O _ { \mathrm { o b j } } ^ { \mathrm { e n d } }$ , compare the rollout-end object pose with the intended final pose (Appendix E.1).
+
+Results. CoLM-Tracker improves both execution success and final object error (Fig. 7), leading on all metrics across all categories. Overall SR reaches 89.9%, exceeding HDMI and OmniRetarget by 7.2 and 43.9 points, with gains of 3.6–8.7 points over HDMI across categories. Average final translation and orientation errors decrease to 9.2 cm and 8.5<sup>◦</sup>, from HDMI’s 14.6 cm and $\mathrm { 1 3 . 6 ^ { \circ } }$ and OmniRetarget’s 35.3 cm and 29.3<sup>◦</sup>, reducing both errors by about 37% relative to HDMI.
+
+## 4.4 REAL-WORLD DEPLOYMENT
+
+We deploy CoLM on a Unitree G1 to evaluate whether the framework can generate and execute diverse loco-manipulation tasks from language and spatial constraints in the real world.
+
+Setup. We design four tasks: Carry Box, Carry Tripod, Kick Box, and Sit Down, covering hand, foot, and pelvis contact. We estimate the initial object pose using FoundationPose (Wen et al., 2024), generate a reference, and train a tracker for deployment. In Carry Box, we examine the spatial control ability by commanding different target box destinations. All physical object instances are unseen in our motion dataset to test the generalization ability of CoLM.
+
+Carry Box To Deskarry Box To Cabine  
+Carry Box To Bed  
+![](images/92459c3e2c3b8fbc7846ea82ee4a3c44038203e374451ffaf445f29e04299099.jpg)
+
+![](images/b51fe4b263e2836f5fe33cbb8d5d854a7ad43e3f57fccaf246ceeb3e3b810afb.jpg)
+
+![](images/a9598d89bff3ae992c171ccb7ad35dc65d43896b289a0a73ce44d56c9b10867d.jpg)  
+Figure 7: Tracker comparison and interaction reward ablation. Results are evaluated on the same 100 generated reference clips across five interaction categories with 1024 environments.
+
+![](images/e033a7d8e43d2172021afd0e3e1f134418735270af65b00ecca0856588c86ef9.jpg)  
+Figure 8: Real-world deployment of CoLM. Left: the three commanded target box poses, and the success rate over 20 trials per task. Right: the four tasks executed on the real humanoid.
+
+Results. Fig. 8 demonstrates the generated motion and hardware execution across four tasks. 111 of 120 trials succeed (92.5%), with 20 trials per setting and at least 85% SR in each, demonstrating the real-world applicability of CoLM. Deployment details are provided in Appendix D.
+
+## 4.5 ABLATION STUDY
+
+We test the shared interaction objective by ablating field prediction and geometric consistency during generation, and the interaction reward during physical execution.
+
+Generator interaction modeling. We separately remove the IF prediction stream with its reconstruction term, the geometric consistency loss ${ \mathcal { L } } _ { \mathrm { c o n s } } ,$ or both. Without IF prediction, ${ \mathcal { L } } _ { \mathrm { c o n s } }$ still supervises the field recomputed from body and object trajectories through forward kinematics. Metrics follow Sec. 4.2.1. Table 3 shows that both components contribute to interaction quality: either removal reduces Contact F1 and Tracking SR; removing both is worst (56.0% and 71.1% vs. 71.2% and 89.9%). Without ${ \mathcal { L } } _ { \mathrm { c o n s } } .$ , foot skating, jitter, and joint-limit violations slightly improve, but Contact F1 and SR fall to 62.0% and 76.4%. Thus, smoother motions with fewer joint-limit violations do not necessarily yield successful interaction; both forms of interaction supervision improve execution by explicitly modeling robot-object geometry.
+
+Tracker interaction reward. Removing $r _ { t } ^ { \mathrm { I F } }$ while retaining body and object tracking rewards reduces SR from 89.9% to 83.2% on the same 100 clips (Fig. 7). Translation and orientation errors rise from 9.2 cm and $8 . 5 ^ { \circ }$ to 14.0 cm and 15.1<sup>◦</sup>. The reward benefits all five categories, especially carry (10.2-point SR gain). By rewarding reference body-object relative geometry, it complements separate trajectory tracking and encourages coordinated motion.
+
+## 5 CONCLUSION AND LIMITATIONS
+
+We presented CoLM for generating and executing humanoid loco-manipulation from language and spatial constraints. Contact-guided retargeting supplies training data, while an interaction field supports generation and tracking. Experiments demonstrate improved semantic fidelity, contact preservation, and execution success. Real-world demonstrations on the Unitree G1 further validate execution across diverse tasks.
+
+Our framework has three main limitations. First, the tracker cannot reliably correct inaccurate contacts or physical infeasibility in generated reference motions. Second, the generator generalizes mainly within seen object and motion categories and degrades on entirely unseen ones; addressing both requires integrating execution feedback into generation and broadening training coverage. Third, the framework does not support dexterous manipulation requiring fine-grained finger control.
+
+## ACKNOWLEDGMENTS
+
+Siheng Zhao is supported by an Amazon ML PhD Fellowship from the USC + Amazon Center on Secure & Trusted Machine Learning.
+
+The USC Physical Superintelligence Lab acknowledges generous support from Toyota Research Institute, Dolby, Google DeepMind, Capital One, Nvidia, Bosch, VinMotion, Meta, and Qualcomm, and from NSF grant #2434460. Yue Wang is also supported by a Powell Research Award.
+
+## REFERENCES
+
+Joao Pedro Araujo, Yanjie Ze, Pei Xu, Jiajun Wu, and C Karen Liu. Retargeting matters: General motion retargeting for humanoid motion tracking. arXiv preprint arXiv:2510.02252, 2025.
+
+Qingwei Ben, Feiyu Jia, Jia Zeng, Junting Dong, Dahua Lin, and Jiangmiao Pang. Homie: Humanoid loco-manipulation with isomorphic exoskeleton cockpit. arXiv preprint arXiv:2502.13013, 2025.
+
+Bharat Lal Bhatnagar, Xianghui Xie, Ilya A Petrov, Cristian Sminchisescu, Christian Theobalt, and Gerard Pons-Moll. Behave: Dataset and method for tracking human object interactions. In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 15914–15925. IEEE, 2022.
+
+Xin Chen, Biao Jiang, Wen Liu, Zilong Huang, Bin Fu, Tao Chen, and Gang Yu. Executing your commands via motion diffusion in latent space. In 2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 18000–18010. IEEE, 2023.
+
+Jeremy Dao, Helei Duan, and Alan Fern. Sim-to-real learning for humanoid box loco-manipulation. In 2024 IEEE International Conference on Robotics and Automation (ICRA), pp. 16930–16936. IEEE, 2024.
+
+Christian Diller and Angela Dai. Cg-hoi: Contact-guided 3d human-object interaction generation. In 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 19888– 19901. IEEE, 2024.
+
+Chuan Guo, Shihao Zou, Xinxin Zuo, Sen Wang, Wei Ji, Xingyu Li, and Li Cheng. Generating diverse and natural 3d human motions from text. In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 5142–5151. IEEE, 2022.
+
+Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong Zhang, Weinan Zhang, Kris Kitani, Changliu Liu, and Guanya Shi. Omnih2o: Universal and dexterous human-to-humanoid wholebody teleoperation and learning. arXiv preprint arXiv:2406.08858, 2024.
+
+Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bernhard Nessler, and Sepp Hochreiter. Gans trained by a two time-scale update rule converge to a local nash equilibrium. Advances in neural information processing systems, 30, 2017.
+
+Jonathan Ho and Tim Salimans. Classifier-free diffusion guidance. arXiv preprint arXiv:2207.12598, 2022.
+
+Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffusion probabilistic models. Advances in neural information processing systems, 33:6840–6851, 2020.
+
+Siqiao Huang, Kun-Ying Lee, Dongming Qiao, Guanqi He, Zhenyu Wang, Yitang Li, Shaoting Zhu, and Hang Zhao. Omg: Omni-modal motion generation for generalist humanoid control, 2026. URL https://arxiv.org/abs/2606.10340.
+
+Yinghao Huang, Omid Taheri, Michael J Black, and Dimitrios Tzionas. Intercap: Joint markerless 3d tracking of humans and objects in interaction. In DAGM German Conference on Pattern Recognition, pp. 281–299. Springer, 2022.
+
+Jiahao Ji, Ji Ma, Runhan Zhang, Runyi Yu, Wenjia Wang, Weiheng Chi, Qianqian Peng, Weichao Yan, Yongfei Gu, Ye Tian, Ting Wu, Longwei Li, Chun Yuan, Ruoli Dai, and Lei Han. HiPHI: A large-scale benchmark for high-precision human motion and object-interaction. arXiv preprint arXiv:2608.16222, 2026. URL https://arxiv.org/abs/2608.16222.
+
+Nan Jiang, Tengyu Liu, Zhexuan Cao, Jieming Cui, Zhiyuan Zhang, Yixin Chen, He Wang, Yixin Zhu, and Siyuan Huang. Full-body articulated human-object interaction. In 2023 IEEE/CVF International Conference on Computer Vision (ICCV), pp. 9331–9342. IEEE, 2023.
+
+Dvij Kalaria, Sudarshan S Harithas, Pushkal Katara, Sangkyung Kwak, Sarthak Bhagat, Shankar Sastry, Srinath Sridhar, Sai Vemprala, Ashish Kapoor, and Jonathan Chung-Kuan Huang. Dreamcontrol: Human-inspired whole-body humanoid control for scene interaction via guided diffusion. arXiv preprint arXiv:2509.14353, 2025.
+
+Yuxuan Kuang, Haoran Geng, Amine Elhafsi, Tan-Dzung Do, Pieter Abbeel, Jitendra Malik, Marco Pavone, and Yue Wang. Skillblender: Towards versatile humanoid whole-body loco-manipulation via skill blending. arXiv preprint arXiv:2506.09366, 2025.
+
+Jiaman Li, Jiajun Wu, and C Karen Liu. Object motion guided human motion synthesis. ACM Transactions on Graphics (TOG), 42(6):1–11, 2023.
+
+Jiaman Li, Alexander Clegg, Roozbeh Mottaghi, Jiajun Wu, Xavier Puig, and C Karen Liu. Controllable human-object interaction synthesis. In European Conference on Computer Vision, pp. 54–72. Springer, 2024.
+
+Peng Li, Zihan Zhuang, Yangfan Gao, Yi Dong, Sixian Li, Changhao Jiang, Shihan Dou, Zhiheng Xi, Enyu Zhou, Jixuan Huang, et al. From-w1: Towards general humanoid whole-body control with language instructions. arXiv preprint arXiv:2601.12799, 2026.
+
+Fukang Liu, Zhaoyuan Gu, Yilin Cai, Ziyi Zhou, Hyunyoung Jung, Jaehwi Jang, Shijie Zhao, Sehoon Ha, Yue Chen, Danfei Xu, et al. Opt2skill: Imitating dynamically-feasible whole-body trajectories for versatile humanoid loco-manipulation. IEEE Robotics and Automation Letters, 2025.
+
+Jiageng Mao, Siheng Zhao, Siqi Song, Chuye Hong, Tianheng Shi, Junjie Ye, Mingtong Zhang, Haoran Geng, Jitendra Malik, Vitor Guizilini, et al. Universal humanoid robot pose learning from internet human videos. In 2025 IEEE-RAS 24th International Conference on Humanoid Robots (Humanoids), pp. 1–8. IEEE, 2025.
+
+Alexander Quinn Nichol and Prafulla Dhariwal. Improved denoising diffusion probabilistic models. In International conference on machine learning, pp. 8162–8171. PmLR, 2021.
+
+Georgios Pavlakos, Vasileios Choutas, Nima Ghorbani, Timo Bolkart, Ahmed AA Osman, Dimitrios Tzionas, and Michael J Black. Expressive body capture: 3d hands, face, and body from a single image. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition, pp. 10975–10985, 2019.
+
+Xiaogang Peng, Yiming Xie, Zizhao Wu, Varun Jampani, Deqing Sun, and Huaizu Jiang. Hoi-diff: Text-driven synthesis of 3d human-object interactions using diffusion models. In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition Workshops (CVPRW), pp. 2869–2879. IEEE, 2025.
+
+Mathis Petrovich, Michael J Black, and Gul Varol. Tmr: Text-to-motion retrieval using contrastive¨ 3d human motion synthesis. In 2023 IEEE/CVF International Conference on Computer Vision (ICCV), pp. 9454–9463. IEEE, 2023.
+
+Sergey Prokudin, Christoph Lassner, and Javier Romero. Efficient learning on point clouds with basis point sets. In 2019 IEEE/CVF International Conference on Computer Vision Workshop (ICCVW), pp. 3072–3081. IEEE, 2019.
+
+Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, et al. Learning transferable visual models from natural language supervision. In International conference on machine learning, pp. 8748–8763. PmLR, 2021.
+
+Davis Rempe, Mathis Petrovich, Ye Yuan, Haotian Zhang, Xue Bin Peng, Yifeng Jiang, Tingwu Wang, Umar Iqbal, David Minor, Michael de Ruyter, et al. Kimodo: Scaling controllable human motion generation. arXiv preprint arXiv:2603.15546, 2026.
+
+Javier Romero, Dimitrios Tzionas, and Michael J Black. Embodied hands: Modeling and capturing hands and bodies together. arXiv preprint arXiv:2201.02610, 2022.
+
+Victor Sanh, Lysandre Debut, Julien Chaumond, and Thomas Wolf. Distilbert, a distilled version of bert: smaller, faster, cheaper and lighter. arXiv preprint arXiv:1910.01108, 2019.
+
+John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy optimization algorithms. arXiv preprint arXiv:1707.06347, 2017.
+
+Bartolomeo Stellato, Goran Banjac, Paul Goulart, Alberto Bemporad, and Stephen Boyd. Osqp: an operator splitting solver for quadratic programs: B. stellato et al. Mathematical Programming Computation, 12(4):637–672, 2020.
+
+Guy Tevet, Sigal Raab, Brian Gordon, Yonatan Shafir, Daniel Cohen-Or, and Amit H Bermano. Human motion diffusion model. arXiv preprint arXiv:2209.14916, 2022.
+
+Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A physics engine for model-based control. In 2012 IEEE/RSJ international conference on intelligent robots and systems, pp. 5026–5033. IEEE, 2012.
+
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. Advances in neural information processing systems, 30, 2017.
+
+Yen-Jen Wang, Jiaman Li, Sirui Chen, Takara E Truong, Pei Xu, Pieter Abbeel, Rocky Duan, Koushil Sreenath, Angjoo Kanazawa, Carmelo Sferrazza, et al. Vlk: Learning humanoid loco-manipulation from synthetic interactions in reconstructed scenes. arXiv preprint arXiv:2606.30645, 2026.
+
+Xinyue Wei, Minghua Liu, Zhan Ling, and Hao Su. Approximate convex decomposition for 3d meshes with collision-aware concavity and tree search. ACM Transactions on Graphics (TOG), 41(4):1–18, 2022.
+
+Bowen Wen, Wei Yang, Jan Kautz, and Stan Birchfield. Foundationpose: Unified 6d pose estimation and tracking of novel objects. In 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 17868–17879. IEEE, 2024.
+
+Haoyang Weng, Yitang Li, Nikhil Sobanbabu, Zihan Wang, Zhengyi Luo, Tairan He, Deva Ramanan, and Guanya Shi. Hdmi: Learning interactive humanoid whole-body control from human videos. arXiv preprint arXiv:2509.16757, 2025.
+
+Tianyi Xie, Haotian Zhang, Jinhyung Park, Zi Wang, Bowen Wen, Jiefeng Li, Xueting Li, Qingwei Ben, Haoyang Weng, Yufei Ye, et al. Grail: Generating humanoid loco-manipulation from 3d assets and video priors. arXiv preprint arXiv:2606.05160, 2026a.
+
+Weiji Xie, Jiakun Zheng, Jinrui Han, Jiyuan Shi, Weinan Zhang, Chenjia Bai, and Xuelong Li. Textop: Real-time interactive text-driven humanoid robot motion generation and control. arXiv preprint arXiv:2602.07439, 2026b.
+
+Sirui Xu, Zhengyuan Li, Yu-Xiong Wang, and Liang-Yan Gui. Interdiff: Generating 3d humanobject interactions with physics-informed diffusion. In 2023 IEEE/CVF International Conference on Computer Vision (ICCV), pp. 14882–14894. IEEE, 2023.
+
+Sirui Xu, Dongting Li, Yucheng Zhang, Xiyan Xu, Qi Long, Ziyin Wang, Yunzhi Lu, Shuchang Dong, Hezi Jiang, Akshat Gupta, et al. Interact: Advancing large-scale versatile 3d humanobject interaction generation. In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 7048–7060. IEEE, 2025.
+
+Lujie Yang, Xiaoyu Huang, Zhen Wu, Angjoo Kanazawa, Pieter Abbeel, Carmelo Sferrazza, C Karen Liu, Rocky Duan, and Guanya Shi. Omniretarget: Interaction-preserving data generation for humanoid whole-body loco-manipulation and scene interaction. arXiv preprint arXiv:2509.26633, 2025.
+
+Kevin Zakka, Qiayuan Liao, Brent Yi, Louis Le Lay, Koushil Sreenath, and Pieter Abbeel. mjlab: A lightweight framework for gpu-accelerated robot learning. arXiv preprint arXiv:2601.22074, 2026.
+
+Yanjie Ze, Siheng Zhao, Weizhuo Wang, Angjoo Kanazawa, Rocky Duan, Pieter Abbeel, Guanya Shi, Jiajun Wu, and C Karen Liu. Twist2: Scalable, portable, and holistic humanoid data collection system. arXiv preprint arXiv:2511.02832, 2025.
+
+Juze Zhang, Haimin Luo, Hongdi Yang, Xinru Xu, Qianyang Wu, Ye Shi, Jingyi Yu, Lan Xu, and Jingya Wang. Neuraldome: A neural modeling pipeline on multi-view human-object interactions. In 2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 8834– 8845. IEEE, 2023.
+
+Mingyuan Zhang, Zhongang Cai, Liang Pan, Fangzhou Hong, Xinying Guo, Lei Yang, and Ziwei Liu. Motiondiffuse: Text-driven human motion generation with diffusion model. IEEE transactions on pattern analysis and machine intelligence, 46(6):4115–4128, 2024.
+
+Yuanhang Zhang, Yifu Yuan, Prajwal Gurunath, Ishita Gupta, Shayegan Omidshafiei, Ali-akbar Agha-mohammadi, Marcell Vazquez-Chanlatte, Liam Pedersen, Tairan He, and Guanya Shi. Falcon: Learning force-adaptive humanoid loco-manipulation. arXiv preprint arXiv:2505.06776, 2025.
+
+Chengfeng Zhao, Juze Zhang, Jiashen Du, Ziwei Shan, Junye Wang, Jingyi Yu, Jingya Wang, and Lan Xu. I’m hoi: Inertia-aware monocular capture of 3d human-object interactions. In 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 729–741. IEEE, 2024.
+
+Siheng Zhao, Yanjie Ze, Yue Wang, C Karen Liu, Pieter Abbeel, Guanya Shi, and Rocky Duan. Resmimic: From general motion tracking to humanoid whole-body loco-manipulation via residual learning. arXiv preprint arXiv:2510.05070, 2025.
+
+Siheng Zhao, Yuanhang Zhang, Ziqi Lu, Pieter Abbeel, Rocky Duan, Koushil Sreenath, Yue Wang, C. Karen Liu, and Guanya Shi. Ladderman: Learning humanoid perceptive ladder climbing, 2026. URL https://arxiv.org/abs/2606.05873.
+
+## APPENDIX
+
+## A DATASET CONSTRUCTION AND RETARGETING
+
+## A.1 DATA SOURCES, ANNOTATIONS, AND STATISTICS
+
+Sources and composition. We resample six InterAct-unified human-object datasets (Xu et al., 2025) to 30 fps: OMOMO, CHAIRS, and InterCap use SMPL-X (Pavlakos et al., 2019); BEHAVE, NeuralDome, and IMHD use SMPL-H (Romero et al., 2022). Table 5 gives per-source statistics. The corpus contains 2,350,676 frames and 86 unique object names; matching names across sources may refer to different meshes. Sequence durations have median 6.7 s and 95th percentile 14.1 s. Excluding 43 clips shorter than 40 frames leaves 10,369 for generator training and evaluation (Appendix B.1).
+
+Table 5: Per-source statistics of our curated corpus. Objects are source-specific instances; shares are based on sequence counts. Durations and mean lengths are rounded.
+
+<table><tr><td>Source</td><td>Sequences</td><td>Share</td><td>Objects</td><td>Hours</td><td>Mean length (s)</td></tr><tr><td>OMOMO (Li et al., 2023)</td><td>4,890</td><td>47.0%</td><td>13</td><td>8.4</td><td>6.2</td></tr><tr><td>BEHAVE (Bhatnagar et al., 2022)</td><td>1,766</td><td>17.0%</td><td>18</td><td>4.1</td><td>8.3</td></tr><tr><td>CHAIRS (Jiang et al., 2023)</td><td>1,502</td><td>14.4%</td><td>32</td><td>3.7</td><td>8.9</td></tr><tr><td>NeuralDome (Zhang et al., 2023)</td><td>1,491</td><td>14.3%</td><td>20</td><td>3.8</td><td>9.1</td></tr><tr><td>IMHD (Zhao et al., 2024)</td><td>595</td><td>5.7%</td><td>9</td><td>1.5</td><td>9.1</td></tr><tr><td>InterCap (Huang et al., 2022)</td><td>168</td><td>1.6%</td><td>6</td><td>0.3</td><td>7.1</td></tr><tr><td>Total</td><td>10,412</td><td>100%</td><td>98</td><td>21.8</td><td>7.5</td></tr></table>
+
+Text annotations. InterAct supplies segmentation and three descriptions (original, paraphrased, shortened) for all sources except OMOMO, which retains its original segmentation and single description. Training uniformly samples one description per clip.
+
+Categories. Figure 2 groups objects by name keywords into Chairs (chairs, stools, sofas), Boxes (boxes, cases, bags, trash cans), Tables (tables, desks), Stands (tripods, clothes stands, floor lamps), Equipments (sports gear and tools, including bats, balls, pans, dumbbells), Monitors (monitors, keyboards), and Other. The main verb assigns Carry (lift, hold, walk, put, pick), Sit (sit, lie, lean), Handle (grab, use, swing, rotate), Push (push, shift), Pull (pull, drag), Kick, or Other (e.g., stand, bend). Ring centers report corpus totals.
+
+Train/test split. All stages share 600 held-out clips, stratified by source with a nominal 5% allocation and priority for coverage of every object and main verb within each source. The main verb is the first verb in the part-of-speech-tagged description. Adjusting allocations to total 600 yields 244 OMOMO, 111 BEHAVE, 97 NeuralDome, 75 CHAIRS, 43 IMHD, and 30 InterCap clips.
+
+## A.2 BODY RETARGETING AND CONTACT EXTRACTION
+
+Body retargeting. GMR (Araujo et al., 2025) provides joint angles $\bar { q } _ { t } \in \mathbb { R } ^ { 2 9 }$ while leaving the object trajectory unchanged. Before refining q<sub>t</sub>, we apply a zero-phase second-order Butterworth filter at 5 Hz to base translation and orientation, align quaternion signs, and renormalize. Root height is corrected using smoothed maximum foot penetration; this base trajectory is then fixed.
+
+Contact extraction. Each human-mesh vertex is assigned to its nearest body joint in the first frame, defining the hands, arms, shoulders, knees, feet, and pelvis. In object-local coordinates, a KD-tree marks vertices within 3 cm of the object mesh; a part is in contact if any assigned vertex qualifies. Refinement uses hands, feet, and pelvis contacts lasting at least five frames. For contacting part $p \in \mathcal { C } _ { t } , g _ { t } ^ { p }$ is the mean of its nearest object-surface points, filtered within each contact episode at 2.5 Hz (the median is used for episodes too short to filter). Pelvis contacts affect object alignment only. Let $x _ { t } ^ { p } ( q _ { t } )$ denote the robot’s world-space contact point.
+
+Table 6: Weights used for contact-guided retargeting. The diagonal entries of $\Lambda _ { t }$ specify jointdependent reference penalties.
+
+<table><tr><td>Stage</td><td>Term or joint group</td><td>Weight</td></tr><tr><td rowspan="2">Object alignment</td><td>Contact / noncontact target ( $w_t$ )</td><td>1/0.1</td></tr><tr><td>Temporal smoothness ( $w_o$ )</td><td>8</td></tr><tr><td rowspan="4">Joint refinement</td><td>Contact ( $w_c$ )</td><td>1</td></tr><tr><td>Temporal smoothness ( $w_a$ )</td><td>40</td></tr><tr><td>Stance-foot stabilization ( $w_f$ )</td><td>200</td></tr><tr><td>Nonpenetration slack ( $w_s$ )</td><td> $10^3$ </td></tr><tr><td rowspan="4">Reference ( $\Lambda_t$ )</td><td>Waist / torso</td><td>50</td></tr><tr><td>Noncontacting joints and grasping-hand wrists</td><td>2.0</td></tr><tr><td>Contacting-arm shoulder and elbow joints</td><td>0.02</td></tr><tr><td>Stance-foot leg joints</td><td>0.1</td></tr></table>
+
+## A.3 CONTACT-GUIDED REFINEMENT
+
+Object alignment. Keeping recorded orientation $R _ { t }$ fixed, we optimize object translation $o _ { t }$ to align its contact points with the retargeted body:
+
+$$
+\min _ {o _ {t}} \sum_ {t} w _ {t} \left\| o _ {t} - \hat {o} _ {t} \right\| _ {2} ^ {2} + w _ {o} \sum_ {t} \left\| o _ {t - 1} - 2 o _ {t} + o _ {t + 1} \right\| _ {2} ^ {2}, \quad \hat {o} _ {t} = \frac {\sum_ {p \in \mathcal {H} _ {t}} n _ {p} (x _ {t} ^ {p} (\bar {q} _ {t}) - R _ {t} g _ {t} ^ {p})}{\sum_ {p \in \mathcal {H} _ {t}} n _ {p}}.\tag{6}
+$$
+
+$\mathcal { H } _ { t }$ contains the holding hands, and $n _ { p }$ counts each hand’s contact frames, weighting sustained grasps more heavily. Noncontact targets copy the nearest contact target in time. Weights are in Table $\begin{array} { r } { 6 ; } \end{array}$ each coordinate is solved as a linear system.
+
+For contact sequences without a holding hand (e.g., sitting or foot pushing), we offset the recorded trajectory $o _ { t } ^ { \mathrm { s r c } }$ by a constant:
+
+$$
+o _ {t} = o _ {t} ^ {\mathrm{src}} + \Delta o, \qquad \Delta o = \frac {\sum_ {t} \sum_ {p \in \mathcal {C} _ {t}} n _ {p} [ x _ {t} ^ {p} (\bar {q} _ {t}) - R _ {t} g _ {t} ^ {p} - o _ {t} ^ {\mathrm{src}} ]}{\sum_ {t} \sum_ {p \in \mathcal {C} _ {t}} n _ {p}},\tag{7}
+$$
+
+where $n _ { p }$ counts the contact frames of part $p .$ The offset preserves recorded object displacements. Both procedures give world-space targets $c _ { t } ^ { p } = o _ { t } + R _ { t } g _ { t } ^ { p }$
+
+Joint refinement. With object and corrected base trajectories fixed, we optimize all 29 joint angles and nonpenetration slacks across the sequence:
+
+$$
+\min _ {\{q _ {t} \}, \{s _ {t, g} \}} E _ {\mathrm{con}} + E _ {\mathrm{reg}} + E _ {\mathrm{smo}} + E _ {\mathrm{foot}} + w _ {s} \sum_ {t, g} s _ {t, g} ^ {2} \quad \text {s.t.} \quad d _ {t, g} \geq - \tau_ {g} - s _ {t, g}, \qquad s _ {t, g} \geq 0.\tag{8}
+$$
+
+$$
+E _ {\mathrm{con}} = w _ {c} \sum_ {t} \sum_ {p \in \mathcal {C} _ {t} ^ {\mathrm{limb}}} \| x _ {t} ^ {p} (q _ {t}) - c _ {t} ^ {p} \| ^ {2}, E _ {\mathrm{smo}} = w _ {a} \sum_ {t} \| q _ {t - 1} - 2 q _ {t} + q _ {t + 1} \| ^ {2},
+$$
+
+$$
+E _ {\mathrm{reg}} = \sum_ {t} \| q _ {t} - \bar {q} _ {t} \| _ {\Lambda_ {t}} ^ {2},
+$$
+
+$$
+E _ {\mathrm{foot}} = w _ {f} \sum_ {f} \sum_ {e} \sum_ {t \in \mathcal {S} _ {f, e}} \left\| y _ {t} ^ {f} - a ^ {f, e} \right\| ^ {2}.
+$$
+
+Objective weights and regularization. $\mathcal { C } _ { t } ^ { \mathrm { { l i m b } } }$ contains hand and foot contacts; pelvis contacts do not enter joint refinement. Table 6 gives all weights, including the diagonal reference penalty $\| \boldsymbol { v } \| _ { \Lambda _ { t } } ^ { 2 } = \boldsymbol { v } ^ { \top } \Lambda _ { t } \boldsymbol { v }$ . Convolving the binary contact mask with $[ 1 , 2 , 3 , 2 , 1 ] / 9$ and clipping to [0, 1] produces an envelope that ramps contact weights and freed-arm regularization.
+
+Foot stabilization. A GMR foot is in stance when its horizontal displacement is below 0.01 m/frame and its height is within 0.05 m of its minimum. Runs separated by more than four frames are distinct; runs shorter than three frames are discarded. Each episode $\boldsymbol { \mathcal { S } } _ { f , e }$ has its own median horizontal anchor $a ^ { f , e } \in \mathbb { R } ^ { 2 }$ . The current foot position $y _ { t } ^ { f }$ is horizontal, and its Jacobian acts only on that leg’s joints.
+
+Nonpenetration constraints. MuJoCo’s mj geomDistance (Todorov et al., 2012) evaluates signed distances $d _ { t , g }$ on convex-decomposed geometry. Tolerances are 0.01 m for robot–object pairs (including grasping forearms) and 0.003 m for foot–floor pairs, with quadratic slack penalties. Robot geometries are prefiltered within 0.2 m of the object along the GMR trajectory; object constraints activate within a 0.05 m margin at each iteration.
+
+Solver. We use 8 sequential quadratic programming iterations, re-linearizing signed distances at each pose and solving sparse subproblems with OSQP (Stellato et al., 2020) at tolerance $1 0 ^ { - 4 }$ Updates obey $\vert \Delta q _ { t , j } \vert \le 0 . 3$ rad and joint limits $q _ { \mathrm { l o } , j } \ \leq \ q _ { t , j } + \Delta q _ { t , j } \ \leq \ q _ { \mathrm { h i } , j }$ . Smoothness is enforced by the objective, without post-filtering.
+
+## B COLM-GENERATOR DETAILS
+
+## B.1 MOTION REPRESENTATION AND PREPROCESSING
+
+Canonical frame. Sequences use a Z-up frame obtained by removing the initial root yaw and horizontal position, without shifting height. The same transform is applied to body and object. Rotations and velocities use this frame; joint positions are root-relative in $X Y$ and absolute in Z. Object poses are canonical-frame quantities, and the interaction field is object-local.
+
+Features. Table 7 defines the channels. G1 has $J \ = \ 3 0$ links (pelvis plus 29 actuated), with $1 2 J + 9 = 3 6 9$ body and 504 total features. The 22-joint SMPL-H variant has 273 body and 408 total features; object and field channels are unchanged. Only root translation and link rotations are decoded; other body channels provide auxiliary supervision.
+
+Decoding to joint angles. For each link l with URDF parent pa(l), joint-origin rotation $\mathbf { R } _ { l } ^ { \mathrm { o r g } }$ , and axis ${ \bf a } _ { l } ,$ compute $\mathbf { R } _ { t , l } ^ { \mathrm { a x } } = ( \mathbf { R } _ { l } ^ { \mathrm { o r g } } ) ^ { \top } ( \mathbf { R } _ { t } ^ { \mathrm { p a } ( l ) } ) ^ { \top } \mathbf { R } _ { t } ^ { l }$ and $q _ { t } ^ { l } = \log ( \mathbf { R } _ { t , l } ^ { \mathrm { a x } } ) ^ { \vee } \cdot \mathbf { a } _ { l }$ . The projection yields 29 hinge angles, discarding off-axis residuals without inverse kinematics, joint-limit clipping, smoothing, or re-grounding. Root position channels and pelvis rotation supply the root pose. Evaluation and tracking share the resulting 43-dimensional root/joint/object trajectory (Appendix E.1).
+
+Table 7: Per-frame generator features. Dimensions are given for J body links; the total is 504 for G1.
+
+<table><tr><td>Block</td><td>Feature</td><td>Dim.</td><td>Definition</td></tr><tr><td rowspan="6">Body</td><td>Root position</td><td>3</td><td>Canonical-frame root translation.</td></tr><tr><td>Heading</td><td>2</td><td> $[cos \psi_t, sin \psi_t]$ , where  $\psi_t$  is root yaw.</td></tr><tr><td>Joint positions</td><td>3J</td><td>Root-relative XY and absolute height.</td></tr><tr><td>Joint rotations</td><td>6J</td><td>Global link rotations in the 6D representation.</td></tr><tr><td>Joint velocities</td><td>3J</td><td> $30(p_{t+1} - p_t)$  from global link positions; zero at the final frame.</td></tr><tr><td>Foot contacts</td><td>4</td><td>Ankle/toe indicators: z &lt; 0.08 m and  $v_{xy} < 0.25 \text{ m/s}$ .</td></tr><tr><td rowspan="2">Object</td><td>Pose</td><td>9</td><td>6D rotation followed by translation.</td></tr><tr><td>Velocity</td><td>9</td><td>Unscaled forward difference of the pose features, not linear or angular velocity; zero at the final frame.</td></tr><tr><td>Interaction</td><td>Field</td><td>117</td><td>Eq. 2 with K = 15 keypoints and M = 24 anchors, flattened.</td></tr></table>
+
+Interaction field. The $K = 1 5$ body keypoints are the pelvis and the left and right hips, knees, ankles, feet, shoulders, elbows, and hands, taken at link origins without palm offsets. The $M = 2 4$ object anchors are selected from 4096 surface samples in each mesh’s rest frame by greedy farthestpoint sampling, initialized at the point farthest from their centroid. Anchor positions and ordering are fixed across all sequences of the object. For numerical stability, the inverse-distance weights in Eq. 2 are implemented as
+
+$$
+a _ {i j} = \frac {1}{1 . 5 \| v _ {i} - v _ {j} \| + \varepsilon}, a _ {i i} = 0, W _ {i j} = \frac {a _ {i j}}{\sum_ {k} a _ {i k}}, L = V - W V, \qquad \varepsilon = 1 0 ^ {- 6}.\tag{9}
+$$
+
+The regularizer bounds coincident-point weights; fixed identities and dense weights avoid connectivity changes. Row normalization removes joint translation, and object-local coordinates remove global object pose.
+
+Normalization. Each feature channel is normalized using its mean and standard deviation over training-split frames, including the zero velocities at final frames. Channels with standard deviation below $\bar { 1 } 0 ^ { - 4 }$ use scale 1.
+
+Sequence length. Sequences shorter than 40 frames are excluded from generator training and evaluation, and sequences longer than 300 frames are truncated to their first 300 frames. Batches are zero-padded to their longest sequence. A validity mask excludes padded frames from encoder attention, cross-attention memory, and all losses; spatial conditions are applied only to valid frames.
+
+## B.2 MODEL ARCHITECTURE
+
+Three-stream Transformer. Each separately parameterized stream applies input projection, encoding, cross-stream decoding, further encoding, and output projection. The decoder uses its own stream as queries and the other two, concatenated along the token axis, as memory with matching validity masks. Conditioning tokens are removed for exchange and restored afterward. Outputs are concatenated without fusion; widths and layer counts are in Table 9.
+
+Conditioning tokens. Timestep, geometry, and text tokens are prepended to every stream with distinct sinusoidal positions. Text uses projected frozen CLIP (Radford et al., 2021) features. BPS (Prokudin et al., 2019) uses 1024 shared points sampled uniformly in a radius-1 m rest-frame ball. Displacements to the nearest mesh points are passed in metres to an MLP without normalization, preserving scale. Encoder, independent condition-dropout, and classifier-free guidance (Ho & Salimans, 2022) settings are in Table 9; mask embeddings are in Appendix B.4.
+
+## B.3 TRAINING OBJECTIVES
+
+Reconstruction loss. For clean prediction $\hat { \mathbf { x } } _ { 0 } .$ , reconstruction averages squared errors over valid frames and feature-segment channels:
+
+$$
+\mathcal {L} _ {s} = \frac {\sum_ {b , t} \nu_ {b , t} \| \hat {\mathbf {x}} _ {0 , b , t} ^ {s} - \mathbf {x} _ {0 , b , t} ^ {s} \| _ {2} ^ {2}}{D _ {s} \sum_ {b , t} \nu_ {b , t}},\tag{10}
+$$
+
+where $\nu _ { b , t }$ masks valid frames and $D _ { s }$ is segment dimension. Conditioned elements are included. We use $\begin{array} { r } { \mathcal { L } _ { \mathrm { r e c } } = \sum _ { s } \lambda _ { s } \mathcal { L } _ { s } } \end{array}$ over body pose, body velocity, foot contact, object pose, object velocity, and interaction field, with $( \lambda _ { \mathrm { p o s e } } , \lambda _ { \mathrm { v e l } } , \lambda _ { \mathrm { f e e t } } , \lambda _ { \mathrm { o b j p o s e } } , \lambda _ { \mathrm { o b j v e l } } , \lambda _ { \mathrm { i f } } ) = ( 1 , \bar { 0 . 1 } , \bar { 0 . 1 } , 2 , 0 . \bar { 1 } , 0 . 9 )$
+
+Geometric consistency loss. After de-normalization, forward kinematics reconstructs keypoints from predicted root translation and 6D link rotations. We transform them into the predicted object frame, recompute the field with Eq. 9, and compare it with ground truth:
+
+$$
+\mathcal {L} _ {\mathrm{cons}} = \frac {\sum_ {b , t} \nu_ {b , t} \sum_ {k = 1} ^ {K} K \omega_ {b , t , k} \| \mathbf {L} _ {b , t , k} ^ {\mathrm{fk}} (\hat {\mathbf {x}} _ {0}) - \mathbf {L} _ {b , t , k} ^ {\mathrm{gt}} \| _ {2} ^ {2}}{\sum_ {b , t} \nu_ {b , t}}, \qquad \omega_ {b, t, k} = \operatorname{softmax} _ {k} (- d _ {b, t, k} ^ {\mathrm{gt}} / \tau),\tag{11}
+$$
+
+with $\tau = 0 . 0 3$ and unit loss weight. The main-text expression omits K, batch averaging, and validity masking. Ground-truth fields, points, and weights are detached; gradients through kinematics and the object-frame transform reach only root translation, link rotations, and object pose, not the field branch. For w/o IF, Eq. 9 rebuilds ground-truth fields within 10<sup>−6</sup> m of stored values, preserving the objective.
+
+## B.4 SPATIAL CONDITIONING
+
+Conditioning patterns. A per-element binary mask m selects normalized clean values c. Commands affect only the nine object-pose channels, not object velocity, and exclude padding. Each training example independently samples a pattern from Table 8.
+
+Standing-pose prefix. With probability 0.3, a 20-frame transition is prepended after cropping and before normalization. It starts from the tracker’s default joints, zero velocity, and a grounded root height, and uses a quintic Hermite curve with terminal velocity at 10% of the clip’s initial velocity. Object pose is fixed, and the standing-state field is recomputed. The augmented sequence is capped at 300 frames and conditioned on its new first frame. Evaluation uses recorded initial states.
+
+Mask embedding. Separate bias-free projections embed m to width 512 for each stream and injection point, before the first encoder and after cross-stream exchange.
+
+Table 8: Spatial conditioning patterns during training. All modes additionally condition frame 0 of every feature channel. N denotes valid sequence length.
+
+<table><tr><td>Mode</td><td>Additional object-pose conditions</td><td>Share</td></tr><tr><td>Default</td><td>None</td><td>30%</td></tr><tr><td>Full trajectory</td><td>All valid frames</td><td>30%</td></tr><tr><td>Target</td><td>Final frame N-1</td><td>30%</td></tr><tr><td>Waypoints</td><td>n~U{1,...,5} frames sampled uniformly without replacement</td><td>10%</td></tr></table>
+
+Clean overwrite at sampling. Clean conditions are restored before network evaluation and after each DDIM update (Section 3.2), including guided target/waypoint sampling below; conditioned values receive no noise.
+
+## B.5 ENDPOINT GUIDANCE
+
+Target and waypoint modes use guidance on the de-normalized clean prediction to smooth endpoint approach and limit object acceleration. For valid length $N _ { b }$ , the last 30 frames $\begin{array} { r l } { \mathcal { F } _ { b } } & { { } = } \end{array}$ $\mathbf { \bar { \{ } }  N _ { b } - 3 0 , \dots , N _ { b } - 1 \}$ share the commanded endpoint $( \bar { p } _ { b } , \bar { R } _ { b } )$ . Let $p _ { b , f } , R _ { b , f }$ be predicted object poses. The energy is
+
+$$
+\begin{array}{r l} & E _ {\mathrm{ep}} = \mathrm{mean} _ {b, f \in \mathcal {F} _ {b}} \| p _ {b, f} - \bar {p} _ {b} \| _ {2} ^ {2}, \\ & E _ {\mathrm{rot}} = \mathrm{mean} _ {b, f \in \mathcal {F} _ {b}} \| R _ {b, f} - \bar {R} _ {b} \| _ {F} ^ {2}, \\ & E _ {\mathrm{acc}} = \mathrm{mean} _ {b} \sum_ {i = 0} ^ {N _ {b} - 3} [ \| a _ {b, i} \| _ {2} - a _ {\max} ] _ {+} ^ {2}, \\ & a _ {b, i} = p _ {b, i + 2} - 2 p _ {b, i + 1} + p _ {b, i}, \\ & \mathcal {E} = E _ {\mathrm{ep}} + 0. 0 4 5 E _ {\mathrm{rot}} + 8 E _ {\mathrm{acc}}, \end{array}\tag{12}
+$$
+
+where $[ u ] _ { + } = \operatorname* { m a x } ( u , 0 )$ . The rotation coefficient is $r ^ { 2 } / 2$ for $r = 0 . 3  { \mathrm { m } }$ . The threshold $a _ { \mathrm { m a x } } =$ 0.0085 m/frame<sup>2</sup> approximates the large-box ground-truth 99th percentile (8.48 mm/frame<sup>2</sup>), avoiding penalties on genuine pick-up and put-down acceleration. Constants are shared across objects, padding is excluded, and all experiments use only this object-pose energy.
+
+Guidance is inactive for the first 4 of 50 DDIM steps; each remaining step applies ten updates to $z = \hat { \mathbf { x } } _ { 0 }$ , differentiating through de-normalization:
+
+$$
+\begin{array}{l} \tilde {g} _ {b} = \mathrm{Blur} _ {\sigma = 2} (\nabla_ {z _ {b}} \mathcal {E}) \odot \mathbb {1} _ {C}, \\ \rho_ {b} = \sqrt {\frac {\sum_ {f = 0} ^ {N _ {b} - 1} \sum_ {d \in C} \tilde {g} _ {b , f , d} ^ {2}}{N _ {b} | C |}}, \qquad z _ {b} \gets z _ {b} - 0. 0 0 1 5   \frac {\tilde {g} _ {b}}{\rho_ {b}}. \end{array}\tag{13}
+$$
+
+Gaussian smoothing uses two-frame standard deviation and replicate padding at valid clip boundaries. $C$ includes root translation, link rotations, and object pose. Body gradients are zero for this energy, but remain in the per-clip RMS normalization over $\dot { C }$ and valid frames. The denominator is clamped below at $1 0 ^ { - 1 2 }$ . Clean conditions are restored after the DDIM update.
+
+## B.6 HYPERPARAMETERS
+
+Table 9 lists the hyperparameters of CoLM-Generator; the noise schedule and timestep sampling follow Nichol & Dhariwal (2021).
+
+## C COLM-TRACKER DETAILS
+
+One HDMI-based (Weng et al., 2025) policy is trained per reference clip in MuJoCo Warp (Todorov et al., 2012) through mjlab (Zakka et al., 2026). Settings are shared; only the reference, object asset, and contacting hands vary by clip.
+
+Table 9: CoLM-Generator hyperparameters. Loss weights and guidance constants are given with their equations in Appendices B.3 and B.5.
+
+<table><tr><td>Hyperparameter</td><td>Value</td></tr><tr><td colspan="2">Architecture</td></tr><tr><td>Transformer width</td><td>512</td></tr><tr><td>Encoder layers per stream</td><td>4 before and 4 after the exchange</td></tr><tr><td>Exchange decoder layers per stream</td><td>2</td></tr><tr><td>Attention heads</td><td>4</td></tr><tr><td>Feed-forward width</td><td>1024</td></tr><tr><td>Dropout</td><td>0.1</td></tr><tr><td>Activation</td><td>GELU</td></tr><tr><td>Text encoder</td><td>CLIP ViT-B/32, frozen</td></tr><tr><td>Geometry encoder</td><td>Linear(3072, 512), ReLU, Linear(512, 512)</td></tr><tr><td>Trainable parameters</td><td>73.05M</td></tr><tr><td colspan="2">Training</td></tr><tr><td>Diffusion steps</td><td>1000</td></tr><tr><td>Noise schedule</td><td>Cosine</td></tr><tr><td>Prediction target</td><td>Clean sequence  $x_0$ </td></tr><tr><td>Timestep sampling</td><td>Importance sampling by loss second moment</td></tr><tr><td>Condition dropout</td><td>0.1 for text and geometry, independently</td></tr><tr><td>Optimizer</td><td>AdamW</td></tr><tr><td>Learning rate</td><td> $2 \times 10^{-4}$ , constant after 1000 warm-up steps</td></tr><tr><td>Weight decay</td><td>0.01</td></tr><tr><td>Batch size</td><td>192 per GPU, 768 in total</td></tr><tr><td>Gradient-norm clipping</td><td>1.0</td></tr><tr><td>EMA decay</td><td>0.999</td></tr><tr><td>Precision</td><td>bfloat16 mixed precision</td></tr><tr><td>Training steps</td><td>30,000</td></tr><tr><td>Checkpoint</td><td>EMA weights at the final step</td></tr><tr><td>Hardware</td><td>4 NVIDIA RTX 6000 Ada Generation GPUs</td></tr><tr><td>Training time</td><td>About 6 hours</td></tr><tr><td colspan="2">Sampling</td></tr><tr><td>Sampler</td><td>DDIM,  $\eta = 0$ </td></tr><tr><td>Sampling steps</td><td>50, respaced from 1000</td></tr><tr><td>Classifier-free guidance scale</td><td>1.0 (conditional prediction only)</td></tr></table>
+
+## C.1 OBSERVATIONS, ACTIONS, AND POLICY ARCHITECTURE
+
+Observations. At 50 Hz, reference commands provide robot-frame keypoint and joint positions at 1, 2, 8, 16, and 32 steps ahead, plus motion phase. Proprioception includes root angular velocity, projected gravity, joint positions at the current and 1, 2, 3, 4, and 8 previous steps, and the last three actions; Gaussian noise standard deviations for the first three terms are 0.05, 0.05, and 0.015. Object position and orientation in the root frame receive 2 cm and 0.05 rad noise once at episode start and remain fixed, so the actor receives no live object-pose feedback.
+
+The critic additionally receives noise-free nine-step proprioceptive histories; future root pose; futurereference/current-body pose and velocity differences; root linear velocity; ankle positions and velocities; ankle, pelvis, and torso heights; applied actions and joint torques; live noise-free object pose; and future-reference/current-object pose differences.
+
+Actions. The actor predicts offsets from the default configuration of 29 body joints, scaled per joint from 0.07 rad (wrist pitch/yaw) to 0.55 rad (hip pitch/yaw and waist yaw), tracked by joint-level PD. Grasping uses Dex3 hands with binary open/close commands; other tasks use rubber hands. Training samples actuation delay from 2–6 physics steps (10–30 ms) and first-order action-filter coefficient from [0.8, 1.0] per episode.
+
+Policy architecture. The actor MLP has hidden widths (512, 256, 256) and outputs diagonal-Gaussian actions from reference, proprioceptive, and fixed object observations. The critic uses widths (512, 256, 128) and a scalar value head with the additional privileged inputs. Layer normalization precedes Mish activations. The actor is evaluated and deployed directly, without distillation.
+
+## C.2 REWARDS
+
+Tracking rewards. Table 10 lists weights and scales. Tracking terms use $\exp ( - \bar { e } / \sigma )$ , with mean errors over the corresponding bodies/joints. Keypoints are root-relative and root terms are worldframe. Upper-body terms use shoulder, elbow, and wrist links; lower-body terms use hip, knee, and ankle links; joint terms cover waist, hip, knee, shoulder, and elbow. Summed rewards are not clipped.
+
+Table 10: Reward terms of CoLM-Tracker. The interaction reward is removed in the w/o $r _ { t } ^ { \mathrm { I F } }$ ablation.
+
+<table><tr><td>Group</td><td>Term</td><td>Weight</td><td> $\sigma$ </td></tr><tr><td rowspan="10">Body tracking</td><td>Upper-body keypoint position (local)</td><td>0.5</td><td>0.3</td></tr><tr><td>Upper-body keypoint orientation (local)</td><td>0.5</td><td>0.4</td></tr><tr><td>Lower-body keypoint position (local)</td><td>0.5</td><td>0.3</td></tr><tr><td>Lower-body keypoint orientation (local)</td><td>0.5</td><td>0.4</td></tr><tr><td>Root position</td><td>0.5</td><td>0.5</td></tr><tr><td>Root orientation</td><td>0.5</td><td>0.5</td></tr><tr><td>Body linear velocity</td><td>0.5</td><td>0.5</td></tr><tr><td>Body angular velocity</td><td>0.5</td><td>2.5</td></tr><tr><td>Joint position</td><td>0.5</td><td>0.25</td></tr><tr><td>Joint velocity</td><td>0.5</td><td>2.5</td></tr><tr><td rowspan="2">Object tracking</td><td>Object position</td><td>2.5</td><td>0.2</td></tr><tr><td>Object orientation</td><td>1.5</td><td>0.3</td></tr><tr><td>Interaction</td><td>Interaction field  $r_{t}^{\text{IF}}$ </td><td>2.0</td><td>0.1</td></tr><tr><td rowspan="5">Regularization</td><td>Action rate</td><td>0.1</td><td>-</td></tr><tr><td>Joint velocity</td><td> $5 \times 10^{-4}$ </td><td>-</td></tr><tr><td>Joint position limit</td><td>10</td><td>-</td></tr><tr><td>Joint torque limit</td><td>0.01</td><td>-</td></tr><tr><td>Survival</td><td>1.0</td><td>-</td></tr><tr><td rowspan="4">Feet</td><td>Impact force</td><td>1.0</td><td>-</td></tr><tr><td>Foot slip</td><td>0.5</td><td>-</td></tr><tr><td>Air time (threshold 0.5 s)</td><td>5.0</td><td>-</td></tr><tr><td>Survival</td><td>1.0</td><td>-</td></tr></table>
+
+Interaction reward. $r _ { t } ^ { \mathrm { I F } }$ uses the $K = 1 5$ body keypoints and $M = 2 4$ object anchors of $\mathsf { A p - }$ pendix B.1, stacked in the object frame as $\mathbf { V } _ { t } ^ { \mathrm { c u r } }$ for the simulated state and $\mathbf { V } _ { t } ^ { \mathrm { r e f } }$ for the reference. A single operator $\mathbf { W } _ { t } ^ { \mathrm { r e f } }$ is built from the reference geometry with the weights of Eq. 9 and applied to both:
+
+$$
+\mathbf {L} _ {t} ^ {\mathrm{cur}} = \left(\mathbf {I} - \mathbf {W} _ {t} ^ {\mathrm{ref}}\right) \mathbf {V} _ {t} ^ {\mathrm{cur}}, \qquad \mathbf {L} _ {t} ^ {\mathrm{ref}} = \left(\mathbf {I} - \mathbf {W} _ {t} ^ {\mathrm{ref}}\right) \mathbf {V} _ {t} ^ {\mathrm{ref}}.\tag{14}
+$$
+
+Using reference weights for both fields isolates body-point displacement; anchors share fixed restframe positions. The reward is $r _ { t } ^ { \mathrm { I F } } = \exp ( - e _ { t } / \sigma )$ , with $\begin{array} { r } { \boldsymbol { e } _ { t } = \sum _ { k = 1 } ^ { K } \alpha _ { k } \Vert \mathbf { L } _ { t , k } ^ { \mathrm { c u r } } - \mathbf { L } _ { t , k } ^ { \mathrm { r e f } } \Vert _ { 2 } } \end{array}$ and $\alpha _ { k } =$ softma $\mathrm { x } _ { k } ( - d _ { k } ^ { \mathrm { r e f } } / \tau ) , \tau = 0 . 1$ . Here $d _ { k } ^ { \mathrm { r e f } }$ is the nearest-anchor distance; anchor rows have zero reward weight.
+
+## C.3 TRAINING, SIMULATION, AND DOMAIN RANDOMIZATION
+
+Simulation and termination. Physics runs at 200 Hz. Object collision geometry is obtained by convex decomposition of the object mesh with CoACD (Wei et al., 2022), and the object mass is randomized over 0.5–1.5 kg. An episode lasts at most the length of its reference clip. It terminates when an error remains above its threshold for 25 consecutive control steps (0.5 s): a maximum keypoint position error of 0.5 m or orientation error of 1.2 rad, measured for the torso in the world frame and for all keypoints relative to the root, an object position error of 0.3 m, or an object orientation error of 0.5 rad. Episodes whose physics state diverges are also terminated.
+
+Initialization and curriculum. Reference states receive perturbations up to 5 cm horizontally and 1 cm vertically in root and object position; 0.1 rad roll/pitch and 0.2 rad yaw; 0.2 m/s and 0.5 rad/s root velocity; and 0.1 joint position/velocity noise. Reverse curriculum starts in the last 64-frame bin, moving back one bin when EMA survival (decay 0.98) reaches 0.6 or after 4000 resets without progress. A 0.2 fraction of episodes starts anywhere in the clip.
+
+Domain randomization. Robot link masses are scaled by factors in [0.9, 1.1]. Foot and wrist contacts use static friction in [0.3, 1.6], dynamic friction in [0.3, 1.2], and restitution in [0, 0.2]. The pelvis and torso centers of mass are shifted by up to 2 cm, joint offsets are perturbed by up to 0.01 rad, and object friction is drawn from [0.3, 1.0]. Actuation delay, action filtering, and observation noise are randomized as described in Appendix C.1.
+
+Optimization. Table 11 lists the training hyperparameters of PPO (Schulman et al., 2017). Observations are normalized with running statistics.
+
+Table 11: Training hyperparameters of CoLM-Tracker, shared by all reference clips.
+
+<table><tr><td>Hyperparameter</td><td>Value</td></tr><tr><td>Parallel environments</td><td>4096</td></tr><tr><td>Environment steps</td><td> $3 \times 10^{8}$ </td></tr><tr><td>Rollout length</td><td>32</td></tr><tr><td>Epochs per iteration</td><td>5</td></tr><tr><td>Minibatches per epoch</td><td>8</td></tr><tr><td>Clip ratio</td><td>0.2</td></tr><tr><td>Discount  $\gamma$ </td><td>0.99</td></tr><tr><td>GAE  $\lambda$ </td><td>0.95</td></tr><tr><td>Learning rate</td><td> $10^{-4}$ , adapted to a KL target of 0.01</td></tr><tr><td>Entropy coefficient</td><td>0.001</td></tr><tr><td>Gradient-norm clipping</td><td>1.0</td></tr><tr><td>Initial action standard deviation</td><td>1.5</td></tr><tr><td>Value-target normalization</td><td>Running statistics</td></tr><tr><td>Hardware</td><td>1 NVIDIA RTX A6000 GPU per reference clip</td></tr></table>
+
+## D REAL-WORLD DEPLOYMENT
+
+System and observations. We deploy on a 29-DoF Unitree G1 with Dex3-1 hands for Carry Tripod and rubber hands otherwise. The HDMI stack (Weng et al., 2025) exchanges state/commands at 200 Hz, runs the ONNX policy at 50 Hz, and uses joint-level PD. A single FoundationPose (Wen et al., 2024) estimate is transformed into the robot frame using the world-frame pelvis pose at handover, then held as in training (Appendix C.1). There is no online root-pose estimator or odometry. Feedback comprises IMU orientation/angular velocity, joint encoders, and previous actions; the reference advances by clock, with no subsequent object-pose feedback.
+
+Objects and tasks. All physical objects are measured and reconstructed as meshes and are absent from the motion dataset. The carton measures 20 × 29 × 35 cm and stands upright for carrying; for kicking, it rests on its 29 × 35 cm face. The tripod is 1.75 m tall. The seat is a 0.51 × 0.645 × 0.38 m storage tote with a blanket raising its surface to 0.465 m, close to the generated chair’s 0.46 m seat. It replaces the chair because the latter slid when loaded.
+
+All tasks use the same generator checkpoint and begin from standing through the prefix described in Appendix B.4. The three carton-carry settings share a start pose 0.5 m ahead and the prompt “Lift the largebox, move the largebox, and put down the largebox.” Only the commanded endpoint differs (Table 12); duration follows the shared rule 3.3 + 1.2d seconds for carry distance d in metres. Target height is the surface height plus the carton’s 17.5 cm half-height, and target yaw is the approach azimuth. The other tasks use text and the first frame without an object-pose command. For Carry Tripod, “Lift the tripod, move the tripod, and put down the tripod.” produces an 8.0 s sequence with a two-handed 18 cm lift and a model-selected placement 1.21 m away. For Kick Box, “Kick the smallbox, and set it back down.” uses the flattened carton 0.45 m ahead over 5.6 s. Sit Down approaches a seat 1.2 m ahead and turns 135<sup>◦</sup> over 5.5 s.
+
+Reference selection and tracking. We draw multiple samples per task under a fixed seed with Table 9’s DDIM settings and 30-frame endpoint guidance for carton carrying (Appendix B.5). An automatic MuJoCo-geometry score rewards endpoint accuracy, two-handed holding, and flat placement on the target surface, while penalizing floor/furniture penetration and contact-free object motion. Each selected reference gets a separate tracker trained as in Appendix C.
+
+![](images/5469f5f65ad3a2fb7ec0979ce3b0997c85fd2ab2a8fc32bb5e6e4cc5da43cccb.jpg)  
+Figure 9: Real-world deployment. Key frames of each deployed task, in time order from left to right. Carrying the box is shown once per commanded target pose. Each panel follows the robot, so the viewpoint is fixed but the crop tracks it across the room.
+
+Table 12: Commanded object endpoints of the three carrying settings, in the robot’s start frame. The start pose is identical in all three.
+
+<table><tr><td>Destination</td><td>Commanded position (m)</td><td>Yaw</td><td>Carry distance</td><td>Clip length</td></tr><tr><td>Desk</td><td>(1.50, 0.00, 0.955)</td><td> $0^{\circ}$ </td><td>1.00 m</td><td>4.5 s</td></tr><tr><td>Bed</td><td>(0.00, 1.60, 0.815)</td><td> $+90^{\circ}$ </td><td>1.68 m</td><td>5.6 s</td></tr><tr><td>Cabinet</td><td>(0.00, -1.72, 1.075)</td><td> $-90^{\circ}$ </td><td>1.79 m</td><td>5.8 s</td></tr></table>
+
+Evaluation. Each of six settings has 20 trials. Success requires completion and final object position within 20 cm of the reference endpoint; simulation instead thresholds mean rollout error (Appendix E.1). Figure 8 reports 111/120 successes; carrying outcomes and confounds are discussed in Appendix F.3.
+
+## E EVALUATION PROTOCOLS
+
+## E.1 COMMON SETUP
+
+Contact F1. Generation compares decoded and ground-truth motions in one MuJoCo scene. Contact occurs when a keypoint link’s convex geometry is within 2 cm of the object’s (mj geomDistance), using the 15 keypoints of Appendix B.1. F1 is computed over common frames per clip, then averaged; clips with neither predicted nor reference contact score 1. Retargeting compares source human-mesh labels (Appendix A.2) with the same 2 cm criterion on rubberhand/ankle links, also averaging per-clip F1.
+
+Gap, Jitter, and Foot Skate. Gap averages robot-link/object-surface distances over missed reference contacts, then over clips with at least one miss. Distances are capped at 15 cm because larger convex-mesh queries are unreliable. Jitter is mean global-link third-derivative magnitude at 30 fps, in $\mathrm { 1 0 ^ { 2 } m / s ^ { 3 } }$ ; comparisons require the same frame rate and skeleton. Foot Skate averages ankle/toe speed in cm/s over frames marked by the representation’s foot-contact channels (Table 7).
+
+Joint Limit. Joint Limit is the fraction of decoded G1 joint angles outside URDF limits, following the decoding protocol of Appendix B.1.
+
+Object pose errors. Translation uses Euclidean distance (cm), orientation geodesic angle (degrees). Superscript “end” denotes final-frame error; otherwise errors average over frames. Humangeneration baselines are measured after retargeting. Tracking compares the rollout-end object pose (including terminated rollouts) with the reference endpoint, averaging over environments.
+
+Semantic metrics. FID (Heusel et al., 2017), R@3, MM-Dist, and Diversity (Guo et al., 2022) use a TMR-style evaluator (Petrovich et al., 2023) trained only on the training split. ACTORstyle encoders use four layers, four heads, width 256, feed-forward width 1024, and frozen DistilBERT (Sanh et al., 2019) text features. Training uses 800 epochs, batch size 32, learning rate $1 0 ^ { - 4 }$ , and 40–300-frame clips. TMR contrastive, reconstruction, KL, and latent loss weights are $( 0 . 1 , 1 , 1 0 ^ { - 5 } , 1 0 ^ { - 5 } )$ ), with temperature 0.1; caption similarity above 0.85 excludes a negative pair. Motion inputs concatenate 369 body channels, 18 object channels, and a per-frame 128-point object BPS, excluding interaction fields for all ablations. FID uses embeddings against ground-truth clips cut to matching lengths. R@3 retrieves within 32-clip pools; MM-Dist compares each motion with its own caption; Diversity follows InterAct’s embedding-based implementation.
+
+Tracking success. Success requires completion without termination and mean object-position error at most 20 cm. Each policy runs one episode per environment (1024 total), starting at frame 0 after 64 warm-up steps. Generation-table SR uses the same 100-clip benchmark, criterion, and per-reference training (Appendix C); CoLM-Generator reuses the policies of Section 4.3, giving identical averages.
+
+## E.2 RETARGETING
+
+GMR retains the recorded object trajectory; OmniRetarget uses holosoma’s interaction-mesh optimization with default constraints. All methods share the 9,130 of 10,412 clips for which OmniRetarget returns a feasible solution; GMR and our refinement return solutions for all clips. Retargeting F1 excludes clips with no source or robot contact.
+
+## E.3 TEXT-CONDITIONED GENERATION
+
+Test clips. Each method generates one motion per eligible test clip (597 clips of at least 40 frames), using its description, object, first frame, and recorded length capped at 300 frames (79 clips reach the cap). All methods are scored in the 504-dimensional G1 space against the same ground truth. Our sampler settings are in Table 9.
+
+Baselines. DreamControl and Kimodo generate body motion paired with ground-truth object trajectories. DreamControl uses the first sample per clip, resampled from 20 to 30 fps; its 196-frame output cap truncates predictions and ground truth equally. Kimodo receives per-frame ground-truth positions and orientations of contacting end effectors selected from the clip geometry, plus root path, height, and facing direction. CHOIS + Retarget generates human and object motion and uses our dataset retargeting pipeline. CHOIS (G1) replaces only the skeleton with CoLM’s body/object features (Table 7), retaining the released architecture and settings and our training clips/split. Ours (Human) + Retarget uses our architecture, training clips/split, text encoder, and sampling schedule with 22 SMPL-H joints; samples share our clip order and noise and use the same retargeting pipeline.
+
+## E.4 SPATIAL CONTROL
+
+Commands are ground-truth object poses at the final frame (target), valid zero-based frames 29, 59, and 89 plus the final frame (waypoints), or every frame (full trajectory). Both CHOIS variants use the same waypoint indices as ours and are evaluated only in waypoint mode; CHOIS receives them through its input. Ours (Human) + Retarget overwrites conditions in human space and is measured after retargeting.
+
+For Figure 6, each box is generated separately from a test-set first frame and a target grid cell. A planner places its start 0.6–1.0 m from the goal, oriented for forward carrying; generated segments are transformed into one shared world frame.
+
+## E.5 TRACKING
+
+The benchmark selects 20 clips per category from 60–300-frame test clips. Descriptions must contain verbs from only one category: carry (lift, pick, carry, raise), push, pull (pull, drag), kick, or sit. Reference geometry must also match. Carry/push/pull require hand contact and at least 0.3 m horizontal object displacement, with lifting for carry and ground motion for push/pull; kick requires foot but no hand contact, and sit requires pelvis contact. Contact must hold for at least 20% of frames by Appendix A.2; lifting requires the object’s lowest point to rise more than 5 cm above its clip minimum for at least 20% of frames.
+
+Sampling cycles through objects in a fixed-seed random order to maximize coverage. The 100 clips span 48 objects from all six sources, with two-hand, one-hand, one-foot, and pelvis contacts in 33, 27, 20, and 20 clips. CoLM-Generator produces the references, and every tracker trains one policy per reference. Table 13 summarizes the set.
+
+Table 13: Tracking benchmark summary. Objects are counted by source-specific instance; an object may occur in multiple categories.
+
+<table><tr><td>Category</td><td>Clips</td><td>Sources</td><td>Objects</td><td>Frames</td></tr><tr><td>Carry</td><td>20</td><td>5</td><td>20</td><td>68–300</td></tr><tr><td>Push</td><td>20</td><td>2</td><td>8</td><td>95–262</td></tr><tr><td>Pull</td><td>20</td><td>3</td><td>15</td><td>127–289</td></tr><tr><td>Kick</td><td>20</td><td>2</td><td>11</td><td>127–275</td></tr><tr><td>Sit</td><td>20</td><td>5</td><td>20</td><td>153–299</td></tr></table>
+
+## F FAILURE MODE ANALYSIS
+
+We use the main experiments’ clips and metrics to examine failures at each stage.
+
+## F.1 RETARGETING
+
+On the 9,130 shared clips (Appendix E.2), Contact F1 has median 0.91 and mean 0.83; 754 clips (8.3%) score below 0.5. Reference contact density, the fraction of contacting frame-region pairs, has median 0.078 in these failures versus 0.310 otherwise. F1 increases with density (correlation 0.49).
+
+Why sparse contact is hard. Brief contacts provide weak refinement constraints relative to smoothness and reference penalties. F1 is also sensitive to false positives when true contacts are few; a handful of robot-only contacts within 2 cm can halve precision.
+
+Where it concentrates. CHAIRS has mean F1 0.57 and 32.1% of clips below 0.5, compared with 3.8% (OMOMO), 6.3% (IMHD), 8.3% (BEHAVE), 8.5% (InterCap), and 11.4% (NeuralDome). Its failing clips have median density 0.050. Sitting primarily loads the pelvis, which affects object alignment but not joint refinement (Appendix A.3); F1 scores the hands and feet, whose contacts are sparse. CHAIRS also has more foot contact (10.2% left, 10.9% right, versus 2–3% elsewhere), and nearby chair geometry can yield robot-only contacts within the threshold.
+
+## F.2 GENERATION
+
+Outside training object/motion coverage (Appendix A.1), smooth, text-consistent motions can have hands closing off-surface or objects moving without being held. Body/object tracking cannot reliably recover these missing interactions.
+
+## F.3 TRACKING
+
+The actor lacks live object-pose feedback (Appendix C.1), though object motion may affect proprioception. Desk and tripod carrying achieve 100% success over 1.00 and 1.21 m; bed and cabinet each fail twice in 20 trials (90%) over 1.68 and 1.79 m with turns (Appendix D), confounding distance, turning, and feedback effects.
+
+## G ADDITIONAL EXPERIMENTS
+
+## G.1 CROSS-DATASET EVALUATION ON HIPHI
+
+On 20 HiPHI (Ji et al., 2026) clips, the frozen generator uses original text, geometry, and initial robot/object states without spatial commands. Table 14 compares reference joint-limit violations and simulation tracking success with the original single-seed benchmark, showing a remaining execution gap; Table 15 lists the clips; Figure 10 shows eight selected references.
+
+Table 14: Quantitative evaluation on HiPHI and the original test set.
+
+<table><tr><td>Split</td><td>Joint Limit (%) ↓</td><td>Tracking SR (%) ↑</td></tr><tr><td>Ours-test</td><td>0.82</td><td>89.9</td></tr><tr><td>HiPHI</td><td>0.83</td><td>69.7</td></tr></table>
+
+Table 15: Clips used in the HiPHI evaluation. Interactions summarize the HiPHI annotations. Unseen indicates that we found no explicit match for the contact configuration in the available training captions.
+
+<table><tr><td>HiPHI clip ID</td><td>Annotated interaction</td><td>Contact mode</td></tr><tr><td>Placing-put_0005</td><td>Lower the box with both hands</td><td>Seen</td></tr><tr><td>Cause_motion-lift_0010</td><td>Lift and lower the box</td><td>Seen</td></tr><tr><td>Bringing-carry_0004</td><td>Carry the table against the torso</td><td>Seen</td></tr><tr><td>Cause_motion-lift_0009</td><td>Lift, turn, and set down the chair</td><td>Seen</td></tr><tr><td>Cause_motion-roll_0002</td><td>Pull a rolling ball in with a foot</td><td>Unseen</td></tr><tr><td>Cause_motion-push_0014</td><td>Push the tabletop and brace it with a foot</td><td>Unseen</td></tr><tr><td>Manipulation-nudge_0006</td><td>Nudge a stationary stool with a knee</td><td>Unseen</td></tr><tr><td>Manipulation-touch_0063</td><td>Lean one hip against the table edge</td><td>Unseen</td></tr><tr><td>Bringing-carry_0073</td><td>Carry the box against the chest</td><td>Seen</td></tr><tr><td>Bringing-carry_0332</td><td>Carry the chair forward and level</td><td>Seen</td></tr><tr><td>Bringing-carry_0081</td><td>Carry the table sideways, one end raised</td><td>Seen</td></tr><tr><td>Cause_motion-push_0045</td><td>Push the box forward while walking</td><td>Seen</td></tr><tr><td>Cause_motion-push_0012</td><td>Push the table forward while walking</td><td>Seen</td></tr><tr><td>Cause_motion-pull_0120</td><td>Pull the chair while walking backward</td><td>Seen</td></tr><tr><td>Cause_motion-pull_0016</td><td>Lean back and pull the table</td><td>Seen</td></tr><tr><td>Cause_motion-punt_0114</td><td>Kick the ball straight ahead</td><td>Seen</td></tr><tr><td>Cause_motion-punt_0009</td><td>Slide the box with alternating kicks</td><td>Seen</td></tr><tr><td>Change_posture-sit_down_0001</td><td>Sit on the chair and stand again</td><td>Seen</td></tr><tr><td>Posture-sit_0013</td><td>Sit and hold the bench edges</td><td>Seen</td></tr><tr><td>Cause_to_move_in_place-rotate_0164</td><td>Turn the box about its vertical axis</td><td>Seen</td></tr></table>
+
+## G.2 PAIRED-PROMPT QUALITATIVE EXAMPLES
+
+Figures 11 and 12 vary prompts with box geometry, robot/box initial states, length, and sampling noise fixed within each figure. These are selected kinematic references, without tracking evaluation.
+
+![](images/08b3bfa144d9f7c07a592719c65616a06cab9fb2cc54a4f5c8282b7a43c69c0d.jpg)  
+Lean one hip gently against the tabletop edge and sway side to side while keeping contact, repeatedly.
+
+Figure 10: Motion generation on HiPHI. Each row shows four selected frames from one generated kinematic reference in temporal order, with the original HiPHI text annotation below.
+
+![](images/c206ba85787da009414834bebcc369331d957934cf5d46a32d5a9dc78a68fe9f.jpg)  
+Lift the largebox, move the largebox, and put down the largebox.
+
+![](images/29bca0e135ead8aa0dc9b3b93204bfe0c216eb3a24a7538a607ab19b5be09195.jpg)  
+Push the largebox, and set it back down
+
+![](images/fbc36fc8ff205c47913222d9a6e5fea2080dbe5e53f8458fa9ceb677a0dd6c62.jpg)  
+Kick the largebox, and set it back down.
+
+Figure 11: Across actions. The carry prompt lifts the box, while hand pushing and foot kicking move it near the ground.  
+![](images/67ef680288cd7545fb5979acc3120c7aa1e4b76c9ac67b3176a54696079eeb90.jpg)  
+Lift the largebox, move the largebox, and put down the largebox.
+
+![](images/47f7c9ef5c573434f6087f6fe2890d5d3fe3d2cebd15529adfecf9a195e832d9.jpg)  
+Pick up the large box, carry it to another spot, and set it down.
+
+![](images/22605535056ae3cb7cb19e18add8b252f8c2c32730ac8c72ce0147ef489ccdd3.jpg)  
+Move the large box by lifting it off the floor and placing it back down elsewhere.
+
+![](images/662d4ba84dda776865e5d357a40a25eb5108e062eb7296cffd8d7fe0de9ab02a.jpg)  
+Carry the large box to another spot, then lower it onto the floor.
+
+Figure 12: Within carry. All four carry phrasings produce lift, carry, and set-down sequences, with different carrying directions and final box placements in this selected example.

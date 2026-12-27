@@ -1,0 +1,217 @@
+# CodeMotion: Agentic, Teleop-Free Humanoid Loco-Manipulation Data Generation with Human Motion Priors
+
+Hyun Bin Kim<sup>1,2,∗</sup>, Xinying Guo<sup>1,2,∗</sup>, Zhe Li<sup>1,∗,†</sup>, Xichen Yuan<sup>1</sup>, Zhenzhe Zhang<sup>1</sup>, Peitong Han<sup>1</sup>, Cheston Tan<sup>2</sup>, Jianfei Yang<sup>1,†</sup>
+
+<sup>1</sup>MARS Lab, Nanyang Technological University, <sup>2</sup>Institute of Advanced Intelligence and Computing, IAIC, A\*STAR, Singapore
+
+<sup>∗</sup>Equal contribution, <sup>†</sup>Corresponding authors
+
+Humanoid visuomotor policies still learn each new loco-manipulation task from teleoperated demon strations. Automatic data generators aim to remove this cost. They adapt a few teleoperated source demonstrations to new scenes, compose motions along a plan written by hand for each task, or execute human-motion clips through a motion tracker, and they typically need a seed demonstration or a per-task plan. What is still missing is a generator that needs neither, yet produces data from which a policy learns as well as from teleoperation. The key dificulty is that without teleoperation there is no demonstrated way to interact with each object and no hand-written division of the task into sub-tasks, so the generator must discover both itself. The generated episodes must also be learnable by a policy that sees only the robot’s camera. We present CodeMotion, in which an LLM coding agent takes the operator’s place. The agent splits the task into sub-tasks, prompts a human-motion model for how the robot moves, and searches for contacts that hold up under a trained policy’s hand error. It then writes a program that joins these on a whole-body tracker, and the program’s successful episodes become the training data. On the SIMPLE and LocoManiLab benchmarks, policies trained on CodeMotion data match or outperform policies trained on the same number of teleoperated episodes, while policies trained on data from other generators mostly succeed far less often.
+
+Correspondence: Zhe Li at LIZH0117@e.ntu.edu.sg Jianfei Yang at jianfei.yang@ntu.edu.sg
+
+![](images/4c78f92150115efd25068aecc8dadd4e44f188ea72be0befd123ed435d9b69c2.jpg)
+
+## 1 Introduction
+
+Humanoid visuomotor policies such as $\Psi _ { 0 }$ [32] can learn a new whole-body task from teleoperated demonstrations. SIMPLE [33] ships about 99 VR-teleoperated episodes per task and LocoManiLab [29] about 51. Scaling this recipe meets two dificulties. First, every new task needs an operator and hours of recording. Second, a humanoid must walk, balance and make contact at once, which needs a whole-body teleoperation rig and practised operators, and is hard to script by hand instead. Operator time therefore bounds how many tasks a humanoid policy can learn.
+
+Automatic data generators reduce this efort in diferent ways. Augmentation methods such as Humanoid-MimicGen (HMG) [17] start from one or a few teleoperated source demonstrations per task and adapt them to new scene layouts. Scripted generators such as LEGS [14] compose motion primitives along a plan written by hand for each task. A third line, explored in LocoManiLab [29], generates whole-body motion with a text-conditioned human-motion model and executes it through a motion tracker. Each removes the operator from part of the pipeline, but none yet combines the three properties we want, namely no demonstrations, no per-task programming, and data from which a policy learns as well as from teleoperation.
+
+Removing teleoperation entirely is hard for two reasons. Without a demonstration there is no contact prior, so the generator must discover on its own how a humanoid hand can hold each object, robustly enough for a learned policy with centimetre hand errors. Without an operator there is also no human motion to copy, yet the data should move like a person, since a model learns the motion it is shown. Human-motion models give natural whole-body movement, while self-improvising agentic programs are well suited to deciding precise contacts. This suggests a division of labour in which the motion model decides how the robot moves, a tested program decides where its hands make contact, and an LLM coding agent binds the two by writing the motion prompts and the program, in place of the operator and the plan author.
+
+![](images/2044636dd4d92b6d08a4dcfcf74182b9fff9fcabca900f120b3377930e979b2f.jpg)  
+Figure 1 CodeMotion pipeline. In (a) Plan, the LLM agent splits the task text into sub-tasks, each with a plan for the hands. In (b) Generate & Test, contact search, Kimodo motion and the LLM program each generate parts of the sub-tasks and test them in physics. In (c) Record & Train, the program runs on the benchmark’s whole-body controller (WBC), with Kimodo moving every joint through fine-tuned SONIC or only the upper body through GR00T, and only its successful episodes form the dataset on which models are fine-tuned.
+
+We present CodeMotion (Fig. 1), to our knowledge the first humanoid loco-manipulation data generator that needs neither demonstrations nor per-task programming and whose data train policies that match or outperform those trained on teleoperation data. It builds on the human-motion model Kimodo [23] and tests everything the agent generates in physics before any data is recorded. We show this on the SIMPLE and LocoManiLab benchmarks, on both the GR00T [21] and the SONIC [18] whole-body controllers. The contributions of this paper are as follows.
+
+• CodeMotion, an agentic, teleoperation-free data generator with no per-task human code, in which an LLM coding agent examines its own contacts, motion and programs and improves them from their failures, so that it produces high-quality, natural, human-like training data.
+
+• An accurate hand-over tracker, a fine-tuned whole-body tracker that executes generated human motion precisely enough that the hand-over from a motion clip to a contact succeeds.
+
+• An analysis and evaluation on two simulation benchmarks, SIMPLE and LocoManiLab, in which policies trained on CodeMotion data match or outperform those trained on teleoperation data and mostly outperform those trained on other generators’ data.
+
+## 2 Related work
+
+Demonstration-based generation. MimicGen [20] transforms object-centric segments of a few human demonstrations, and its successors extend this to bimanual dexterous hands [13] and to motion-planned skill segments [8]. HMG [17] interleaves such segments with whole-body planning, and DemoHLM [7] generates from one simulated demonstration. Zero-HLM [34] adapts 15 demonstrations per task, teleoperated in simulation, inside agent-reconstructed digital twins of real scenes. Its fully agentic baseline produced data on two of three tasks, at 21–25% success after human-assisted debugging. These still need source demonstrations, whose grasp and motion they inherit. CodeMotion starts from the task text.
+
+Scripted and synthesized data. LEGS [14] composes hand-written per-task plans over motion primitives and matches 50 teleoperated demonstrations on a real G1. FetchMan [22] scripts a privileged walk-and-pick controller whose cloned policies plateau, which the authors attribute to hidden phase boundaries. HALO [10] synthesizes vision-language-motion data at scale, but each new task still needs a human-written prompt and keyframes. In CodeMotion, an LLM agent writes the plan and tests it in physics.
+
+Human motion for robots. Kimodo [23] generates text-conditioned human motion, and SONIC [18] tracks such motion with the whole body. Language-driven motion generators [12; 27; 26] produce motion, not training data. LocoManiLab [29] executes a fine-tuned Kimodo with a frozen SONIC. These decide how the body moves but leave contacts untested. CodeMotion fine-tunes the tracker and tests every contact as executed.
+
+LLM-written robot code. LLMs write policy code [16], tasks and data [31; 11; 9]. HuGo [4] writes high-level policy code over a frozen whole-body policy, and EmbodiedSWE [25] uses coding agents’ solutions to supervise vision-language-action models on dexterous tasks. In the closest fixed-arm analogue, SUN [30], an agent writes and verifies task programs that produce data for visual policies. None uses a human-motion model for a whole-body humanoid, as CodeMotion does.
+
+Learnable demonstrations. Successful demonstrations are not always learnable [1]. Planner data must be curated [5], privileged experts are distilled into sensor-only policies [3], and cloned policies copy spurious cues [6], such as the still frames in our earlier data (Sec. 5.2). Like DART [15], which injects noise matched to the learner’s error, and robust grasp planning [19], our contact search scores contacts under the learner’s own hand error.
+
+## 3 The CodeMotion pipeline
+
+Fig. 1 summarizes CodeMotion in three stages. An LLM agent decomposes the task into sub-tasks (Fig. 1a, Sec. 3.1), generates and tests in physics a contact, a human-like motion and a program for each (Fig. 1b, Sec. 3.2), and records the training data with the accepted program (Fig. 1c, Sec. 3.3).
+
+Problem formulation. Given a task’s text, its simulated scene with the benchmark’s start distribution, its success rule and the robot with its whole-body controller (WBC), CodeMotion produces successful episodes in the benchmark’s recording format, namely head-camera images, proprioception and the WBC commands. CodeMotion uses privileged simulator state, but the trained policy sees only the head camera and proprioception, so the data must be learnable from those. The agent makes four decisions (sub-task plan, contact modes, Kimodo prompts, program code), each accepted only after passing its test in physics, while fixed skills, inverse kinematics and the WBC execute the motion.
+
+Benchmark adapter. These tests need hundreds of hand poses and randomized worlds per loop, far too many for benchmark simulators that run one episode at a time, so we wrap each benchmark once in an adapter that imports its scenes into a GPU-parallel replica (MuJoCo [28] with its Warp backend) running the same WBC. The adapter exposes the privileged state (object poses, contacts) that the tests measure and re-implements the benchmark’s own success rule, so every candidate is scored by the benchmark’s criterion. The adapter is checked against the benchmark in its scene, action interface, start states, contacts and success rule, and contains no task-specific motion or contact.
+
+## 3.1 LLM task decomposition
+
+As shown in Fig. 1a, the LLM agent (GPT-6.1-Sol) is given the task text, the success rule and start layouts sampled in the replica, reasons about the task and produces sub-tasks with a plan for the hands, such as Reach, Grab, Carry and Place for the task BasketToSofa.
+
+## 3.2 Contact, motion and program generation
+
+Contact search. For each sub-task that makes contact, the agent proposes how the robot’s hands should interact with the object in focus. It is given the task instruction, the stage of the success rule the sub-task must reach, and images of the object’s measured parts and head-camera views. It first writes how a person would handle that object for this sub-task, then proposes contact modes of every kind the robot’s hands can run (e.g. pinch, wrap, hook, press, support). A contact that works at the program’s exact wrist pose can fail when a trained policy commands the wrist a few centimetres of, so the search returns one contact tested under that error. CodeMotion expands each mode into at least 24 wrist poses and keeps poses whose contact point is in front of the chest and in the head camera’s view, so the trained model can see it. Poses are tested in parallel replica worlds, and the best are confirmed under a persistent wrist ofset and ranked by a lower confidence bound on their pass rate under that error. If no mode passes, the agent revises its modes from the results, for at most four rounds. The best poses run as executed under the same error, from where the approach clip leaves the hand, so the contact is tested together with the motion that delivers it. A trial passes when the benchmark’s own success rule reaches the stage the contact serves, such as an object lifted or a door pulled open.
+
+Kimodo motion. For each movement between contacts (approach, walk, carry, turn), the agent writes a short Kimodo prompt, and Kimodo is constrained by the wrist and root targets at the clip’s end, computed with arm inverse kinematics. Each generated clip is checked for end-point error, clearance from furniture and the object, foot sliding, overshoot and whether the WBC can follow it. If a check fails, its reason goes back to the agent, which rewrites the prompt, for at most three rounds. Kimodo knows nothing of the scene, and these constraints and checks keep it from toppling key objects or colliding with obstacles.
+
+LLM program. A program is Python code that the agent writes for each sub-task. It runs at every control step in all replica worlds at once, reads the privileged state and writes the WBC command, and it decides what happens and when, namely the order of skills, which hand acts, the targets and the recovery after a failure. The low-level motion comes from a small skill library. Robot skills (e.g. reach, hand, tuck, walk) are task-independent, and object skills (e.g. grab, bend-and-grab, place, let go) are built from the task’s tested contacts. Grab, for example, starts from the stand-of pose where the Kimodo clip leaves the hand, slides along the contact’s tested approach, closes the fingers and lifts, and reports a failure if the object is not lifted or is dropped, so the program can retry. Transitions are triggered by events visible in the camera images, such as the fingers coming to rest as they close, rather than by a timer or an internal check, since a pause whose end the trained policy cannot see teaches it to freeze (Sec. 5.2). For each sub-task, the agent writes candidate programs in parallel, tests each in 256 replica worlds starting from the previous sub-task’s end states, and revises from the best one using the failing stage and rendered failure frames, for at most six rounds.
+
+How the parts fit together. CodeMotion builds the program for the whole task one sub-task at a time, in the order of the plan. For a sub-task that makes contact, the contact search first fixes one tested contact, a wrist pose on the object with its approach and stand-of point, and sub-tasks without contact skip it. Arm inverse kinematics turns that stand-of point into the wrist and root targets that end the sub-task’s Kimodo clip, so the clip brings the hand to exactly where the contact skill starts. Each sub-task is tested from the end states of the one before it, and the accepted sub-task programs are joined into one task program, which the reliability gate then runs from the benchmark’s starts (Sec. 3.3). In BasketToSofa (Fig. 1b), the Reach clip ends at the basket’s stand-of pose, Grab executes the tested contact, the Carry clip starts from the lifted basket and ends with it above the sofa, and Place releases it there.
+
+## 3.3 Recording the training data
+
+As shown in Fig. 1c, a reliability gate first runs the composed program in the benchmark simulator itself on fresh starts and accepts it only if it succeeds often enough overall (80% success rate) and in each third of the start distribution. Otherwise its failures, sorted by type, go back to the agent. The accepted program then records episodes on the benchmark’s WBC, varying stance, pre-grasp ofset and clip timing per episode, and only its successful episodes become training data. With SONIC [18] the clip drives the whole body. GR00T WBC [33; 21] instead takes leg velocity and height commands, so there the program walks the robot and the motion clip drives only the upper body.
+
+## 3.4 Fine-tuning SONIC for an accurate hand-over
+
+The released SONIC tracks general human motion well, but it is not built for precision at the hands and feet. On Kimodo reach and place clips its hands miss the reference by 6.9 cm on average, and it rarely executes small steps of 3–20 cm, leaning instead of stepping. Loco-manipulation needs centimetre accuracy wherever the body makes contact, or the contact starts out of reach. Rather than move scene assets to where the robot ends up [34], we make the tracker precise (Fig. 2).
+
+![](images/5d2ada65d1df7347e5e5840a1edde912b80a165040b207b84e37575124f0b861.jpg)  
+Figure 2 Fine-tuning SONIC for accuracy. Compared with the released SONIC, the fine-tuned one cuts the mean hand error over Kimodo reach and place clips from 6.9 to 2.2 cm, executes small steps of 3–20 cm in 100% of trials instead of 14%, and succeeds on 98.8% of 200 held-out general motion clips instead of 94.3%.
+
+Decoder input. SONIC’s decoder π maps a 64-d motion token $z _ { t }$ and a 930-d proprioceptive history $s _ { t }$ to 29 joint targets $a _ { t }$ . We keep the encoder, the quantizer and thus the token interface frozen, and feed the decoder a new 76-d precision input $p _ { t }$ through a zero-initialized matrix $W _ { p } \in \mathbb { R } ^ { 2 0 4 8 \times 7 6 }$ added to its first layer,
+
+$$
+h _ {1} = W _ {1} [ z _ {t}; s _ {t} ] + b _ {1} + W _ {p} p _ {t}, \qquad W _ {p} ^ {(0)} = 0,\tag{1}
+$$
+
+so training starts exactly from the released SONIC. In the robot’s heading frame, $p _ { t }$ holds hand (42), torso (6), pelvis (6) and foot (22) terms, namely reference points, errors e to the measured pose (noised in training) with a saturated copy tanh(ke) for millimetre resolution, wrist targets 0.5 s ahead and planned foot contacts.
+
+Data. The fine-tune uses 34.2k precision clips and 14.6k general clips. The precision clips are reaches, holds, bends, small steps, turns and walk-ups generated by Kimodo and cleaned (12.1k), holds with 1–5 cm wrist ofsets blended in (4.0k), and holds, steps, turns, bends, weight shifts and walk-to-stop windows mined from the BONES-SEED motion-capture set [2] retargeted to the G1 (18.0k). The general clips $\mathcal { D } _ { g }$ are other BONES-SEED motions, and 200 BONES-SEED motions never used in training form the held-out test set.
+
+Objective. We train with PPO [24] on this mix. SONIC’s tracking reward is extended by terms exp $\lvert - \rvert \lvert e _ { k } \rvert \rvert ^ { 2 } / \sigma _ { k } ^ { 2 } )$ on the hand points (σ annealed from 5 to 1 cm), torso orientation, pelvis position and heading, and planted and swinging feet, and by a penalty on hand motion while the reference hand is still. Against forgetting, a frozen copy π<sub>0</sub> of the released decoder anchors the actions on the general clips,
+
+$$
+\mathcal {L} = \mathcal {L} _ {\mathrm{PPO}} + \lambda \mathbb {E} _ {\mathcal {D} _ {g}} \left\| \pi_ {\theta} (z _ {t}, s _ {t}, p _ {t}) - \pi_ {0} (z _ {t}, s _ {t}) \right\| ^ {2},\tag{2}
+$$
+
+with λ = 0.5, while the actions on the precision clips are free to change.
+
+Evaluation. We evaluate the fine-tuned and released SONIC in simulation on held-out Kimodo reach and place clips, small steps and 200 unseen BONES-SEED motions, the last over three seeds, and report the results in Fig. 2. Since $p _ { t }$ needs the reference motion, a model trained on CodeMotion data outputs 127 dimensions instead of LocoManiLab’s 78 (token and 14 finger targets). The extra 49 are a 37-d reference of pelvis, torso, wrist and ankle poses with wrist targets 0.5 s ahead, and 12 planned foot-contact flags, from which $p _ { t }$ is computed at every control step.
+
+Table 1 Model (fine-tuned $\Psi _ { 0 } )$ successes by data condition. Cells count successes, over 10 layouts per level on SIMPLE and three runs of 10 starts on LocoManiLab. $\mathrm { n / a }$ means no data.
+
+<table><tr><td>Task</td><td>Teleop</td><td>CodeMotion</td><td>HMG / LEGS</td></tr><tr><td colspan="4">SIMPLE with GR00T, against HMG. L0·L1·L2, of 10 each</td></tr><tr><td>Pick-between-tables</td><td>7·5·6</td><td>8·6·7</td><td>n/a</td></tr><tr><td>XMoveBendPick</td><td>10·9·9</td><td>8·9·7</td><td>0·0·0</td></tr><tr><td>OpenOven</td><td>7·5·4</td><td>8·7·8</td><td>n/a</td></tr><tr><td>Pooled (of 30)</td><td>24·19·19</td><td>24·22·22</td><td></td></tr><tr><td colspan="4">LocoManiLab with SONIC, against LEGS. Of 30 per task</td></tr><tr><td>OpenFridge</td><td>27</td><td>30</td><td>n/a</td></tr><tr><td>LiftCandle</td><td>24</td><td>23</td><td>21</td></tr><tr><td>BasketToSofa</td><td>27</td><td>30</td><td>0</td></tr><tr><td>Pooled (of 90)</td><td>78</td><td>83</td><td></td></tr></table>
+
+## 4 Experiments
+
+Tasks and protocol. We use three SIMPLE [33] tasks (pick-between-tables, XMoveBendPick and OpenOven, with 99–100 teleoperated episodes each) and three LocoManiLab [29] tasks (OpenFridge, LiftCandle and BasketToSofa, with 51 teleoperated episodes for OpenFridge and BasketToSofa and 100 for LiftCandle).
+
+Data conditions. We compare four sources, Teleop and CodeMotion on both benchmarks, HMG on SIMPLE and LEGS on LocoManiLab. The baselines difer because SIMPLE uses GR00T as its WBC and LocoManiLab uses SONIC. Every source gets as many episodes as the benchmark has teleoperated ones. Each is recorded and evaluated on its own controller, GR00T for all SIMPLE sources and, on LocoManiLab, the fine-tuned SONIC for CodeMotion and the released SONIC for Teleop and LEGS.
+
+Model training. We fine-tune $\Psi _ { 0 }$ with its oficial recipe, and it observes only the head camera and proprioception. Models output the benchmark’s WBC commands, plus for CodeMotion on SONIC the 49 reference and contact dimensions of Sec. 3.4. A separate $\Psi _ { 0 }$ is fine-tuned and evaluated on each task. In future work, we will fine-tune further visuomotor models on the same data for comparison.
+
+Results. Models trained on CodeMotion data tend to match or outperform models trained on Teleop data or on data from other generators. On SIMPLE (Table 1), $\Psi _ { 0 }$ trained on CodeMotion data ties Teleop at the lowest randomization level and outperforms it at the two higher levels, showing resilience against domain randomization. Models trained on HMG data never succeed, and on pick-between-tables and OpenOven HMG produces no data at all. HMG replays the hand motion of its source demonstration, so its few successful episodes hold grasps that work only at the exact replayed pose, which a trained model’s few-centimetre hand error breaks. On LocoManiLab, $\Psi _ { 0 }$ trained on CodeMotion data comes within one success of Teleop on LiftCandle and outperforms it on BasketToSofa and OpenFridge. CodeMotion also outperforms LEGS on both tasks where LEGS produces data.
+
+## 5 Discussion
+
+## 5.1 Data generation efficiency
+
+Program eficiency matters because it sets how many runs, and so how much compute, the generator needs to collect a target number of successful episodes. CodeMotion produces data on all six tasks (Table 2). HMG produces none on pick-between-tables and OpenOven, where replaying the source’s pick or handle pull misses by centimetres. To ensure fairness, we checked that our HMG build reproduces 90% of its released start states on its own benchmark. LEGS has no plan for the fridge door, as its limitations section states [14]. The plain coding agent ablation, with the same LLM, skills, replica and budget but no sub-task split, contact search or Kimodo, matches CodeMotion on LiftCandle and XMoveBendPick but succeeds on 10% of pick-between-tables layouts against 70%, so it handles simpler manipulation but not harder loco-manipulation.
+
+Table 2 Program efficiency. Program success (%) over 10 test starts per task. Base is HMG on SIMPLE and LEGS on LocoManiLab.
+
+<table><tr><td>Task</td><td>CodeMotion</td><td>Base</td><td>Plain agent</td></tr><tr><td colspan="4">SIMPLE with GR00T</td></tr><tr><td>Pick-between-tables</td><td>70</td><td>0</td><td>10</td></tr><tr><td>XMoveBendPick</td><td>100</td><td>50</td><td>100</td></tr><tr><td>OpenOven</td><td>90</td><td>0</td><td>80</td></tr><tr><td colspan="4">LocoManiLab with SONIC</td></tr><tr><td>OpenFridge</td><td>90</td><td>no plan</td><td>70</td></tr><tr><td>LiftCandle</td><td>90</td><td>60</td><td>90</td></tr><tr><td>BasketToSofa</td><td>100</td><td>40</td><td>30</td></tr></table>
+
+## 5.2 Still frames make the model freeze
+
+In our earlier attempts, the programs paused at internal checks the camera cannot see, for example before the grasp and for 0.5 s after the feet stopped, while CodeMotion’s skills start each transition on a visible event (Sec. 3.2). Removing these pauses cuts the share of still training frames (joint speeds below 0.1 rad/s) from 22.8% to 5.5% and the median episode from 749 to 498 frames. On BasketToSofa, models trained on the earlier data copy the pauses and freeze until the timeout in 18 of 30 evaluations, succeeding only on 6 of 30 starts. Models trained on the CodeMotion data, which use the contact tested under hand error, never freeze and succeed on all 30 starts.
+
+## 5.3 The fine-tuned SONIC makes the programs work
+
+With only the tracker swapped, on the same 50 starts the programs succeed 48 times on the fine-tuned SONIC against 5 on the released one for PickAppleToTrash, a further LocoManiLab task, 40 against 3 for LiftCandle, 50 against 37 for OpenFridge and 50 against 49 for BasketToSofa. The released SONIC stops 11–17 cm short of the planned stance, against 1–3 cm for the fine-tuned SONIC, so the hand never closes on the apple or candle, and it pushes the fridge door shut. This accuracy matters whenever data are generated with a coupled WBC such as SONIC, where the clip drives the whole body and the tracker alone decides where the hand ends up.
+
+## 5.4 Naturalness
+
+We propose a user study in which raters pick, from two unlabelled side-by-side clips of the same task and start, the robot that moves more like a person, ignoring speed. We will compare CodeMotion against CodeMotion without Kimodo on pick-between-tables and BasketToSofa, and against HMG (XMoveBendPick) and LEGS (PickAppleToTrash), with a mixed-efects logistic model. We expect that with a decoupled WBC such as GR00T the diference will be small, since the WBC controls the legs and Kimodo shapes only the upper body. With a coupled WBC such as SONIC, Kimodo drives the whole body and we expect the largest diference.
+
+## 5.5 Cost
+
+CodeMotion replaces the operator with \$0.4–1.8 of LLM calls per task, spent on designing and revising the program. Recording calls no LLM and needs no person. On one A40, a LocoManiLab task’s successful episode takes about 6–12 s on average to record. The LLM cost is paid once per task, so data grow with compute rather than operator time. Against LEGS, CodeMotion needs fewer attempts per kept episode (1.0–1.3 vs. 1.5–3.5) and needs no hand-written plan.
+
+## 5.6 Future Work
+
+Learnability. Two data generators with the same success rate may still train policies of very diferent quality, because what a policy learns depends on the quality of its training episodes and how they are made, not only on whether they succeed. We will study which properties of generated data make them learnable, such as the absence of pauses the camera cannot explain, contacts that stay robust under the policy’s own errors, and smooth motion.
+
+Scaling with compute. Because every episode is an independent simulator run, we will study whether the policy’s success keeps rising as CodeMotion records more episodes than the teleoperated set, so that at equal operator cost generated data outperform teleoperation.
+
+## 6 Conclusion
+
+In CodeMotion, an LLM agent plans, a human-motion model moves the robot and tested programs decide contacts, and its data train models to match or outperform teleoperation. Next, we will test them on a Unitree G1 and ablate CodeMotion’s parts. Because a new task needs only its text and a simulated scene, we see CodeMotion as a step toward humanoid data generation that runs without people yet moves like people.
+
+## References
+
+[1] Suneel Belkhale, Yuchen Cui, and Dorsa Sadigh. Data quality in imitation learning, 2023. NeurIPS.
+
+[2] Bones Studio. BONES-SEED: Skeletal everyday embodiment dataset. https://huggingface.co/datasets/ bones-studio/seed, 2026. Accessed November 2026.
+
+[3] Dian Chen, Brady Zhou, Vladlen Koltun, and Philipp Krähenbühl. Learning by cheating, 2019. CoRL.
+
+[4] Seoyeon Choi, Shizhao Ye, Nicholas Bui, et al. HuGo: LLMs as whole-body policy code designers for humanoid loco-manipulation, 2026. arXiv:2609.30594.
+
+[5] Murtaza Dalal, Ajay Mandlekar, Caelan Garrett, et al. Imitating task and motion planning with visuomotor transformers, 2023. CoRL.
+
+[6] Pim de Haan, Dinesh Jayaraman, and Sergey Levine. Causal confusion in imitation learning, 2019. NeurIPS.
+
+[7] Yuhui Fu, Feiyang Xie, Chaoyi Xu, et al. DemoHLM: From one demonstration to generalizable humanoid loco-manipulation, 2026. IEEE RA-L.
+
+[8] Caelan Garrett, Ajay Mandlekar, Bowen Wen, et al. SkillMimicGen: Automated demonstration generation for eficient skill learning and deployment, 2024. CoRL.
+
+[9] Huy Ha, Pete Florence, and Shuran Song. Scaling up and distilling down: Language-guided robot skill acquisition, 2023. CoRL.
+
+[10] Siyuan Hu, Abulikemu Abuduweili, Yue Meng, et al. Perceptive humanoid motion from simulation, 2026. arXiv:2611.06908.
+
+[11] Pu Hua, Minghuan Liu, Annabella Macaluso, et al. GenSim2: Scaling robot data generation with multi-modal and reasoning LLMs, 2024. CoRL.
+
+[12] Zhenyu Jiang, Yuqi Xie, Jinhan Li, et al. Harmon: Whole-body motion generation of humanoid robots from language descriptions, 2024. CoRL.
+
+[13] Zhenyu Jiang, Yuqi Xie, Kevin Lin, et al. DexMimicGen: Automated data generation for bimanual dexterous manipulation via imitation learning, 2025. ICRA.
+
+[14] Hojune Kim, Timothy Chen, Jiankai Sun, et al. LEGS: Fine-tuning teleop-free VLAs for humanoid locomanipulation in an embodied Gaussian splatting world, 2026. CoRL.
+
+[15] Michael Laskey, Jonathan Lee, Roy Fox, et al. DART: Noise injection for robust imitation learning, 2017. CoRL.
+
+[16] Jacky Liang, Wenlong Huang, Fei Xia, et al. Code as policies: Language model programs for embodied control, 2023. ICRA.
+
+[17] Kevin Lin, Ajay Mandlekar, Caelan Reed Garrett, et al. HumanoidMimicGen: Data generation for locomanipulation via whole-body planning, 2026. arXiv:2605.27724.
+
+[18] Zhengyi Luo, Ye Yuan, Tingwu Wang, et al. SONIC: Supersizing motion tracking for natural humanoid whole-body control, 2025. arXiv:2511.07820.
+
+[19] Jefrey Mahler, Jacky Liang, Sherdil Niyaz, et al. Dex-Net 2.0: Deep learning to plan robust grasps with synthetic point clouds and analytic grasp metrics, 2017. RSS.
+
+[20] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen, et al. MimicGen: A data generation system for scalable robot learning using human demonstrations, 2023. CoRL.
+
+[21] NVIDIA. GR00T whole-body control. https://github.com/NVlabs/GR00T-WholeBodyControl, 2025. Accessed December 2026.
+
+[22] Omar Rayyan, Zhi Li, Max Argus, et al. FetchMan: Learning visual humanoid loco-manipulation policies from simulated experiences, 2026. arXiv:2608.17027.
+
+[23] Davis Rempe, Mathis Petrovich, Ye Yuan, et al. Kimodo: Scaling controllable human motion generation, 2026. arXiv:2603.15546.
+
+[24] John Schulman, Filip Wolski, Prafulla Dhariwal, et al. Proximal policy optimization algorithms, 2017. arXiv:1707.06347.
+
+[25] Zeyu Shen, Haoxiang You, Yilang Liu, et al. EmbodiedSWE: Coding agents for long horizon dexterous robotics, 2026. arXiv:2609.27308.
+
+[26] Chen Tessler, Yunrong Guo, Ofir Nabati, et al. MaskedMimic: Unified physics-based character control through masked motion inpainting, 2024. SIGGRAPH Asia.
+
+[27] Guy Tevet, Sigal Raab, Setareh Cohan, et al. CLoSD: Closing the loop between simulation and difusion for multi-task character control, 2025. ICLR.
+
+[28] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A physics engine for model-based control, 2012. IROS.
+
+[29] Dewei Wang, Jinrui Han, Jiyuan Shi, et al. LocoManiLab: A unified testbed for data, policies, controllers, and deployment in humanoid loco-manipulation, 2026. arXiv:2610.30876.
+
+[30] Weiqi Wang, Zhi Li, Yudong Lei, et al. SUN: Agentic robot policy learning with persistent task programs, 2026. arXiv:2608.31167.
+
+[31] Yufei Wang, Zhou Xian, Feng Chen, et al. RoboGen: Towards unleashing infinite data for automated robot learning via generative simulation, 2024. ICML.
+
+[32] Songlin Wei, Hongyi Jing, Boqian Li, et al. Ψ<sub>0</sub>: An open foundation model towards universal humanoid loco-manipulation, 2026. arXiv:2603.12263.
+
+[33] Songlin Wei, Zhenhao Ni, Jie Liu, et al. SIMPLE: Simulation-based policy learning and evaluation for humanoid loco-manipulation, 2026. arXiv:2606.08278.
+
+[34] Dianyi Yang, Mengya Liu, Zhumei Wang, et al. Zero-HLM: Generalizable humanoid loco-manipulation without real robot data, 2026. arXiv:2610.35075.

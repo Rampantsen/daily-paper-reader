@@ -1,0 +1,292 @@
+# RGBMimic: Direct Humanoid Control from Monocular RGB Video
+
+Zejian Kang <sup>1</sup> <sup>2</sup> Xiangbo Wang <sup>2</sup> Xiangru Huang <sup>2</sup>
+
+## Abstract
+
+A single camera could let a performer control a remote humanoid without wearing a motion capture suit. Many systems convert the video into a reference, a sequence of poses for the robot to track. Even when the reference closely matches the performer, the robot can take shorter steps, lose the rhythm, or fall. A missed step may originate in a weight shift several commands earlier. We introduce RGBMimic, a policy that maps monocular video features directly to motor commands and learns from the motion they produce. During training, a differentiable world model predicts 20 steps of closed-loop execution. Errors at foot lift or landing propagate back through the controller to refine earlier commands. In simulation on 451 AIST++ clips with cached features, RGBMimic reduces joint angle error by 10.7% and foot lift error by 47.8% relative to the strongest of nine retrained baselines for each metric. In a matched ablation, world model supervision reduces local body position error from 8.03 to 7.32 cm.
+
+## 1. Introduction
+
+A single camera could let a dancer perform on a distant stage through a humanoid robot. To the audience, the height of a kick and the timing of a landing matter as much as the shape of the pose. The goal is to preserve all three in the motion the robot executes.
+
+Many systems first convert video into a reference, a sequence of desired robot poses, by reconstructing human motion (Allshire et al., 2025) or predicting robot poses directly (Xiong et al., 2026). A feedback controller then tracks the reference. For streaming input, MoViC supplies the next target pose and recent motion context (Han et al., 2026). Even a close visual match can break down during execution. In Figure 1, the reference captures the crossing step, but the robot falls as it switches feet.
+
+![](images/11669ebbff5e2b20e63c22efe4044a09a650f9252caca2e16d3fdd0e0174b7c7.jpg)  
+Figure 1. An accurate reference can still lead to a fall. Our G1 adaptation of BeyondRetarget captures the dancer’s crossing step in its reference. In simulation, the robot falls backward while tracking it. RGBMimic stays upright. Each column shows one instant. Video from AIST (Tsuchida et al., 2019).
+
+Why can an accurate reference lead to a different movement? The same pose can occur with different loads on each foot. If the robot has yet to shift its weight off the foot it needs to lift, it may take a shorter step to keep its balance. That step changes where the foot lands and how the robot starts the next step. The robot can stay upright and still drift out of time with the dancer.
+
+ViT-H and FlowHMR use tracking outcomes to favor references that a controller can execute (He et al., 2026; Wang et al., 2026b). We ask how the motion a robot executes can teach a video policy which motor commands to issue. Our insight is that an error at the peak of a kick can teach the policy how to prepare for it. To use that signal, we need to trace how earlier commands changed the robot’s state and the actions that followed.
+
+RGBMimic uses video as a direct control signal (Figure 2). A streaming policy maps monocular video features to motor commands with at most three frames of preview. A fixed decoder combines each command with robot feedback to produce 29 joint actions at 50 Hz. The policy never has to generate a trajectory of target robot poses.
+
+We train the policy through a differentiable world model. Starting from a recorded state, we predict 20 steps of motion and feed each predicted state back to the controller. We compare this motion with synchronized motion capture retargeted to the robot. Gradients flow through the world model and decoder to the policy that issued the commands.
+
+A teacher with access to the full video supplies demonstrations for initialization. At deployment, the video policy drives the controller without running the teacher or world model.
+
+We evaluate the executed motion of a simulated G1 on 451 clips from ten held-out AIST++ dancers (Li et al., 2021). With cached features, RGBMimic achieves lower joint angle, local body position and foot lift errors than all nine retrained baselines (Table 1). In a separate replay of the RGB streams, the policy averages 49.01 commands per second with 200 ms of preview and a median image-to-action delay of 333 ms.
+
+Our contributions are threefold.
+
+• Direct control from video. Our policy converts monocular video features into motor commands for a humanoid feedback controller with 200 ms of preview.
+
+• Learning from executed motion. We propagate execution errors through a differentiable world model and a fixed controller to refine earlier motor commands.
+
+• Evidence from closed-loop execution. Across 451 clips, our policy reduces foot lift error by 47.8% relative to the strongest external baseline. In a matched experiment, world model supervision reduces local body position error for all ten test dancers.
+
+## 2. Related Work
+
+Video as a control signal. Motion tracking connects kinematic demonstrations to the actions of a simulated character (Peng et al., 2018). SimPoE uses the simulated character to estimate human pose from video (Yuan et al., 2021). HumanPlus and TWIST use human motion to drive physical humanoids (Fu et al., 2025; Ze et al., 2025), while Allshire et al. (2025) reconstruct people and scenes from recordings to learn context-dependent skills. For streaming input, MoViC passes a next-step reference and a compact temporal representation to its policy (Han et al., 2026). HuMiT tracks sparse current targets to reduce latency (Cao et al., 2026). Our video policy predicts the motor commands consumed by a fixed feedback decoder.
+
+Learning from tracking outcomes. BeyondRetarget learns robot motion directly from monocular video (Xiong et al., 2026). ViT-H uses tracking outcomes to optimize preferences over generated references and includes an autoregressive variant (He et al., 2026). FlowHMR trains a flow model with rewards for fidelity and physical tracking (Wang et al., 2026b). We use a differentiable world model to propagate errors in executed poses directly to the video policy that issued the commands.
+
+Privileged supervision. Policy distillation transfers behavior from a trained controller (Rusu et al., 2015). A teacher may also use information unavailable at deployment (Lopez-Paz et al., 2015). This asymmetry makes some teacher decisions impossible to recover exactly (Kim et al., 2025). Privileged foresight distillation transfers corrections from a model conditioned on future observations to an action denoiser (Fang et al., 2026). Here the teacher has access to the rest of the video and the outcomes of counterfactual executions. The student has a short preview and must act from its own observation history.
+
+Learning through dynamics. Latent imagination permits policy optimization through a learned simulator (Hafner et al., 2020). SuperMimic learns a shared differentiable world model for humanoid tracking and trains the policy through short rollouts (Liao et al., 2026). We adopt its dynamics and motor decoder. We freeze both while fitting the mapping from a video prefix to commands. This isolates the parameters that must change to improve imitation under a limited visual horizon.
+
+## 3. Method
+
+To control the G1 directly from video, we map RGB features to motor commands and decode them with robot feedback (Figure 2). During training, a differentiable world model predicts the consequences of these commands. This lets a later tracking error refine an earlier command.
+
+We first describe the controller and its execution loss, then explain how we initialize the policy and train it to handle the end of a stream.
+
+## 3.1. Direct Humanoid Control from Video
+
+To drive a 50 Hz robot from 15 Hz video features, we predict how the command varies within each video interval. At control tick t, let $j ~ = ~ \lfloor 3 t / 1 0 \rfloor$ be the index of the most recent image at the represented time and let $r _ { t } = 3 t / 1 0 - j$ The last frame of the video has index C. We use the notation $[ k ] _ { C } = \operatorname* { m i n } ( k , C )$
+
+A frozen image model (Adjel et al., 2026) extracts an appearance vector, two-dimensional landmarks and human body parameters. We fuse the appearance features with the normalized pose features, their backward differences and a detection mask to obtain $x _ { j }$ . A unidirectional gated recurrent unit updates its memory $h _ { j }$ once per image. A head reads the latest permitted memory and four visual features in reverse time order,
+
+$$
+(b _ {j}, d _ {j}) = g _ {\theta} \big (h _ {[ j + 3 ] _ {C}}, x _ {[ j + 3 ] _ {C}}, \ldots , x _ {j} \big),\tag{1}
+$$
+
+$$
+c _ {t} = \tanh (b _ {j} + (r _ {t} - 0. 4 5) d _ {j}) \in \mathbb {R} ^ {3 2}.\tag{2}
+$$
+
+The offset centers the ten possible fractional phases. This parameterization lets adjacent controls differ even when they use the same video frames. For $j + 3 > C$ , each unavailable input reuses the endpoint. The head looks ahead by at most $3 / 1 5 = 0 . 2 \mathrm { s }$ in feature time. In the online pipeline each crop uses a focal length derived from image dimensions (Section 4.5).
+
+![](images/d55cd0e6f5abb0eb05f89683835c6cb63450a508412ba3498d5b2fa22f57f50a.jpg)  
+Figure 2. Direct video control and differentiable execution. At 50 Hz, a fixed decoder combines video commands with robot feedback to produce joint actions. During training, a differentiable world model predicts the next state and feeds it back to the decoder. Errors over 20 steps propagate through both frozen modules to the video policy (red dashed arrows). An offline teacher supplies demonstrations for initialization. The top row pairs AIST frames (Tsuchida et al., 2019) with simulated G1 states.
+
+Let $o _ { t }$ denote a history of ten proprioceptive observations and let $p _ { t }$ be a fallback signal from a frozen video policy that reads through frame $j .$ . A fixed map D decodes $c _ { t }$ and the fallback into joint commands using $o _ { t } .$ . It puts more weight on the fallback when the pelvis tilts or both knees flex strongly. The decoder maps these codes directly to 29 G1 joint actions.
+
+## 3.2. Training Through a Differentiable World Model
+
+To learn how an early command affects a later pose, we unroll the feedback controller for 20 ticks (0.4 s). The frozen world model $F _ { \psi }$ predicts the state produced by each action. A simulated demonstration supplies the starting state $s _ { 0 }$ observation history $o _ { 0 }$ and environment parameters $\xi .$ With local time indices, the closed loop evolves as
+
+$$
+\begin{array}{c} a _ {i} = D (c _ {i}, p _ {i}, o _ {i}), \\ s _ {i + 1} = F _ {\psi} (s _ {i}, a _ {i}, \xi), \\ o _ {i + 1} = U (o _ {i}, s _ {i + 1}, a _ {i}, \xi). \end{array}\tag{3}
+$$
+
+Here $U$ computes the new proprioceptive sample and advances the history. After initialization, the decoder receives feedback from the policy’s own predicted motion. A change to one action therefore changes the observations used to
+
+choose the next action.
+
+Let $y _ { i }$ denote the robot pose retargeted from synchronized motion capture at tick i and $P$ the forward kinematics map in the root frame. We penalize errors in joint angles, local link positions $P ( s _ { i } )$ , joint changes and horizontal pelvis displacement. To tell which foot should move, we compute a binary support mask $M _ { i f }$ for each foot $f$ from the target and use the signed difference $g$ between left and right ankle heights. With $\rho$ denoting a componentwise smooth absolute loss, the foot terms are
+
+$$
+\begin{array}{c} \mathcal {L} _ {\text {support}} = \frac {\sum_ {i , f} M _ {i f} \| v _ {i f} ^ {x y} (s) \| _ {2}}{\max (1 , \sum_ {i , f} M _ {i f})}, \\ \mathcal {L} _ {\text {lift}} = \mathbb {E} _ {i}   \rho \big (g (s _ {i}) - g (y _ {i}) \big). \end{array}\tag{4}
+$$
+
+The support term discourages sliding, while the lift term penalizes a policy that keeps both feet on the ground. We also penalize low pelvis height and excessive tilt. The imitation losses in Section 3.3 keep commands and actions close to the demonstration.
+
+To see how a missed lift can change the preceding weight shift, let $z _ { i } = ( s _ { i } , o _ { i } )$ and let $G _ { i }$ denote one step of (3). For $k > i ,$ the contribution from loss $\ell _ { k }$ through command $c _ { i }$ is
+
+$$
+\frac {\partial \ell_ {k}}{\partial z _ {k}} \left(\prod_ {j = k - 1} ^ {i + 1} \frac {\partial G _ {j}}{\partial z _ {j}}\right) \frac {\partial G _ {i}}{\partial c _ {i}} \frac {\partial c _ {i}}{\partial \theta}.\tag{5}
+$$
+
+The product includes the feedback of predicted observations into the next action. We update the visual policy while holding D and $F _ { \psi }$ fixed. We save a copy of this policy for training with truncated inputs (Section 3.4).
+
+## 3.3. Initializing the Video Policy
+
+To initialize the streaming policy (the student), an offline teacher tests commands in simulation using the full video and records one demonstration per clip.
+
+Selecting a demonstration. Let $u ^ { 0 }$ be a conservative sequence of leg codes and $u ^ { 1 }$ a proposal from a model with access to the full clip. For the first seven candidates, we scale and filter the residual,
+
+$$
+u _ {\mathrm{cand}} ^ {k} = \mathcal {S} _ {k} \big (u ^ {0} + \alpha_ {k} \odot (u ^ {1} - u ^ {0}) \big).\tag{6}
+$$
+
+These choices include the original proposal, a stronger residual, a lift-dependent gain and smoothed variants. The eighth blends two sequences with different gains and filter widths. Each candidate retains the same upper-body code v and feedback controller. The teacher takes the 12 leg outputs from the lower-body branch and the remaining 17 outputs from the upper-body branch.
+
+We execute every candidate twice, once from the nominal reset and once with a small change to the hip and knee angles. Within each condition, candidates share the reset and dynamics parameters. Write $m _ { k } ,$ <sub>s</sub> for the smallest postural margin of candidate k under condition s, and $e _ { k s }$ for its errors in support, displacement and pose relative to cues inferred from the video and candidate trajectories. We choose
+
+$$
+k ^ {*} = \arg \min _ {k} J _ {k}, \quad J _ {k} = B (\min _ {s} m _ {k s}) + w ^ {\top} \bar {e} _ {k} + 1. 4 2 b _ {k},\tag{7}
+$$
+
+where $\bar { e } _ { k }$ averages the two trials, B penalizes a small margin, and $b _ { k }$ encodes preferences over gains. The worst margin can outweigh small tracking gains. We compute the score from learned video cues and simulated trajectories.
+
+One additional execution of the selected sequence records the robot state, observation history and motor actions $a _ { t } ^ { * }$ This recording supplies the student’s action targets and the starting states for subsequent rollouts.
+
+Imitating commands and actions. To control the whole body with one code, we combine the selected lower-body code $u ^ { * }$ with the upper-body code v. The code target $c ^ { * } = 0 . 4 9 u ^ { * } + 0 . 5 1 v$ is only an approximation because decoding is nonlinear. We therefore also match the teacher’s actions on its recorded observation histories. This exposes differences between codes that matter to the robot.
+
+Let $\Delta _ { \ell }$ denote an ℓ-tick difference. We match codes, their changes over 100 ms and the actions the decoder would take on the teacher’s observation history $o _ { t } ^ { * }$
+
+$$
+\begin{array}{r} \mathcal {L} _ {\mathrm{code}} = \mathbb {E} [ w _ {c} \rho (c _ {t} - c _ {t} ^ {*}) ], \\ \mathcal {L} _ {\mathrm{change}} = \mathbb {E} [ \rho (\Delta_ {5} c _ {t} - \Delta_ {5} c _ {t} ^ {*}) ], \\ \mathcal {L} _ {\mathrm{act}} = \mathbb {E} [ \rho (D (c _ {t}, p _ {t}, o _ {t} ^ {*}) - a _ {t} ^ {*}) ]. \end{array}\tag{8}
+$$
+
+The teacher costs also set the clip weight $w _ { c }$ and supervise a ranking loss during training.
+
+## 3.4. Control with an Incomplete Preview
+
+To handle a shrinking preview, we train the policy to recognize impending loss of balance and to act when future frames are missing.
+
+Predicting postural risk. We execute the saved student on training clips, including truncated sequences and perturbed initial poses. We combine these states with the selected teacher replays. Let $u _ { i } ^ { \uparrow }$ be the vertical component of the pelvis up vector and $z _ { i } ^ { \mathrm { h t } }$ the pelvis height in metres. Define a pair of severity scores
+
+$$
+d _ {i} = \operatorname{clip} _ {[ 0, 1 ]} \left(\frac {0 . 9 1 - u _ {i} ^ {\uparrow}}{0 . 2 6}, \frac {0 . 6 2 5 - z _ {i} ^ {\mathrm{ht}}}{0 . 1 0 5}\right).\tag{9}
+$$
+
+For each channel, we take the largest value over the next nine control ticks, weighted linearly from 1 to 0.75. A small network estimates this target from the current code and proprioception. Its two outputs measure the severity of predicted tilt and descent.
+
+We freeze the predictor and use its outputs to interpolate the primary and fallback codes toward a neutral command. A second correction extends both legs when the forecast indicates sinking and both knees are already bent. This condition allows one knee to rise during a step.
+
+Random endpoints. For each training sequence we draw a final visible frame C uniformly from $\{ 1 8 , \ldots , 6 0 \}$ and clamp the inputs in (1). The saved student retains its usual preview. For $j \le C$ , the truncated policy learns from a mixture of the saved predictions and the offline teacher. We upweight ticks with fewer than three future frames and match motor actions on that interval. A three-tick change loss preserves the pace of the original commands.
+
+## 4. Experiments
+
+We measure how closely the executed G1 motion follows the dancer, isolate the effects of execution supervision and initialization, and evaluate the RGB pipeline.
+
+## 4.1. Evaluation Protocol
+
+Data. We use monocular recordings from the AIST Dance Video Database (Tsuchida et al., 2019) and the synchronized 3D annotations of AIST++ (Li et al., 2021). Each example covers four seconds from camera c01. Training and validation contain 841 and 70 disjoint clips from the same pool of 20 dancers. We evaluate all 451 available test clips from ten other dancers. Each test dancer represents a different genre, and all 57 test music identifiers occur in training.
+
+Table 1. Executed G1 motion on AIST++ with cached features. The nine baselines are retrained G1 adaptations. Across 451 clips, all systems share 87,183 steps, 50,570 support samples and 1,111 lifts. Shading indicates the best value and underlining the runner-up.
+
+<table><tr><td rowspan="2">Method</td><td colspan="3">Body tracking</td><td colspan="3">Foot motion</td></tr><tr><td>MAE ↓ rad</td><td>FK ↓ cm</td><td>Pelvis ↓ cm</td><td>Stance ↓ cm/s</td><td>Lift MAE ↓ cm</td><td>Hit ↑ %</td></tr><tr><td>InstantHMR + FRDV (Adjel et al., 2026; Marew et al., 2026)</td><td>0.3114</td><td>11.52</td><td>27.92</td><td>22.81</td><td>22.97</td><td>4.1</td></tr><tr><td>FMPose3D (Wang et al., 2026a)</td><td>0.2129</td><td>9.43</td><td>28.58</td><td>10.65</td><td>20.20</td><td>33.7</td></tr><tr><td>Allshire et al. (2025)</td><td>0.2093</td><td>8.85</td><td>32.20</td><td>21.47</td><td>19.58</td><td>39.8</td></tr><tr><td>MotionAGFormer-B (Mehraban et al., 2024)</td><td>0.2078</td><td>9.26</td><td>28.44</td><td>9.65</td><td>18.95</td><td>46.9</td></tr><tr><td>PoseMamba-L (Huang et al., 2025)</td><td>0.2017</td><td>8.68</td><td>29.07</td><td>12.92</td><td>18.37</td><td>51.5</td></tr><tr><td>GVHMR (Shen et al., 2024)</td><td>0.1938</td><td>8.23</td><td>29.23</td><td>18.40</td><td>18.75</td><td>47.7</td></tr><tr><td>ViT-H (He et al., 2026)</td><td>0.1936</td><td>8.29</td><td>32.30</td><td>23.19</td><td>18.97</td><td>45.5</td></tr><tr><td>BeyondRetarget Base (Xiong et al., 2026)</td><td>0.1901</td><td>8.11</td><td>27.25</td><td>8.55</td><td>20.13</td><td>33.9</td></tr><tr><td>FlowHMR + GRPO (Wang et al., 2026b)</td><td>0.1873</td><td>8.19</td><td>28.88</td><td>11.39</td><td>19.73</td><td>39.7</td></tr><tr><td>RGBMimic (offline teacher)</td><td>0.1637</td><td>6.94</td><td>24.44</td><td>8.00</td><td>8.52</td><td>83.0</td></tr><tr><td>RGBMimic (3-frame preview)</td><td>0.1673</td><td>7.12</td><td>25.24</td><td>7.71</td><td>9.60</td><td>81.8</td></tr></table>
+
+Roto (Liao & Roto contributors, 2026) retargets the human motion to G1 poses that define the target body positions, support phases and foot lifts.
+
+Baselines. We retrain nine G1 adaptations on the same labels, with method-specific pretraining, temporal context and compute. We train ViT-H with supervised targets only.
+
+Teacher data. Only the offline teacher uses an adapter fitted on ten in-house clips. It activated on ten test clips and none of the 841 training clips.
+
+Execution. We match the 29-joint G1, initial state, environment, motor decoder and target in MuJoCo Warp (Google DeepMind, 2026). Pose pipelines encode a desired G1 sequence. RGBMimic supplies motor codes and can adjust the decoded action. We score each system’s first committed execution at source timestamps. The streaming policy previews up to three feature frames. We calibrate cached features with the final frame and online features with image dimensions (Section 4.5).
+
+Metrics. We measure mean absolute error (MAE) over 29 joint angles and mean Euclidean forward kinematics (FK) error over 13 links after removing pelvis translation and root yaw. Pelvis error compares horizontal displacements from each trajectory’s start. As a proxy for slip, we measure horizontal ankle speed during support defined by the target.
+
+To identify a lift we look for one target ankle at least 5 cm above the other for five ticks, with a peak of at least 10 cm. Let $t _ { e }$ be the target peak for event e and $H _ { e }$ its height difference. At this same instant, let $\hat { H } _ { e }$ be the executed difference for the same foot, clipped below at zero. We define
+
+$$
+\begin{array}{l} E _ {\mathrm{lift}} = \frac {1}{N} \sum_ {e} | \hat {H} _ {e} - H _ {e} |, \\ R _ {\mathrm{hit}} = \frac {1}{N} \sum_ {e} \mathbf {1} \{\hat {H} _ {e} \geq 5 \mathrm{cm} \}. \end{array}\tag{10}
+$$
+
+Both metrics evaluate the same foot at the target peak.
+
+Common time points. We flag a clip after five consecutive states with pelvis height below 0.47 m or upward pelvis axis projection below 0.48. For each clip, we score all methods up to the earliest violation. We also evaluate all 200 steps on clips where every method stays within these limits.
+
+Selection and uncertainty. We select checkpoints on 70 validation clips. For Table 1, 42 of 52 final settings complete two full executions and one perturbed, truncated execution per clip. We rank candidates by completion, tracking and posture and freeze one before testing. Earlier tests informed design choices. We report exploratory 95% intervals from 10,000 paired resamples of the ten dancers. The distillation comparison also resamples training seeds.
+
+## 4.2. How Closely Does the Robot Follow the Video?
+
+Body tracking. The streaming policy reduces joint MAE by 10.7% relative to FlowHMR with GRPO and local FK error by 12.2% relative to BeyondRetarget. The paired reductions are 0.01996 rad [0.01633, 0.02390] and 0.986 cm [0.696, 1.261]. Both gains hold for every dancer. The gap to the offline teacher is 0.185 cm [0.139, 0.232] in local FK.
+
+Foot timing. On 1,111 lifts from 281 clips, the streaming policy retains 878 of the teacher’s 922 hits (95.2%) and adds 31. This beats PoseMamba-L, the best external adaptation, by 30.3 percentage points [24.7, 34.8]. Requiring the robot’s own peak within 100 ms of the target leaves 844 hits for the streaming policy, 849 for the teacher and 542 for PoseMamba-L.
+
+![](images/5890bd43076f22215dbe803781b42dcfc5a75c9b9cabfb76b871bad2f7503443.jpg)  
+Figure 3. How high does the robot lift its foot? The outlined columns show a left knee lift in Locking and a right heel flick in Breaking. RGBMimic lifts the swing foot higher than both baselines in these examples. Each column aligns the input with three G1 executions in simulation. Videos from AIST (Tsuchida et al., 2019).
+
+![](images/a347400618d3126126111fe666ce9e8b60ec8c38a62f932e5946ac456c2e7282.jpg)  
+Figure 4. Foot lift across target heights. The streaming policy lifts its foot higher than PoseMamba-L in every bin. Bars show mean vertical ankle separation at the target peak. Dashed lines mark the corresponding target means.
+
+Amplitude. RGBMimic reduces lift MAE by 47.8% relative to PoseMamba-L, or 8.78 cm [7.69, 9.90]. It lifts the foot higher across all four height bins (Figures 3 and 4).
+
+For a stricter match, we require a hit, an executed peak within 100 ms of the target peak in the same event, and ankle separation at the target peak within 25% of the target height difference. RGBMimic matches 406 of 1,111 events and the teacher matches 499. GVHMR leads the external adaptations with 30 matches.
+
+Full-window comparison. On the 415 clips all systems complete, the streaming policy leads the best external adaptation per metric. Joint MAE is 0.1644 versus 0.1838 rad and FK error is 6.75 versus 7.78 cm. Across 1,060 lifts the errors are 9.27 versus 18.28 cm and hit rates are 83.6% versus 52.6%.
+
+## 4.3. Effect of Differentiable Execution
+
+Does the world model improve pose accuracy? We start two copies of the direct policy from the same checkpoint and train each for ten more epochs. Only one receives gradients from the 20-step rollout. Across 88,617 shared steps, supervision through the world model reduces local FK error from 8.03 to 7.32 cm. The reduction is 0.711 cm [0.582, 0.855] and holds for every dancer.
+
+Does the effect extend to a pose interface? We repeat the experiment with a head that predicts a robot trajectory for the frozen motion encoder. Local FK error falls from 8.04 to 7.37 cm, a reduction of 0.670 cm [0.543, 0.838].
+
+## 4.4. Effect of Policy Initialization
+
+Matched training. One student imitates encoded motion targets. The other imitates the full-video teacher’s original proposal u<sup>1</sup> with its upper-body code v. We disable candidate search in this comparison. Both students imitate commands and decoded actions. Within each of three seeds, they share the initialization, clip order, update budget and validation procedure.
+
+How much does the foot rise? Across 1,138 lifts, the full-video demonstration reduces lift MAE from 16.32 to 9.73 cm, a 40.4% reduction. The paired difference is 6.59 cm [5.34, 8.20]. All ten dancers improve. The fraction of lifts reaching 5 cm at the target peak rises from 63.1% to 80.8%.
+
+Teacher search. We compare the original and selected commands under the same controller and adapter rule.
+
+![](images/d3c19ef37de0736fcbd17d1db6f2a7b8fa81301d782f126bd9bb6b4bafd1d7a6.jpg)  
+Figure 5. Real-world execution of RGBMimic on a Unitree G1.
+
+Across 89,643 shared steps, search reduces the teacher’s support ankle speed from 8.91 to 8.08 cm/s and lift MAE from 9.09 to 8.79 cm. The paired reductions are 0.83 cm/s [0.59, 1.02] and 0.30 cm [0.15, 0.51]. We measure both effects before distillation.
+
+## 4.5. RGB Streaming and Hardware Demonstration
+
+Table 2. Timing across 451 RGB streams. Each stream runs separately on one GPU. Durations are in milliseconds.
+
+<table><tr><td>Measurement</td><td>Median</td><td>P95</td><td>P99</td></tr><tr><td>Image to first action</td><td>333.19</td><td>428.92</td><td>2,052.48</td></tr><tr><td>Control computation</td><td>3.65</td><td>6.93</td><td>10.66</td></tr><tr><td>Command interval</td><td>20.00</td><td>24.86</td><td>34.80</td></tr></table>
+
+Accuracy from raw video. We replay 451 videos at capture speed. At source timestamps, the streaming policy reaches 0.1726 rad joint MAE, 7.48 cm FK error and 9.81 cm lift MAE across 90,200 ticks.
+
+Throughput and delay. With 200 ms of preview and 120 ms of buffering, the policy issues 49.01 commands per second on average. Median image-to-action delay is 333 ms and the 99th percentile is 2.05 s (Table 2).
+
+Physical G1. With full-video input, the G1 follows the dancer’s alternating arm sweeps (Figure 5).
+
+## 5. Conclusion
+
+RGBMimic maps monocular video directly to humanoid motor commands. Training through a differentiable world model lets errors in the motion the robot executes shape how the policy prepares for a step. This supervision improves local body position accuracy for all ten test dancers. Future work will examine how sensing and actuation delays affect weight transfer on physical robots.
+
+## References
+
+Adjel, M., Chalabi, K., and Bonnet, V. InstantHMR: Real-Time Human Mesh Recovery on Your Phone. arXiv:2611.09195, 2026.
+
+Allshire, A., Choi, H., Zhang, J., McAllister, D., Zhang, A., Kim, C. M., Darrell, T., Abbeel, P., Malik, J., and Kanazawa, A. Visual imitation enables contextual humanoid control. In Conference on Robot Learning, pp. 794–815, 2025.
+
+Cao, L., Xu, B., Chen, R., Liu, J., Pei, M., Wang, Z., Li, Z., and Xu, M. HuMiT: Low-Latency Whole-Body Humanoid Teleoperation via Compact Reference Tracking. arXiv:2610.29903, 2026.
+
+Fang, P., Chen, H., and Cai, X. Privileged Foresight Distillation: Zero-Cost Future Correction for World Action Models. arXiv:2604.25859, 2026.
+
+Fu, Z., Zhao, Q., Wu, Q., Wetzstein, G., and Finn, C. HumanPlus: Humanoid Shadowing and Imitation from Humans. In Proceedings ofthe 8th Conference on Robot Learning, pp. 2828–2844, 2025.
+
+Google DeepMind. MuJoCo Warp. Software, 2026. URL https: //github.com/google-deepmind/mujoco\_warp.
+
+Hafner, D., Lillicrap, T., Ba, J., and Norouzi, M. Dream to Control:
+
+Learning Behaviors by Latent Imagination. In International Conference on Learning Representations, 2020.
+
+Han, Y., Zhang, J., Li, W., Luo, Z., Chen, Y., Zhao, L., Li, P., Ji, X., Dong, S., Chen, X., Yu, Z., Tang, A., and Lu, P. MoViC: Real-Time Humanoid Whole-Body Control from Monocular Video Streams. arXiv:2611.19998, 2026.
+
+He, Z., Bian, T., Yang, Z., Li, H., Jiang, N., Cui, J., Jia, B., Wang, Y., Huang, S., and Zhu, Y. ViT-H: Generative video-to-humanoid control with motion tracking feedback. arXiv:2610.32966, 2026.
+
+Huang, Y., Liu, J., Xian, K., and Qiu, R. C. PoseMamba: Monocular 3D Human Pose Estimation with Bidirectional Global-Local Spatio-Temporal State Space Model. In Proceedings of the AAAI Conference on Artificial Intelligence (AAAI), pp. 3842– 3850, 2025. doi: 10.1609/aaai.v39i4.32401.
+
+Kim, Y., Chin, N., Vasudev, A., and Choudhury, S. Distilling Realizable Students from Unrealizable Teachers. arXiv:2505.09546, 2025.
+
+Li, R., Yang, S., Ross, D. A., and Kanazawa, A. AI Choreographer: Music Conditioned 3D Dance Generation with AIST++. In ICCV, 2021.
+
+Liao, Q. and Roto contributors. Roto: Whole-trajectory retargeting of human motion to humanoid robots. Software, revision 1f715f3, 2026. URL https://github.com/qiayuanl/ roto.
+
+Liao, Q., Shao, Y., Long, J., Zakka, K., Horowitz, R., Abbeel, P., and Sreenath, K. SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model. arXiv:2610.28480, 2026.
+
+Lopez-Paz, D., Bottou, L., Scholkopf, B., and Vapnik, V. Unify-¨ ing Distillation and Privileged Information. arXiv:1511.03643, 2015.
+
+Marew, D., Park, S., Perera, N., and Kim, D. Fast Motion Retargeting Pipeline for Scalable Humanoid Robot Learning. In IEEE-RAS International Conference on Humanoid Robots (Humanoids), 2026.
+
+Mehraban, S., Adeli, V., and Taati, B. MotionAGFormer: Enhancing 3D Human Pose Estimation with a Transformer-GCNFormer Network. In Proceedings ofthe IEEE/CVF Winter Conference on Applications ofComputer Vision (WACV), 2024.
+
+Peng, X. B., Abbeel, P., Levine, S., and van de Panne, M. Deep-Mimic: Example-Guided Deep Reinforcement Learning of Physics-Based Character Skills. ACM Transactions on Graphics, 37(4), 2018.
+
+Rusu, A. A., Colmenarejo, S. G., Gulcehre, C., Desjardins, G., Kirkpatrick, J., Pascanu, R., Mnih, V., Kavukcuoglu, K., and Hadsell, R. Policy Distillation. arXiv:1511.06295, 2015.
+
+Shen, Z., Pi, H., Xia, Y., Cen, Z., Peng, S., Hu, Z., Bao, H., Hu, R., and Zhou, X. World-grounded human motion recovery via gravity-view coordinates. In SIGGRAPH Asia Conference Proceedings, 2024.
+
+Tsuchida, S., Fukayama, S., Hamasaki, M., and Goto, M. AIST Dance Video Database: Multi-genre, Multi-dancer, and Multicamera Database for Dance Information Processing. In Proceedings of the 20th International Society for Music Information Retrieval Conference, 2019.
+
+Wang, T., Yu, X., and Mathis, M. W. FMPose3D: Monocular 3D Pose Estimation via Flow Matching. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 14669–14679, 2026a.
+
+Wang, Z., Zhao, C., Shuai, Q., Lin, J., Li, H., Ling, Z., Wen, Y., Li, J., Kang, D., Guo, C., and Bao, L. FlowHMR: Physically plausible motion capture from video. arXiv:2610.03691, 2026b.
+
+Xiong, T., Lu, Y., Wang, J., Liang, Z., Lei, D., Zhou, X., xiao Long, X., Shen, Q., and Cao, X. BeyondRetarget: Learning Executable Humanoid Motions Directly from Monocular Video. arXiv:2609.29850, 2026.
+
+Yuan, Y., Wei, S.-E., Simon, T., Kitani, K., and Saragih, J. SimPoE: Simulated Character Control for 3D Human Pose Estimation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp. 7159–7169, 2021.
+
+Ze, Y., Chen, Z., Araujo, J. P., Cao, Z.-a., Peng, X. B., Wu, J., and´ Liu, C. K. TWIST: Teleoperated Whole-Body Imitation System. arXiv:2505.02833, 2025.

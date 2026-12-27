@@ -1,0 +1,630 @@
+# Rehearsal: Scalable World Model-Based Reinforcement Learning for Embodied Intelligence
+
+TECHNICAL REPORT
+
+Haoxiang Ren <sup>\*</sup> <sup>1</sup> Yifei Sheng <sup>\*</sup> <sup>1</sup> Haonan Wang <sup>\*</sup> <sup>1</sup> Runjie Xu <sup>\*</sup> <sup>1</sup> Nan Tang <sup>1</sup> Botao Zhang <sup>1</sup> Junyin Ye <sup>1</sup> Xiang Yang <sup>1</sup> Suyao Shou <sup>1</sup> Ning Lv <sup>1</sup> Yirui Chen <sup>1</sup> Bowen Lu <sup>1</sup> Kaiqiang Tang <sup>1</sup> Fan-Ming Luo <sup>1</sup> Haoxin Lin <sup>†</sup> <sup>1</sup> Yang Yu <sup>2</sup>
+
+## Abstract
+
+Developing general-purpose robots calls for scalable learning systems that can translate diverse experience and additional computation into continual improvements in capability. Offline world model-based reinforcement learning (MBRL) offers a promising path toward this goal by allowing vision-language-action (VLA) models to learn from imagined interactions grounded in past robot experience. However, scaling this approach requires efficiently coordinating rollout generation and policy optimization while accommodating diverse world models and learning algorithms. To this end, we introduce Rehearsal, a flexible and high-performance framework for largescale offline MBRL that combines customizable learning workflows with efficient distributed execution. To support effective policy learning within Rehearsal, we develop Saros, a unified action-conditioned world model trained on 5,000 hours of heterogeneous robot experience, and RIMPO, a rubric-guided policy optimization algorithm. RIMPO explores alternative actions in Saros through short rollouts branched from critical decision points and uses task-specific rubrics to assess task progress and execution quality. Through large-scale experiments, we demonstrate near-linear scaling of rollout throughput with computational resources and growing benefits of model-based post-training with increasing amounts of offline robot experience. In our performance experiment at scale, RIMPO leverages 2,000 hours of robot experience to improve average task success from 62.3% to 87.4% across 200 real-world manipulation tasks and 3 embodiments.
+
+Project Page ↗ GitHub ↗
+
+## 1. Introduction
+
+Building general-purpose robots requires learning systems that can translate diverse experience and additional computation into broader and more reliable capabilities. Recent advances in large-scale imitation learning have enabled vision-language-action (VLA) models and world action models (WAMs) to acquire diverse skills from heterogeneous demonstrations (Black et al., 2024; Ye et al., 2026). However, imitation learning remains focused on reproducing expert behavior rather than optimizing task performance. The behavior being imitated is itself often sub-optimal, placing a practical ceiling on the performance achievable through imitation alone (Intelligence et al., 2025a). In addition, even small errors in reproducing expert behavior can compound over successive decisions and ultimately lead to task failure (Xu et al., 2020; Rajaraman et al., 2020). Going beyond imitation requires policies to learn from the consequences of their own actions and continually refine their behavior, a form of learning formalized by reinforcement learning (RL) (Sutton & Barto, 2018; Intelligence et al., 2025a).
+
+![](images/c455d3b5f2114294cf5b92be68acab4db0af5b735e8cdc4a1411dabc708df3f8.jpg)  
+Scalable world model-based RL framework
+
+![](images/1994db24d7c2f07b699d42fad2c915877d274bdcb59488bfe391f7cfd474883e.jpg)  
+Continued pretraining on 5,000 h of data
+
+![](images/fd64edac1e566507ce0ea2c4c437717242d68963f002676680c916cb2b438035.jpg)  
+Optimization on imagined rollouts
+
+![](images/05dd94034d018e0e537c0a15ead9168c8e838191b9f854d47cc64193a06f292c.jpg)  
+Policy scaling with RIMPO 2,000 h of data 200 real-world tasks 3 embodiments  
+Figure 1. Scaling offline world model-based RL with Rehearsal. Rehearsal combines customizable learning workflows with efficient distributed execution. We use it to train VLA policies in Saros, a unified action-conditioned world model developed through continued pretraining on 5,000 hours of heterogeneous robot experience. Within Saros, RIMPO explores alternative actions at critical decision points and uses task-specific rubrics to assess task progress and execution quality over short imagined rollouts. To study how policy performance scales with offline data, we use the in-house portion of the Saros pretraining corpus, comprising 2,000 hours of robot experience spanning 200 real-world tasks across 3 embodiments.
+
+However, scaling online RL on physical robots requires large amounts of real-world interaction, large robot fleets, and considerable human effort for supervision, environment resets, and failure recovery (Chen et al., 2025a; Li et al., 2026). These hardware and operational demands can make largescale training across diverse tasks and embodiments impractical. In contrast, offline world model-based reinforcement learning (MBRL) allows policies to revisit past experience and learn from the predicted consequences of alternative actions (Janner et al., 2019; Yu et al., 2020). Beyond expert demonstrations, suboptimal and failed executions also provide data for learning world dynamics and starting points for imagined rollouts. By generating imagined experience in parallel, MBRL allows policy learning to scale with computation without a proportional increase in physical robots or human labor (Zhang et al., 2026b; Zhu et al., 2026). Moreover, world models and reward models can draw on knowledge acquired from large-scale video and vision-language datasets, extending the sources of knowledge available for policy learning beyond robot interaction data alone.
+
+Realizing this potential in scaling offline MBRL requires a framework that supports both efficient execution and flexible learning workflows. Unlike imitation learning on a fixed dataset, MBRL continually generates experience as the policy evolves, requiring a framework that efficiently coordinates and executes the rollout generation and policy optimization stages at scale. The value of this experience also depends on world models that can learn from increasingly large and heterogeneous robot datasets and faithfully predict action outcomes across diverse tasks, environments, and embodiments. However, accurate predictions alone do not ensure effective policy improvement. Learning from imagined experience requires comprehensive reward signals that provide informative feedback on robot behavior, together with policy optimization methods that make effective use of this feedback.
+
+In this work, we introduce Rehearsal, a framework for developing and scaling offline MBRL methods for VLA models. Its lightweight, modular core organizes rollout generation and policy optimization into a common distributed workflow. Within this workflow, rollout procedures and optimization algorithms can be customized to control how imagined experience is generated and used for policy learning. To execute these workflows efficiently, Rehearsal supports colocated or decoupled inference and training according to the workload and available resources. In either configuration, both the world model and reward model are served natively through SGLang to benefit from its inference optimizations (Zheng et al., 2024).
+
+To support effective policy learning from heterogeneous robot experience, we introduce Saros, a unified action-conditioned world model trained on 5,000 hours of robot interaction data. Building on a pretrained video model (Wang et al., 2025), we develop a training recipe that accounts for embodiment-specific dynamics while accommodating varying camera configurations, spatial resolutions, and prediction horizons. For downstream VLA policy optimization, Saros serves as a learned environment that jointly predicts future multi-view observations and robot states conditioned on visual history and action sequences, enabling closed-loop imagined interactions.
+
+To translate these imagined interactions into policy improvement, we introduce RIMPO, a policy optimization algorithm that uses task-specific rubrics to provide comprehensive feedback on robot behavior (Gunjal et al., 2026). Each rubric defines explicit criteria for assessing task progress and execution quality. A judge model scores each generated execution against the applicable criteria and aggregates the scores into a reward, allowing partial executions to be assessed without task completion. RIMPO therefore uses short rollouts branched from recorded states (Janner et al., 2019) to explore alternative actions and optimizes the policy directly from the resulting rubric scores, avoiding value bootstrapping and keeping prediction horizons limited (Zhang et al., 2026b; Zhu et al., 2026). To use the rollout budget more efficiently, RIMPO selects decision-centric keyframes as rollout starting points, directing computation toward states where action choices can substantially affect task outcomes (Sheng et al., 2026).
+
+We conduct extensive experiments in simulation and on real robots to evaluate the effectiveness and scalability of our approach. Rehearsal enables efficient generation of imagined experience at scale, achieving 94.2% rollout throughput scaling efficiency from 4 to 256 GPUs and a 2.30× end-to-end training speedup over RLinf (Yu et al., 2026a). Beyond computational efficiency, we examine how effectively such experience supports policy learning. Among the evaluated world models, Saros achieves the highest prediction fidelity and yields the largest downstream policy improvement on RoboCasa. Building on Saros, RIMPO achieves the highest task success rates among the evaluated methods on both RoboCasa and RoboDojo. To further investigate how offline MBRL scales with robot experience, we conduct a large-scale study using 2,000 hours of in-house data spanning 200 real-world manipulation tasks across 3 embodiments. Our scaling experiments show that policies post-trained with RIMPO continue to make steady gains from additional robot experience even as the returns to imitation learning diminish. The resulting performance gap grows with data scale, reaching 25.1 percentage points in average task success with the full dataset.
+
+## 2. Rehearsal: A Scalable World Model-based Reinforcement Learning Framework
+
+## 2.1. Overview
+
+Rehearsal organizes policy learning into two stages: rollout generation and policy optimization (Figure 2). Rollout generation couples policy inference with world model prediction in a closed loop initialized from recorded observations and task instructions. The world model predicts future observations conditioned on the observation history and the policy’s action sequences, allowing imagined trajectories to unfold through successive policy decisions. These trajectories are scored by the reward model and used to optimize the policy, which then interacts with the world model to generate the next round of imagined experience.
+
+![](images/225a9fd54ed6ba8516b9eaf38d3a0f5290089b3d252fea52d8a2209c80f7f521.jpg)  
+Figure 2. Overview of Rehearsal. A flexible, scalable, and high-performance framework for world model-based RL, with interchangeable components and customizable workflows.
+
+Scaling MBRL calls for a shared infrastructure that supports both method development and large-scale policy training. Such infrastructure must accommodate advances in world modeling, reward assignment, and policy optimization, while allowing the interactions among these components to be tailored to different learning methods. The complete workflow must also execute efficiently across different resource configurations, making effective use of additional computation for policy learning. These requirements motivate Rehearsal’s design philosophy of flexibility and performance.
+
+## 2.2. Modular Architecture and Customizable Workflows
+
+Rehearsal encapsulates the policy, world model, reward model, and learning algorithm as separate modules with well-defined interfaces. An embodiment module captures the robot’s observation, state, and action conventions, together with the organization of its recorded data. A common trajectory representation standardizes the data exchanged among these modules during rollout generation, reward assignment, and policy optimization. Components are assembled through configuration, allowing the same rollout and training infrastructure to support different robot datasets, models, and learning algorithms.
+
+Different learning methods place different requirements on how imagined experience is generated and used for policy learning. Following slime (Zhu et al., 2025c), Rehearsal exposes the training and rollout procedures as explicit control logic, allowing researchers to determine how the modules are coordinated. The training procedure specifies how stages are organized and allows them to be reordered, extended, or replaced. Within rollout generation, a customizable procedure governs the interaction among the policy, world model, and reward model, including when rewards are assigned, how far trajectories unfold, and when they terminate. The selection of initial observations from recorded data is likewise customizable and can adapt during training, supporting curricula and data selection strategies. Rehearsal separates these workflow decisions from distributed execution, allowing the same learning procedure to scale from a single node to multi-node clusters through configuration.
+
+## 2.3. Built for Performance
+
+Generating and evaluating imagined rollouts requires repeated inference with large generative world models and reward models, making inference efficiency a key factor in the computational cost of policy learning. Following slime, Rehearsal natively serves the world model and reward model through SGLang, allowing both components to benefit directly from its inference optimizations.
+
+Efficient inference engines alone do not guarantee high utilization. Within each trajectory, policy inference and world model prediction are sequentially dependent, while reward assignment requires the corresponding generated observations. Processing trajectories one at a time therefore leaves model services waiting for inputs while other stages execute. Rehearsal advances multiple trajectories concurrently and dynamically batches their pending requests to each model. By drawing requests from trajectories at different stages, this design exposes independent work for parallel execution and reduces the idle time caused by dependencies within individual trajectories.
+
+Data movement presents a further challenge to distributed execution. Whereas rollouts in RL for language models consist of compact token sequences, rollouts in world model-based RL carry large volumes of generated video frames. Rehearsal keeps these frames on the node where they are generated, allowing subsequent policy inference and reward assignment to access them locally. Only the inputs required for policy optimization are transferred directly to the training workers that consume them, while updated policy weights are synchronized for subsequent rollouts. This design limits the movement of intermediate visual data and reduces coordination overhead as rollout generation scales across nodes.
+
+Rehearsal translates additional GPUs into nearly proportional increases in the generation of imagined experience, retaining 94.2% rollout throughput scaling efficiency when scaling from 4 to 256 GPUs (Figure 3(a)). The comparison with RLinf shows that the largest runtime reductions occur in rollout generation and reward assignment, the two stages that dominate execution time. Improvements in these stages contribute to a 2.30× end-to-end speedup (Figure 3(b)).
+
+![](images/d3831a9a8215642e77c0de1f2d74dd946a1834c7290c52f2e996c52bbc226d62.jpg)  
+(a)
+
+![](images/a590cd630a935f507727627fea81404ee81385721e5af8347abe0f3c2efc381a.jpg)  
+(b)  
+Figure 3. Scalability and performance of Rehearsal. (a) Throughput scaling with the number of GPUs. (b) Per-phase time comparison between Rehearsal and RLinf.
+
+## 3. Saros: A Unified Action-conditioned World Model
+
+![](images/1aff5eb22f90ee72e7440cc978f0f60824bbf407b77e08e9623bc6f878bb4258.jpg)  
+Figure 4. Overview of Saros. Saros jointly predicts future multi-view observations and robot states using a shared diffusion transformer. The model incorporates embodiment-aware action features through cross-attention to the full action sequence and time-local modulation.
+
+We introduce Saros (Figure 4), a unified action-conditioned world model that accommodates heterogeneous robot embodiments and camera configurations within a single architecture. Conditioned on the visual history and the robot’s actions, Saros jointly predicts future multi-view observations and robot states, and is designed to serve as a world model for rollout generation in Rehearsal. Saros builds on the pretrained Wan2.2-TI2V-5B video diffusion model (Wang et al., 2025), retaining its spatial and temporal priors while extending it with embodiment-aware action conditioning and flexible multi-view processing. To learn from robot data with diverse camera setups and temporal structures, we further train the model with variable spatial resolutions, conditioning lengths, and prediction horizons.
+
+## 3.1. Architecture
+
+Action Conditioning. We adopt a shared action representation based on relative end-effector motion and gripper commands (Aditi et al., 2026), together with velocity commands for base and torso control. For each arm, translation and rotation are defined at the chunk level, with every target pose in an action chunk expressed relative to the end-effector pose at the start of the chunk, while the gripper component specifies its target state. These chunk-level offsets encode commanded motion rather than displacements reconstructed from observed states, so the world model can learn the discrepancy between commands and their realized effects, which arises from embodiment-specific execution dynamics and interactions with the environment. Within this shared representation, we project normalized actions into the DiT hidden space through an embodiment-aware mapping and augment the resulting features with a learned embodiment embedding. The text conditioning further describes the action and state conventions of the corresponding robot. In addition, preceding visual observations and their associated commands provide evidence of how the robot has recently executed its commands. The shared action representation thus allows motion semantics to transfer across robots, while the embodiment-specific conditioning and the recent interaction history capture how each robot realizes a given command.
+
+Saros injects the projected action features through two complementary pathways that associate commands with the visual changes they cause. The global pathway reuses the pretrained cross-attention layers, allowing each video and state token to attend to the full command sequence of the clip. The local pathway complements this content-based access by modulating the diffusion conditioning of each latent time step with the commands executed within its frames, making the temporal correspondence between commands and visual dynamics explicit. Zero-initialized gates make both pathways contribute nothing at initialization, allowing the model to gradually adapt its pretrained spatial and temporal representations to action-conditioned robotic dynamics.
+
+Multi-View and State Prediction. To serve modern VLAs, which take multi-view observations and robot states as input (Intelligence et al., 2025b), Saros predicts synchronized observations from multiple cameras together with the corresponding robot states at each future time step. Instead of tiling the camera images into a fixed composite layout (Guo et al., 2025), Saros encodes each camera stream separately with the shared Wan2.2 VAE (Wang et al., 2025) and assigns it the same 3D rotary positional encoding (RoPE) it would receive as a standalone video. Each view retains the tokenization and positional structure of a standalone video, allowing cameras to be added or removed without redesigning a composite image layout. The latent sequences of all views are then concatenated and processed jointly, allowing self-attention to exchange information across cameras. Robot states join this sequence as additional tokens aligned with the video timeline, allowing information to be exchanged between state and visual tokens during prediction.
+
+The shared positional encoding does not explicitly identify the camera associated with each video token. We therefore pair each view with its own prompt, which combines the task instruction with a description of the camera, such as its mounting position and viewpoint, and restrict text cross-attention so that the tokens of each view attend only to their own prompt. The action sequence, in contrast, is shared by all synchronized views, which observe one and the same robot motion. Conditioning each view on its own camera description and on the common commands allows the model to learn how the same motion appears differently across viewpoints, for instance as arm movement within an external view and as motion of the entire scene within a wrist-mounted view.
+
+Variable Resolution and Horizon. Because each camera stream is tokenized on its own latent grid rather than stitched into a composite image, the model accepts observations at different spatial resolutions and aspect ratios. Within each sample, all views share the same resolution, remain temporally synchronized, and are conditioned on the same action sequence. The same flexibility extends to the temporal dimension. Inspired by the direct multi-step prediction principle of any-step dynamics models (Lin et al., 2025; 2026), each model invocation jointly predicts a variable-length sequence of future multi-view observations and robot states from the available history and the corresponding action sequence, rather than recursively composing fixed-step transitions.
+
+## 3.2. Data
+
+We curate the training data for an action-conditioned world model that supports downstream policy improvement. During policy optimization, candidate action sequences are evaluated through short rollouts branched from the same observed state. The model therefore needs to resolve how differences in robot actions affect contact and object motion over the next few steps. This objective guides both the composition of our training corpus and the selection of individual clips.
+
+Data Sources. Our downstream platforms are primarily bimanual robots and single-arm manipulators, so we emphasize data from robots with similar kinematics and control interfaces. The continued pretraining (CPT) mixture comprises 5,000 hours of robotic interaction from RoboMIND (Wu et al., 2024), RoboTwin (Chen et al., 2025b), the Galaxea Open-World Dataset (Jiang et al., 2025a), DROID (Khazatsky et al., 2024), RoboChallenge (Yakefu et al., 2025), and RoboDojo (Chen et al., 2026), together with in-house real-world data collected on ALOHA, BAJIE and Unitree G1-D robots. It spans simulated and real-world tasks ranging from basic object interactions in controlled tabletop settings to multi-stage manipulation in everyday environments. Each trajectory pairs robot states and actions with either a single camera view or synchronized observations from multiple cameras. These recordings cover external, head-mounted, and wrist-mounted views at varying resolutions and aspect ratios.
+
+Data Curation. We prioritize clips that show both a fine-grained manipulation and its immediate physical outcome, such as how the gripper contacts an object and whether the object moves with it during a lift. We discard segments with misaligned action and video timestamps, camera streams that capture different phases of the same interaction, or motion blur that obscures the interaction. We also exclude segments in which task-relevant scene changes cannot be inferred from the observation history and recorded actions. Typical cases include an object appearing with no indication of its origin in the available views or a person intervening to reposition the target during execution.
+
+## 3.3. Training
+
+Training Stages. Saros is trained in two stages using a flow-matching objective. Starting from the pretrained Wan2.2 weights, we first perform continued pretraining (CPT) on a multi-embodiment mixture (Section 3.2), through which the model learns action-conditioned dynamics across robots, viewpoints, and tasks. We then fine-tune the resulting checkpoint on downstream robot data, adapting it to the target camera configurations, control interfaces, and task distributions.
+
+Training across Heterogeneous Configurations. Robot datasets differ widely in camera format, number of cameras, and temporal structure. To accommodate these differences within a shared model, we vary spatial resolution, conditioning length, prediction horizon, and view count during training. Spatially, we randomly sample the resolution of each training clip from configurations covering aspect ratios of 16:9, 4:3, and 1:1, so that the model is not tied to the camera format of any single dataset. Temporally, we vary the conditioning length and prediction horizon across clips, exposing the model to histories and prediction intervals of different lengths. For each training clip, we retain all primary views and independently drop each auxiliary view with probability p. The resulting clips differ in length, view count, and resolution, and we batch them with sequence packing (Dehghani et al., 2023) under a per-GPU token budget, which avoids padding every sample to the largest configuration and keeps training efficient.
+
+## 4. Reward Design
+
+## 4.1. Rubric-based Rewards
+
+Rubrics as Rewards. Consider two attempts to place a mug on a shelf. In the first, the gripper closes on empty space. In the second, the robot lifts the mug but drops it just before reaching the shelf. A binary success reward assigns the same score to both attempts, giving the policy no credit for the successful grasp. Following Gunjal et al. (2026), we define a rubric for each task with explicit criteria for assessing task progress and execution quality. In this example, lifting the mug off the table marks progress toward the goal, while the stability of the grasp during transport reflects execution quality. We aggregate the scores for the applicable criteria into a single reward for policy optimization.
+
+![](images/29eccc1f95b1e3a0c35c27c6d613b0a08a5be3cf453774c43c84fc1048350804.jpg)
+
+<table><tr><td colspan="6">Rubric Grading</td></tr><tr><td>Criterion</td><td>Weight</td><td>(a)</td><td>(b)</td><td>(c)</td><td>(d)</td></tr><tr><td colspan="6">Task progress</td></tr><tr><td>Blue toy lifted</td><td>1</td><td>0</td><td>0</td><td>1</td><td>1</td></tr><tr><td colspan="6">Execution quality</td></tr><tr><td>Stable target grasp</td><td>0.2</td><td>—</td><td>—</td><td>0</td><td>1</td></tr><tr><td>Smooth motion</td><td>0.2</td><td>1</td><td>1</td><td>1</td><td>1</td></tr><tr><td>No long pauses</td><td>0.2</td><td>0</td><td>1</td><td>0</td><td>1</td></tr><tr><td>Surroundings undisturbed</td><td>0.2</td><td>0</td><td>—</td><td>—</td><td>1</td></tr><tr><td>...</td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>Segment reward</td><td></td><td>0.13</td><td>0.29</td><td>0.75</td><td>1.00</td></tr></table>
+
+Figure 5. Rubric-based rewards for four grasp attempts. Each segment reward is the weighted mean of the applicable scores. Dashes mark inapplicable criteria.
+
+Short-Rollout Adaptation. Using these rubric-based rewards for world model-based policy optimization requires an evaluation that remains informative over short imagined rollouts. Short rollouts limit the accumulation of model errors (Janner et al., 2019), but may end before the task or even an individual sub-skill is completed. We therefore adapt rubrics to assess the operations and consequences observable within each execution segment. Specifically, we define task criteria by translating tasksuccess requirements into evaluation standards for constituent sub-skills. These criteria assess the validity of task-required operations and their observable effects, allowing ongoing execution and partial progress to be evaluated without requiring sub-skill completion. We complement them with quality criteria that assess task-specific aspects of how the corresponding operations are executed, such as alignment precision, control stability, and motion smoothness. Applicability is determined by the contextual conditions specified for each criterion, rather than by whether its requirements are satisfied. A requirement whose applicability conditions hold therefore remains subject to evaluation when the corresponding operation is omitted or performed incorrectly. This distinguishes requirements that do not apply from those that the execution fails to satisfy, while retaining informative feedback within the rollout horizon.
+
+## 4.1.1. REWARD ANNOTATION
+
+Rubric Generation. We use a rubric-generation agent to translate these evaluation principles into task-specific rubrics. Guided by the task specification, the agent actively examines successful and failed trajectories, consulting relevant execution segments and keyframes to identify constituent sub-skills, required operations, and observable indicators of progress, failure, and execution quality. Based on this evidence, it formulates criteria with applicability conditions and scoring anchors tailored to short execution segments. Each quality criterion is linked to the task criteria governing the corresponding operation, restricting its evaluation to the relevant execution context without requiring those task criteria to be satisfied. Ongoing or unsuccessful operations can therefore still be assessed for execution quality when the relevant behavior is observable. The resulting rubrics undergo review by both a validation agent and human reviewers before use. We conduct rubric generation and validation offline and retain one fixed rubric per task across rollout contexts and branches, separating the construction of task-specific evaluation standards from repeated execution grading during policy optimization.
+
+Rubric Grading. For a task instruction $q ,$ let $\mathcal { R } _ { q }$ denote its fixed rubric containing $K _ { q }$ criteria. Given the multi-view observations $\mathbf { O } _ { \sigma }$ of an execution segment $\sigma ,$ the reward model produces criterion-level judgments conditioned on the instruction and rubric:
+
+$$
+\big \{(m _ {i}, s _ {i}) \big \} _ {i = 1} ^ {K _ {q}} = f _ {\phi} \big (q, \mathcal {R} _ {q}, \mathbf {O} _ {\sigma} \big),\tag{1}
+$$
+
+where $m _ { i } \in \{ 0 , 1 \}$ indicates whether criterion i applies, and $s _ { i }$ is its score according to the rubricdefined scoring anchors, with higher scores indicating better satisfaction of the corresponding standard. We aggregate these judgments into a segment reward using an applicability-masked weighted average:
+
+$$
+r _ {\phi} (\sigma , q) = \frac {\sum_ {i = 1} ^ {K _ {q}} w _ {i} m _ {i} s _ {i}}{\sum_ {i = 1} ^ {K _ {q}} w _ {i} m _ {i}},\tag{2}
+$$
+
+where $w _ { i } \geq 0$ is a criterion weight fixed per task and shared across rollout contexts and branches. Inapplicable criteria are excluded from both the weighted score and its normalization, rather than treated as failures (Figure 5). The resulting segment rewards contribute to the branch returns used for policy optimization.
+
+## 5. RIMPO: Rubric-Guided World Model-Based Policy Optimization
+
+With sparse task-completion rewards, existing world model-based VLA policy optimization approaches often face a trade-off between obtaining task-outcome feedback and limiting model error accumulation. Full-horizon rollouts provide such feedback (Zhu et al., 2026), but compounding model errors can undermine policy learning. Short-horizon branched rollouts limit this accumulation, but may rely on value bootstrapping to estimate returns beyond the rollout horizon (Zhang et al., 2026b), making policy learning sensitive to value-estimation errors.
+
+We instead define a horizon-reduced policy optimization objective directly over short imagined executions, using rubric-based evaluations of task-relevant progress and execution quality without requiring task completion. Our approach combines three components: (1) short-horizon branched rollouts to limit model error accumulation; (2) selective branched rollouts to concentrate computation on critical decision points; and (3) rubric-based PPO to learn directly from fine-grained execution feedback without value bootstrapping.
+
+Short-horizon Branched Rollouts. Following Zhang et al. (2026b), we adopt short-horizon branched rollouts to mitigate error compounding. Instead of rolling out full-horizon trajectories starting from the initial state, we initiate rollouts from states sampled from offline trajectories. At each rollout step, the policy outputs an action chunk, and the world model predicts the resulting multi-view observations and robot states, which serve as inputs to the next policy decision. We truncate each rollout to a short horizon to limit error accumulation across successive model-generated transitions. This decouples the model rollout horizon from the task horizon, allowing the amount of model-generated data to scale with the number of rollouts while keeping individual rollouts short.
+
+Selective Rollout Starts. The utility of model-generated experience for policy improvement varies across states, motivating selective allocation of the rollout budget (Sheng et al., 2026). Robot trajectories often contain extended periods of routine motion, whereas task success may depend on precise control during grasping, placement, or insertion. Uniform sampling of rollout starting states can allocate a large share of the rollout budget to states where the policy already performs reliably and further refinement may yield limited gains. At critical decision states, however, small changes in actions can strongly influence subsequent object interactions and task outcomes. Prior to training, we combine agent-based screening with human review to select a fixed set of decision-centric keyframes from offline trajectories for rollout initialization.
+
+Rubric-based PPO. We optimize the policy with PPO (Schulman et al., 2017) using the rubric-based rewards defined in Section 4. For each short imagined branch σ generated by the rollout policy under task instruction $q ,$ we evaluate the entire branch as a single execution segment. We use the resulting rubric score $R _ { \sigma } = r _ { \phi } ( \sigma , q ) ( { \tt E q . } 2 )$ as the branch return, without value bootstrapping at the endpoint.
+
+Let $x _ { \sigma , 0 }$ denote the starting context of σ. We train a critic $V _ { \psi }$ to predict $R _ { \sigma }$ from $x _ { \sigma , 0 }$ and use its prediction as the baseline for the branch-level advantage estimate
+
+$$
+A _ {\sigma} = R _ {\sigma} - V _ {\psi} (x _ {\sigma , 0}),\tag{3}
+$$
+
+which is shared across all action chunks in the branch. We standardize these advantages across the rollout batch to obtain $\widehat { A } _ { \sigma }$ and update the policy $\pi _ { \theta }$ by maximizing the clipped PPO surrogate objective,
+
+$$
+\mathcal {L} (\theta) = \mathbb {E} _ {\sigma , j} \Big [ \min \Big \{\rho_ {\sigma , j} (\theta) \widehat {A} _ {\sigma}, \mathrm{clip} (\rho_ {\sigma , j} (\theta), 1 - \epsilon , 1 + \epsilon) \widehat {A} _ {\sigma} \Big \} \Big ],\tag{4}
+$$
+
+where $j$ indexes action chunks in σ and ϵ is the clipping parameter. We compute the likelihood ratio $\rho _ { \sigma , j } ( \theta )$ of the current policy to the rollout policy following Flow-GRPO (Liu et al., 2025).
+
+## 6. Experiments
+
+A recorded trajectory shows what followed the robot’s actions, leaving the consequences of other choices at the same states unobserved. RIMPO revisits those choices in short imagined rollouts. We test whether learning from these alternatives helps the policy complete tasks more often in simulation and on real robots.
+
+## 6.1. Experimental Setup
+
+We use RoboCasa (Nasiriany et al., 2026) and RoboDojo (Chen et al., 2026) in simulation and recordings from BAJIE, ALOHA, and Unitree G1-D, covering single-arm and bimanual manipulation with different camera layouts. We compare predicted and recorded observations using peak signal-to-noise ratio (PSNR), structural similarity (SSIM (Wang et al., 2004)), and perceptual distance (LPIPS (Zhang et al., 2018)), averaging each metric over camera views. For robot state, we report normalized root mean squared error (nRMSE). Each reward model receives the observations from a short execution segment, the task instruction, and its rubric. For both simulated and real-robot segments, we report criterion-level accuracy against reference rubric annotations. We evaluate policies by task success rate.
+
+For each simulation benchmark, we collect offline trajectories in one full evaluation of the initial policy trained by supervised fine-tuning (SFT). RoboCasa contributes 2,500 trajectories (50 episodes on each of 50 tasks). RoboDojo contributes 4,200 trajectories across 8 long-horizon, 12 generalization, and 8 precision tasks. We run 50 episodes per task for each of three seeds, with 25 standard and 25 randomized episodes per seed on the generalization tasks.
+
+Baselines. We post-train Cosmos3-Edge (Aditi et al., 2026) and GigaWorld-1 Pro (GigaWorld Team et al., 2026) on the same data as Saros and express the recorded actions in each model’s native format. For reward evaluation, we compare Qwen3.8-27B before and after fine-tuning with GPT-6 Astra (high). Policy baselines include the initial imitation policy, the model-based methods VLA-MBPO (Zhang et al., 2026b), WMPO (Zhu et al., 2026), and WoVR (Jiang et al., 2026), and the advantage-conditioned offline RL method used in $\pi _ { 0 . 6 } ^ { * }$ (Intelligence et al., 2025a).
+
+## 6.2. World Model Evaluation
+
+## 6.2.1. PREDICTION FIDELITY ON SEEN EMBODIMENTS
+
+Following adaptation (Section 3.3), we evaluate action-conditioned predictions using 100 held-out trajectories from RoboCasa and RoboDojo, along with 50 held-out trajectories per real-robot platform. Saros outperforms the other evaluated world models on all four metrics in both simulation and realworld evaluations (Table 1). Appendix A.1 provides detailed simulation results by benchmark and camera view.
+
+Table 1. World model evaluation.
+
+<table><tr><td rowspan="2"></td><td rowspan="2">Model</td><td colspan="3">Video</td><td>State</td></tr><tr><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td><td>nRMSE↓</td></tr><tr><td rowspan="3">Simulation</td><td>Cosmos3-Edge</td><td>24.73</td><td>0.8287</td><td>0.0992</td><td>0.0479</td></tr><tr><td>GigaWorld-1 Pro</td><td>22.09</td><td>0.7789</td><td>0.1716</td><td>0.2148</td></tr><tr><td>Saros (Ours)</td><td>26.99</td><td>0.8576</td><td>0.0790</td><td>0.0383</td></tr><tr><td rowspan="3">Real world</td><td>Cosmos3-Edge</td><td>24.06</td><td>0.7801</td><td>0.1540</td><td>0.2034</td></tr><tr><td>GigaWorld-1 Pro</td><td>22.26</td><td>0.7394</td><td>0.2181</td><td>0.3749</td></tr><tr><td>Saros (Ours)</td><td>25.74</td><td>0.8081</td><td>0.1242</td><td>0.1523</td></tr></table>
+
+## 6.2.2. ADAPTATION TO A NEW EMBODIMENT
+
+To assess transfer to a new embodiment, we adapt Saros to AgiBot G1, which was excluded from continued pretraining, and evaluate it on EWMBench (Yue et al., 2025). The evaluation uses 21 held-out episodes spanning seven tasks to assess scene consistency, end-effector motion, and the order of instructed actions. EnerVerse-AC (Jiang et al., 2025b), pretrained primarily on AgiBot data, is conditioned on a rendered projection of the same recorded end-effector trajectory provided to Saros. Scores for the remaining models are taken from prior work (Zhang et al., 2026a), with general video models conditioned only on the instruction and initial observation. Saros achieves the best overall performance on EWMBench (Table 2), with a particular strength in dynamics consistency.
+
+## 6.2.3. QUALITATIVE RESULTS FOR SAROS
+
+To complement the quantitative evaluation, we visualize action-conditioned predictions of Saros on held-out trajectories across three real-world robot embodiments in Figure 6. Given the recorded action sequences, Saros closely reproduces the observed robot motion and captures the physical consequences of robot-object interactions, including changes in object position, orientation, and configuration. The generated observations exhibit both temporal and cross-view consistency, preserving object appearance and scene structure over the prediction horizon while depicting consistent robot motion and object dynamics across camera views. These qualitative results illustrate the ability of Saros to model the visual and physical dynamics of diverse robotic interactions, providing a foundation for downstream policy learning.
+
+Table 2. Video prediction on EWMBench after adapting Saros to AgiBot G1.
+
+<table><tr><td rowspan="2">Model</td><td>Scene</td><td colspan="3">Motion</td><td colspan="4">Semantics</td><td rowspan="2">Overall</td></tr><tr><td>SceneC</td><td>HSD</td><td>Dyn</td><td>nDTW</td><td>Diversity</td><td>BLEU</td><td>CLIP</td><td>Logics</td></tr><tr><td colspan="10">General video models</td></tr><tr><td>Veo3</td><td>0.8415</td><td>0.2130</td><td>0.1932</td><td>0.1613</td><td>0.0221</td><td>0.2139</td><td>0.8965</td><td>0.9474</td><td>3.49</td></tr><tr><td>Wan2.6</td><td>0.6712</td><td>0.2034</td><td>0.0900</td><td>0.1715</td><td>0.0502</td><td>0.1616</td><td>0.8743</td><td>1.0000</td><td>3.22</td></tr><tr><td>Kling26</td><td>0.8211</td><td>0.3272</td><td>0.1822</td><td>0.3423</td><td>0.0173</td><td>0.2591</td><td>0.9014</td><td>1.0000</td><td>3.85</td></tr><tr><td>LTX-2</td><td>0.7850</td><td>0.2076</td><td>0.1283</td><td>0.2443</td><td>0.0120</td><td>0.1425</td><td>0.8869</td><td>0.5000</td><td>2.91</td></tr><tr><td>Sora2</td><td>0.8526</td><td>0.2807</td><td>0.3494</td><td>0.2754</td><td>0.0314</td><td>0.2466</td><td>0.9100</td><td>0.9474</td><td>3.89</td></tr><tr><td colspan="10">Embodied world models</td></tr><tr><td>Cosmos</td><td>0.7963</td><td>0.2500</td><td>0.2052</td><td>0.2533</td><td>0.0803</td><td>0.1230</td><td>0.8458</td><td>0.7333</td><td>3.29</td></tr><tr><td>GigaWorld</td><td>0.8707</td><td>0.3050</td><td>0.0849</td><td>0.2783</td><td>0.0278</td><td>0.2048</td><td>0.8873</td><td>0.9000</td><td>3.56</td></tr><tr><td>LVP</td><td>0.8795</td><td>0.4248</td><td>0.0433</td><td>0.6226</td><td>0.0093</td><td>0.2179</td><td>0.8995</td><td>0.9524</td><td>4.05</td></tr><tr><td>Vidar</td><td>0.7341</td><td>0.1877</td><td>0.1520</td><td>0.1769</td><td>0.0653</td><td>0.1607</td><td>0.8821</td><td>0.9411</td><td>3.30</td></tr><tr><td>WoW</td><td>0.8866</td><td>0.2494</td><td>0.0529</td><td>0.2566</td><td>0.0266</td><td>0.1932</td><td>0.9001</td><td>0.9524</td><td>3.52</td></tr><tr><td>Qwen-RobotWorld</td><td>0.9142</td><td>0.5660</td><td>0.3429</td><td>0.6708</td><td>0.0114</td><td>0.2079</td><td>0.8834</td><td>1.0000</td><td>4.60</td></tr><tr><td>Thinker-WM (joint)</td><td>0.8877</td><td>0.5638</td><td>0.3630</td><td>0.7102</td><td>0.0117</td><td>0.2691</td><td>0.9020</td><td>0.9524</td><td>4.66</td></tr><tr><td>EnerVerse-AC</td><td>0.8830</td><td>0.9581</td><td>0.6393</td><td>0.9858</td><td>0.0125</td><td>0.3269</td><td>0.9071</td><td>0.9524</td><td>5.67</td></tr><tr><td>Saros (Ours)</td><td>0.8916</td><td>0.9068</td><td>0.8059</td><td>0.9373</td><td>0.0094</td><td>0.3420</td><td>0.9126</td><td>0.9365</td><td>5.74</td></tr></table>
+
+## 6.2.4. EFFECT OF WORLD MODEL CHOICE ON POLICY IMPROVEMENT
+
+Beyond prediction fidelity, we evaluate how effectively Saros supports downstream policy improvement (Yu et al., 2026b). To ensure that the comparison is not confounded by our proposed policy optimization algorithm, we adopt VLA-MBPO as a common learning algorithm across world models. Starting from the same base policy, we train for 100 updates using imagined rollouts generated by each world model and evaluate the resulting policies on the same set of 2,500 RoboCasa episodes.
+
+Table 3. Downstream policy improvement with different world models on RoboCasa.
+
+<table><tr><td>Policy</td><td>World model</td><td>Success rate (%)</td></tr><tr><td>Base</td><td>—</td><td>39.44</td></tr><tr><td rowspan="3">VLA-MBPO</td><td>Cosmos3-Edge</td><td>50.72</td></tr><tr><td>GigaWorld-1 Pro</td><td>54.08</td></tr><tr><td>Saros</td><td>56.96</td></tr></table>
+
+As shown in Table 3, Saros yields the largest improvement in task success, consistent with its superior prediction fidelity on RoboCasa. However, this correspondence does not hold across all world models. Despite outperforming GigaWorld-1 Pro across all prediction metrics, Cosmos3-Edge yields a smaller improvement in task success. This discrepancy suggests that prediction fidelity on recorded trajectories alone may not fully capture the utility of a world model for policy learning, which also depends on its ability to predict the consequences of alternative actions sampled by the evolving policy.
+
+## 6.3. Predicting Rubric-Based Rewards with Vision-Language Models
+
+We evaluate the ability of vision-language models to reliably assess robot executions against taskspecific rubrics. Given a short execution segment, each model determines which criteria apply and evaluates the observed behavior according to the corresponding scoring standards. We measure the accuracy of these criterion-level predictions against reference annotations on execution segments from both simulated and real-world environments. As shown in Table 4, our reward model achieves high accuracy in both settings, slightly outperforming GPT-6 Astra and providing reliable reward signals for
+
+Input Ground truth Saros  
+![](images/29162a38609f1704f0cc70b5c963339d81d7883840ad1476d29d55053d3eca9b.jpg)  
+Figure 6. Qualitative visualization of action-conditioned rollouts generated by Saros across real-world robot embodiments.
+
+downstream policy optimization.
+
+Table 4. Accuracy of rubric-based reward prediction in simulated and real-world environments.
+
+<table><tr><td>Model</td><td>Simulation accuracy (%) ↑</td><td>Real-world accuracy (%) ↑</td></tr><tr><td>GPT-6 Astra (high)</td><td>90.3</td><td>95.6</td></tr><tr><td>Qwen3.8-27B</td><td>76.3</td><td>81.2</td></tr><tr><td>Ours</td><td>91.8</td><td>96.7</td></tr></table>
+
+## 6.4. Policy Fine-Tuning with RIMPO
+
+RIMPO learns from rubric-based feedback on branched imagined executions rather than relying on rewards tied to task completion. We examine whether policy optimization over these short horizons translates into improved success on full manipulation tasks. We conduct experiments on RoboCasa and RoboDojo, comparing RIMPO with RECAP and existing world model-based policy optimization methods, including VLA-MBPO, WMPO, and WoVR. For each benchmark, all methods start from the same policy obtained through supervised fine-tuning (SFT) on the corresponding demonstrations.
+
+Table 5. Policy performance on RoboCasa and RoboDojo.
+
+<table><tr><td rowspan="2">Method</td><td colspan="3">RoboCasa</td><td colspan="4">RoboDojo</td></tr><tr><td>Atomic</td><td>Composite</td><td>Overall</td><td>Long-Horizon</td><td>Generalization</td><td>Precision</td><td>Score / Overall</td></tr><tr><td>Initial SFT</td><td>51.9</td><td>32.4</td><td>39.4</td><td>14.7</td><td>8.2</td><td>5.5</td><td>16.0 / 9.3</td></tr><tr><td>RECAP</td><td>54.3</td><td>31.6</td><td>39.8</td><td>13.6</td><td>6.3</td><td>4.0</td><td>14.1 / 7.7</td></tr><tr><td>WMPO</td><td>63.6</td><td>40.1</td><td>48.5</td><td>16.1</td><td>9.1</td><td>6.4</td><td>17.6 / 10.3</td></tr><tr><td>WoVR</td><td>64.6</td><td>43.7</td><td>51.2</td><td>16.9</td><td>9.4</td><td>7.2</td><td>18.6 / 10.9</td></tr><tr><td>VLA-MBPO</td><td>71.7</td><td>48.7</td><td>57.0</td><td>17.8</td><td>9.8</td><td>7.9</td><td>19.2 / 11.5</td></tr><tr><td>RIMPO (Ours)</td><td>74.0</td><td>51.7</td><td>59.7</td><td>20.5</td><td>13.3</td><td>8.8</td><td>23.2 / 14.1</td></tr></table>
+
+Table 5 summarizes the policy performance on both benchmarks. On RoboCasa, RIMPO achieves the highest success rates across both atomic and composite tasks, further improving upon existing world model-based policy optimization methods. RoboDojo presents a more challenging setting in which the initial SFT policy rarely completes tasks successfully. While other methods yield limited or negative improvement in overall success, RIMPO improves upon the initial policy. The gains on RoboDojo are particularly relevant to the motivation behind RIMPO, as rubric-based rewards allow the policy to learn from partial task progress even when successful executions are rare.
+
+## 6.5. Scaling with RIMPO
+
+We investigate how policy performance scales with offline robot experience and whether model-based post-training can extend the benefits of data scaling beyond imitation learning alone. We use a dataset comprising 2,000 hours of expert demonstrations and non-expert trajectories spanning 200 real-world manipulation tasks across three embodiments. The tasks are grouped into three categories: generalization, long-horizon, and precision. To study the effect of data scale, we construct nested subsets containing 10%, 25%, 50%, 75%, and 100% of the trajectories from each task, keeping the task distribution fixed.
+
+At each scale, we fine-tune Saros on the corresponding subset and pre-train a VLA policy through imitation learning on the expert demonstrations within that subset. We then post-train the policy with RIMPO using the corresponding Saros checkpoint, drawing rollout starting states from both expert and non-expert trajectories in the same subset. We evaluate each policy before and after post-training across all 200 tasks, with 10 trials per task under matched evaluation conditions.
+
+![](images/31125d5415ff8bb1b7112f1e547ad90353c7286ec82760ea05fa08f8948b18bd.jpg)  
+Figure 7. Scaling policy performance with offline robot experience.
+
+Figure 7 shows that average task success increases with data scale both before and after RIMPO post-training. The two curves exhibit similar trends at smaller data scales but diverge at larger scales, where performance improves more slowly with imitation learning alone while policies post-trained with RIMPO continue to make steady gains. As a result, the performance gap generally widens with increasing data scale, reaching 25.1 percentage points in average task success with the full dataset.
+
+Across all three task categories, RIMPO consistently improves upon the corresponding imitation policies at every data scale. The widening performance gap at larger scales is particularly evident on long-horizon and precision tasks, where post-trained policies benefit more from additional experience.
+
+These results suggest that model-based post-training enables policies to make more effective use of growing amounts of offline robot experience, extending the benefits of data scaling beyond those achieved through imitation learning alone.
+
+## 7. Related Work
+
+## 7.1. World Models
+
+World models learn predictive environment dynamics for planning and policy learning (Ha & Schmidhuber, 2018; Ebert et al., 2018; Hafner et al., 2019b;a). Recent generative approaches extend this paradigm to controllable visual simulation and robot imagination (Yang et al., 2023; Zhu et al., 2025b; Bruce et al., 2024; Zhou et al., 2024), with growing emphasis on generalization across embodiments and interaction scenarios (Agarwal et al., 2025; Ali et al., 2025; Liao et al., 2026). Cosmos 3 (Aditi et al., 2026) unifies multimodal understanding, world simulation, and action generation, while DreamDojo (Gao et al., 2026) leverages large-scale human videos through latent-action pretraining. Qwen-RobotWorld (Zhang et al., 2026a) adopts natural language as a shared action interface across embodiments and task domains. WHALE (Zhang et al., 2024), SC3-Eval (Tseng et al., 2026), and Ctrl-World (Guo et al., 2025) explore learned simulation for policy evaluation, addressing challenges in rollout generalization, predictive uncertainty, and closed-loop interaction. In parallel, unified multimodal models have been adapted to integrate visual dynamics modeling with decision-making (Sun et al., 2025; Zhu et al., 2025a), with UMM-World (Zhang et al., 2026b) jointly predicting observations and rewards while maintaining cross-view consistency.
+
+## 7.2. World Model-based Reinforcement Learning
+
+Model-based reinforcement learning (MBRL) leverages learned dynamics for sample-efficient policy optimization (Clavera et al., 2018; Luo et al., 2018), with model bias and distribution shift posing central challenges. MBPO (Janner et al., 2019) limits model bias through short synthetic rollouts branched from real experience. In offline settings, distribution shift further motivates pessimistic or robust optimization to prevent model exploitation (Yu et al., 2020; 2021; Rigter et al., 2022; Sun et al., 2023), while MAPLE (Chen et al., 2021) addresses generalization beyond the dataset support through policy adaptation. Beyond controlling how synthetic experience is used, complementary approaches improve the temporal structure of dynamics prediction through multi-step modeling (Lin et al., 2025; 2026) and action-chunk dynamics for value expansion (Park et al., 2026). For high-dimensional visual environments, learned dynamics support policy optimization through latent imagination (Hafner et al., 2019a; 2023) and generative visual simulation (Micheli et al., 2022; Alonso et al., 2024). Recent work brings this paradigm to VLA models, where rollout design remains central: WMPO (Zhu et al., 2026) performs on-policy GRPO over complete imagined trajectories, whereas VLA-MBPO (Zhang et al., 2026b) uses chunk-level branched rollouts to limit error accumulation. LS-MBPO (Tang et al., 2026) further explores subchunk rollouts in latent world models to train a residual policy that refines action chunks generated by a frozen VLA model. Complementing these approaches, U-GROW (Sheng et al., 2026) leverages policy uncertainty (Ren et al., 2026) to prioritize rollout initialization at decisionsensitive states.
+
+## 8. Conclusion
+
+In this work, we introduce Rehearsal, a flexible and high-performance framework for scaling offline world model-based reinforcement learning for VLA models. Rehearsal provides a common infrastructure for developing diverse MBRL methods and efficiently executing them at scale. Building on this infrastructure, we develop Saros, a unified action-conditioned world model, and RIMPO, a rubric-guided policy optimization algorithm, demonstrating how imagined interactions grounded in past robot experience can translate into improvements in robot capabilities.
+
+Our scaling experiments across 200 real-world manipulation tasks show that model-based post-training continues to yield substantial improvements as the gains from imitation learning diminish with increasing data scale. These findings suggest that the value of robot experience extends beyond reproducing demonstrated behavior, as it also provides a basis for exploring alternative actions and learning from their consequences. We believe that combining imitation pre-training with model-based post-training offers a promising path toward scaling robot capabilities with both data and computation, and hope that Rehearsal will serve as a foundation for further research in this direction.
+
+## References
+
+Aditi, Agarwal, N., Ali, A., Allen, J., Antolini, M., Aubame, A., Azzolini, A. G., Bai, J., Bala, M., Balaji, Y., Bapst, J., Basant, A., Beladiya, M., Bhat, M. Q., Bhat, Z. P., Blick, D., Brighella, V., Cai, H., Cai, T., Cameracci, E., Cao, J., Cao, Y., Carlson, M., Casanova, C., Chang, T., Chang, Y., Chao, Y., Chattopadhyay, P., Chaudhari, R., Chen, C., Chen, J., Chen, K., Chen, Q., Chen, W., Chen, X., Chen, Y., Cheng, A., Cheng, C., Chia, X., Choi, J., Chung, C., Cong, W., Cui, Y., Dadela, M., Dadhich, N., Dai, W., Daw, J., Degirmenci, A., Monte, R. V. D., Denomme, R., Dharur, S., Lucca, M. D., Ding, K., Ding, W., Ding, Y., Dong, Y., Drumheller, N., Du, Y., Dzhumamuratova, A., Efitorov, A., Eghbalzadeh, H., Eigbe, N., Hanafi, I. E., Eslami, H., Falk, B., Fan, J., Fan, J., Fasale, A., Fefilatyev, S., Feng, L., Ferroni, F., Fidler, S., Fu, X., Fugro, V., Gaikwad, P., Galda, T., Gao, K., Gao, Y., Ge, W., Ghosh, S., Goel, A., Goel, V., Gokul, A., Govindaraju, R., Gu, J., Guerrero, M., Guo, E., Gupta, A., Gururani, S., Hadfield, H., Han, S., Handa, A., Hao, Z., Harrim, M., Hassani, A., Hayes-Roth, N., He, Y., Helvig, C., and Hogg, C. Cosmos 3: Omnimodal world models for physical AI. CoRR, abs/2606.02800, 2026.
+
+Agarwal, N., Ali, A., Bala, M., Balaji, Y., Barker, E., Cai, T., Chattopadhyay, P., Chen, Y., Cui, Y., Ding, Y., et al. Cosmos world foundation model platform for physical ai. arXiv preprint arXiv:2501.03575, 2025.
+
+Ali, A., Bai, J., Bala, M., Balaji, Y., Blakeman, A., Cai, T., Cao, J., Cao, T., Cha, E., Chao, Y.-W., et al. World simulation with video foundation models for physical ai. arXiv preprint arXiv:2511.00062, 2025.
+
+Alonso, E., Jelley, A., Micheli, V., Kanervisto, A., Storkey, A., Pearce, T., and Fleuret, F. Diffusion for world modeling: Visual details matter in atari. Advances in Neural Information Processing Systems, 37:58757–58791, 2024.
+
+Black, K., Brown, N., Driess, D., Esmail, A., Equi, M., Finn, C., Fusai, N., Groom, L., Hausman, K., Ichter, B., et al. π<sub>0</sub>: A vision-language-action flow model for general robot control. arXiv preprint arXiv:2410.24164, 2024.
+
+Bruce, J., Dennis, M. D., Edwards, A., Parker-Holder, J., Shi, Y., Hughes, E., Lai, M., Mavalankar, A., Steigerwald, R., Apps, C., et al. Genie: Generative interactive environments. In Forty-first international conference on machine learning, 2024.
+
+Chen, K., Liu, Z., Zhang, T., Guo, Z., Xu, S., Lin, H., Zang, H., Li, X., Zhang, Q., Yu, Z., Fan, G., Huang, T., Wang, Y., and Yu, C. π<sub>RL</sub>: Online RL fine-tuning for flow-based vision-language-action models. arXiv preprint arXiv:2510.25889, 2025a.
+
+Chen, T., Chen, Z., Chen, B., Cai, Z., Liu, Y., Li, Z., Liang, Q., Lin, X., Ge, Y., Gu, Z., et al. Robotwin 2.0: A scalable data generator and benchmark with strong domain randomization for robust bimanual robotic manipulation. arXiv preprint arXiv:2506.18088, 2025b.
+
+Chen, T., Chen, Y., Li, Z., Tang, J., Su, K., Lu, H., Wan, W., Chen, B., Liu, S., Yan, H., et al. Robodojo: A unified sim-and-real benchmark for comprehensive evaluation of generalist robot manipulation policies. arXiv preprint arXiv:2607.04434, 2026.
+
+Chen, X.-H., Yu, Y., Li, Q., Luo, F.-M., Qin, Z., Shang, W., and Ye, J. Offline model-based adaptable policy learning. Advances in neural information processing systems, 34:8432–8443, 2021.
+
+Clavera, I., Rothfuss, J., Schulman, J., Fujita, Y., Asfour, T., and Abbeel, P. Model-based reinforcement learning via meta-policy optimization. In Conference on robot learning, pp. 617–629. PMLR, 2018.
+
+Dehghani, M., Mustafa, B., Djolonga, J., Heek, J., Minderer, M., Caron, M., Steiner, A., Puigcerver, J., Geirhos, R., Alabdulmohsin, I. M., Oliver, A., Padlewski, P., Gritsenko, A., Lucic, M., and Houlsby, N. Patch n’ pack: NaViT, a vision transformer for any aspect ratio and resolution. In Advances in Neural Information Processing Systems, volume 36, 2023.
+
+Ebert, F., Finn, C., Dasari, S., Xie, A., Lee, A., and Levine, S. Visual foresight: Model-based deep reinforcement learning for vision-based robotic control. arXiv preprint arXiv:1812.00568, 2018.
+
+Gao, S., Liang, W., Zheng, K., Malik, A., Ye, S., Yu, S., Tseng, W.-C., Dong, Y., Mo, K., Lin, C.-H., et al. Dreamdojo: A generalist robot world model from large-scale human videos. arXiv preprint arXiv:2602.06949, 2026.
+
+GigaWorld Team, Ma, A., Wang, B., Li, B., Ni, C., Li, G., Huang, G., Zhao, G., Li, H., Li, H., et al. Gigaworld-1: A roadmap to build world models for robot policy evaluation. arXiv preprint arXiv:2607.02642, 2026.
+
+Gunjal, A., Wang, A., Lau, E., Nath, V., He, Y., Liu, B., and Hendryx, S. M. Rubrics as rewards: Reinforcement learning beyond verifiable domains. In The Fourteenth International Conference on Learning Representations (ICLR’26), 2026.
+
+Guo, Y., Shi, L. X., Chen, J., and Finn, C. Ctrl-world: A controllable generative world model for robot manipulation. CoRR, abs/2510.10125, 2025.
+
+Ha, D. and Schmidhuber, J. World models. arXiv preprint arXiv:1803.10122, 2(3):440, 2018.
+
+Hafner, D., Lillicrap, T., Ba, J., and Norouzi, M. Dream to control: Learning behaviors by latent imagination. arXiv preprint arXiv:1912.01603, 2019a.
+
+Hafner, D., Lillicrap, T., Fischer, I., Villegas, R., Ha, D., Lee, H., and Davidson, J. Learning latent dynamics for planning from pixels. In International conference on machine learning, pp. 2555–2565. PMLR, 2019b.
+
+Hafner, D., Pasukonis, J., Ba, J., and Lillicrap, T. Mastering diverse domains through world models. arXiv preprint arXiv:2301.04104, 2023.
+
+Intelligence, P., Amin, A., Aniceto, R., Balakrishna, A., Black, K., Conley, K., Connors, G., Darpinian, J., Dhabalia, K., DiCarlo, J., et al. $\pi _ { 0 . 6 } ^ { * } \colon$ a vla that learns from experience. arXiv preprint arXiv:2511.14759, 2025a.
+
+Intelligence, P., Black, K., Brown, N., Darpinian, J., Dhabalia, K., Driess, D., Esmail, A., Equi, M., Finn, C., Fusai, N., et al. π<sub>0.5</sub>: a vision-language-action model with open-world generalization. arXiv preprint arXiv:2504.16054, 2025b.
+
+Janner, M., Fu, J., Zhang, M., and Levine, S. When to trust your model: Model-based policy optimization. Advances in neural information processing systems, 32, 2019.
+
+Jiang, T., Yuan, T., Liu, Y., Lu, C., Cui, J., Liu, X., Cheng, S., Gao, J., Xu, H., and Zhao, H. Galaxea open-world dataset and g0 dual-system vla model. arXiv preprint arXiv:2509.00576, 2025a.
+
+Jiang, Y., Chen, S., Huang, S., Chen, L., Zhou, P., Liao, Y., He, X., Liu, C., Li, H., Yao, M., et al. Enerverse-ac: Envisioning embodied environments with action condition. arXiv preprint arXiv:2505.09723, 2025b.
+
+Jiang, Z., Zhou, S., Jiang, Y., Huang, Z., Wei, M., Chen, Y., Zhou, T., Guo, Z., Lin, H., Zhang, Q., et al. Wovr: World models as reliable simulators for post-training vla policies with rl. arXiv preprint arXiv:2602.13977, 2026.
+
+Khazatsky, A., Pertsch, K., Nair, S., Balakrishna, A., Dasari, S., Karamcheti, S., Nasiriany, S., Srirama, M. K., Chen, L. Y., Ellis, K., et al. Droid: A large-scale in-the-wild robot manipulation dataset. arXiv preprint arXiv:2403.12945, 2024.
+
+Li, H., Zuo, Y., Yu, J., Zhang, Y., Yang, Z., Zhang, K., Zhu, X., Zhang, Y., Chen, T., Cui, G., Wang, D., Luo, D., Fan, Y., Sun, Y., Zeng, J., Pang, J., Zhang, S., Wang, Y., Mu, Y., Zhou, B., and Ding, N. SimpleVLA-RL: Scaling VLA training via reinforcement learning. In Proceedings of the 14th International Conference on Learning Representations (ICLR’26), Rio de Janeiro, Brazil, 2026.
+
+Liao, Y., Zhou, P., Huang, S., Yang, D., Chen, S., Jiang, Y., Hu, Y., Liu, S., Luo, J., Chen, L., et al. Genie envisioner: A unified world foundation platform for robotic manipulation. In International Conference on Learning Representations, volume 2026, pp. 88446–88463, 2026.
+
+Lin, H., Xu, Y.-Y., Sun, Y., Zhang, Z., Li, Y.-C., Jia, C., Ye, J., Zhang, J., and Yu, Y. Any-step dynamics model improves future predictions for online and offline reinforcement learning. In International Conference on Learning Representations, volume 2025, pp. 70746–70769, 2025.
+
+Lin, H., Xiao, S., Li, Y.-C., Zhang, Z., Sun, Y., Jia, C., and Yu, Y. Adm-v2: Pursuing full-horizon rollout in dynamics models for offline policy learning and evaluation. In The Fourteenth International Conference on Learning Representations, 2026.
+
+Liu, J., Liu, G., Liang, J., Li, Y., Liu, J., Wang, X., Wan, P., Zhang, D., and Ouyang, W. Flow-grpo: Training flow matching models via online rl. arXiv preprint arXiv:2505.05470, 2025.
+
+Luo, Y., Xu, H., Li, Y., Tian, Y., Darrell, T., and Ma, T. Algorithmic framework for model-based deep reinforcement learning with theoretical guarantees. arXiv preprint arXiv:1807.03858, 2018.
+
+Micheli, V., Alonso, E., and Fleuret, F. Transformers are sample-efficient world models. arXiv preprint arXiv:2209.00588, 2022.
+
+Nasiriany, S., Nasiriany, S., Maddukuri, A., and Zhu, Y. Robocasa365: A large-scale simulation framework for training and benchmarking generalist robots. In International Conference on Learning Representations, volume 2026, pp. 98643–98667, 2026.
+
+Park, K., Park, S., Lee, Y., and Levine, S. Scalable offline model-based rl with action chunks. In International Conference on Learning Representations, volume 2026, pp. 9599–9623, 2026.
+
+Rajaraman, N., Yang, L. F., Jiao, J., and Ramchandran, K. Toward the fundamental limits of imitation learning. In Advances in Neural Information Processing Systems 33, 2020.
+
+Ren, H., Sheng, Y., Zhang, Z., Xu, R., Lu, B., Lin, H., and Yu, Y. When to trust your teacher: Uncertainty-aware on-policy distillation for embodied policies. In RSS 2026 Workshop on Diffusion for Robot Learning, 2026.
+
+Rigter, M., Lacerda, B., and Hawes, N. Rambo-rl: Robust adversarial model-based offline reinforcement learning. Advances in neural information processing systems, 35:16082–16097, 2022.
+
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and Klimov, O. Proximal policy optimization algorithms. arXiv preprint arXiv:1707.06347, 2017.
+
+Sheng, Y., Ren, H., Zhang, Z., Wang, H., Xu, R., Sun, Y., Tang, N., Wu, Z., Yuan, L., Lin, H., and Yu, Y. Prioritized rollouts for efficient world model-based vision-language-action policy optimization, 2026.
+
+Sun, Y., Zhang, J., Jia, C., Lin, H., Ye, J., and Yu, Y. Model-bellman inconsistency for model-based offline reinforcement learning. In International Conference on Machine Learning, pp. 33177–33194. PMLR, 2023.
+
+Sun, Y., Zhang, Z., Yu, Y., and Bacon, P.-L. Planning with unified multimodal models. arXiv preprint arXiv:2509.23014, 2025.
+
+Sutton, R. S. and Barto, A. G. Reinforcement Learning: An Introduction. MIT Press, second edition, 2018. ISBN 9780262039246.
+
+Tang, N., Zhang, H.-T., Pang, J.-C., Wang, H.-N., Ren, H.-X., Sheng, Y.-F., Ye, J.-Y., Xu, T., Luo, F.-M., Lin, H.-X., et al. Efficient vla reinforcement learning via subchunk rollouts in latent world models. arXiv preprint arXiv:2611.27645, 2026.
+
+Tseng, W.-C., Hussein, G., Dong, Y., Ren, A. Z., Shi, L. X., Wang, X., Levine, S., Li, Z., Gu, J., Shkurti, F., et al. Sc3-eval: Evaluating robot foundation models via self-consistent video generation. arXiv preprint arXiv:2606.18610, 2026.
+
+Wang, A., Ai, B., Wen, B., Mao, C., Xie, C., Chen, D., Yu, F., Zhao, H., Yang, J., Zeng, J., Wang, J., Zhang, J., Zhou, J., Wang, J., Chen, J., Zhu, K., Zhao, K., Yan, K., Huang, L., Meng, X., Zhang, N., Li, P., Wu, P., Chu, R., Feng, R., Zhang, S., Sun, S., Fang, T., Wang, T., Gui, T., Weng, T., Shen, T., Lin, W., Wang, W., Wang, W., Zhou, W., Wang, W., Shen, W., Yu, W., Shi, X., Huang, X., Xu, X., Kou, Y., Lv, Y., Li, Y., Liu, Y., Wang, Y., Zhang, Y., Huang, Y., Li, Y., Wu, Y., Liu, Y., Pan, Y., Zheng, Y., Hong, Y., Shi, Y., Feng, Y., Jiang, Z., Han, Z., Wu, Z., and Liu, Z. Wan: Open and advanced large-scale video generative models. CoRR, abs/2503.20314, 2025.
+
+Wang, Z., Bovik, A. C., Sheikh, H. R., and Simoncelli, E. P. Image quality assessment: from error visibility to structural similarity. IEEE transactions on image processing, 13(4):600–612, 2004.
+
+Wu, K., Hou, C., Liu, J., Che, Z., Ju, X., Yang, Z., Li, M., Zhao, Y., Xu, Z., Yang, G., et al. Robomind: Benchmark on multi-embodiment intelligence normative data for robot manipulation. arXiv preprint arXiv:2412.13877, 2024.
+
+Xu, T., Li, Z., and Yu, Y. Error bounds of imitating policies and environments. In Advances in Neural Information Processing Systems 33, 2020.
+
+Yakefu, A., Xie, B., Xu, C., Zhang, E., Zhou, E., Jia, F., Yang, H., Fan, H., Zhang, H., Peng, H., et al. Robochallenge: Large-scale real-robot evaluation of embodied policies. arXiv preprint arXiv:2510.17950, 2025.
+
+Yang, S., Du, Y., Ghasemipour, K., Tompson, J., Kaelbling, L., Schuurmans, D., and Abbeel, P. Learning interactive real-world simulators. arXiv preprint arXiv:2310.06114, 2023.
+
+Ye, S., Ge, Y., Zheng, K., Gao, S., Yu, S., Kurian, G., Indupuru, S., Tan, Y. L., Zhu, C., Xiang, J., Malik, A., Lee, K., Liang, W., Ranawaka, N., Gu, J., Xu, Y., Wang, G., Hu, F., Narayan, A., Bjorck, J., Wang, J., Kim, G., Niu, D., Zheng, R., Xie, Y., Wu, J., Wang, Q., Julian, R., Xu, D., Du, Y., Chebotar, Y., Reed, S., Kautz, J., Zhu, Y., Fan, L. J., and Jang, J. World action models are zero-shot policies. arXiv preprint arXiv:2602.15922, 2026.
+
+Yu, C., Wang, Y., Guo, Z., Lin, H., Xu, S., Zang, H., Zhang, Q., Wu, Y., Zhu, C., Hu, J., et al. Rlinf: Flexible and efficient large-scale reinforcement learning via macro-to-micro flow transformation. In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI 26), pp. 829–846, 2026a.
+
+Yu, T., Thomas, G., Yu, L., Ermon, S., Zou, J. Y., Levine, S., Finn, C., and Ma, T. Mopo: Model-based offline policy optimization. Advances in neural information processing systems, 33:14129–14142, 2020.
+
+Yu, T., Kumar, A., Rafailov, R., Rajeswaran, A., Levine, S., and Finn, C. Combo: Conservative offline model-based policy optimization. Advances in neural information processing systems, 34: 28954–28967, 2021.
+
+Yu, Y., Zhang, S., Sheng, Y., Ren, H., and Lin, H. How should world models be evaluated for embodied decision-making? a decision-making-centric position. arXiv preprint arXiv:2606.15032, pp. 2679–2713, 2026b.
+
+Yue, H., Huang, S., Liao, Y., Chen, S., Zhou, P., Chen, L., Yao, M., and Ren, G. Ewmbench: Evaluating scene, motion, and semantic quality in embodied world models. arXiv preprint arXiv:2505.09694, 2025.
+
+Zhang, J., Chen, X., Chen, A., Liu, D., Li, D., Zhou, G., Yin, H., Yuan, H., Li, H., Li, J., et al. Qwenrobotworld technical report: Unifying embodied world modeling through language-conditioned video generation. arXiv preprint arXiv:2606.17030, 2026a.
+
+Zhang, R., Isola, P., Efros, A. A., Shechtman, E., and Wang, O. The unreasonable effectiveness of deep features as a perceptual metric. In 2018 IEEE/CVF conference on computer vision and pattern recognition, pp. 586–595. IEEE, 2018.
+
+Zhang, Z., Chen, R., Ye, J., Sun, Y., Wang, P., Pang, J., Li, K., Liu, T., Lin, H., Yu, Y., et al. Whale: Towards generalizable and scalable world models for embodied decision-making. arXiv preprint arXiv:2411.05619, 2024.
+
+Zhang, Z., Ren, H., Sun, Y., Sheng, Y., Wang, H., Lin, H., Wu, Z., Bacon, P.-L., and Yu, Y. Towards practical world model-based reinforcement learning for vision-language-action models. arXiv preprint arXiv:2603.20607, 2026b.
+
+Zheng, L., Yin, L., Xie, Z., Sun, C., Huang, J., Yu, C. H., Cao, S., Kozyrakis, C., Stoica, I., Gonzalez, J. E., Barrett, C., and Sheng, Y. SGLang: Efficient execution of structured language model programs. In Advances in Neural Information Processing Systems, volume 37, 2024.
+
+Zhou, S., Du, Y., Chen, J., Li, Y., Yeung, D.-Y., and Gan, C. Robodreamer: Learning compositional world models for robot imagination. arXiv preprint arXiv:2404.12377, 2024.
+
+Zhu, C., Yu, R., Feng, S., Burchfiel, B., Shah, P., and Gupta, A. Unified world models: Coupling video and action diffusion for pretraining on large robotic datasets. arXiv preprint arXiv:2504.02792, 2025a.
+
+Zhu, F., Wu, H., Guo, S., Liu, Y., Cheang, C., and Kong, T. Irasim: A fine-grained world model for robot manipulation. In 2025 IEEE/CVF International Conference on Computer Vision (ICCV), pp. 9834–9844. IEEE, 2025b.
+
+Zhu, F., Yan, Z., Hong, Z., Shou, Q., Ma, X., and Guo, S. Wmpo: World model-based policy optimization for vision-language-action models. In International Conference on Learning Representations, volume 2026, pp. 62486–62502, 2026.
+
+Zhu, Z., Xie, C., Lv, X., and slime Contributors. slime: An llm post-training framework for rl scaling. https://github.com/THUDM/slime, 2025c. GitHub repository. Corresponding author: Xin Lv.
+
+## A. Detailed World Model Evaluation Results
+
+This section provides a detailed breakdown of the prediction results summarized in Table 1. For each simulation benchmark and real-world platform, we report PSNR, SSIM, and LPIPS averaged over camera views, together with robot-state nRMSE. We also provide video prediction metrics for individual camera views.
+
+## A.1. World Model Prediction on RoboCasa and RoboDojo
+
+Table 6 reports results separately for RoboCasa and RoboDojo. Table 7 further breaks down the video prediction metrics by camera view.
+
+Table 6. World model prediction on each simulation benchmark.
+
+<table><tr><td>Benchmark</td><td>Model</td><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td><td>nRMSE↓</td></tr><tr><td rowspan="3">RoboCasa</td><td>Cosmos3-Edge</td><td>22.79</td><td>0.8151</td><td>0.1017</td><td>0.0750</td></tr><tr><td>GigaWorld-1 Pro</td><td>20.13</td><td>0.7696</td><td>0.1643</td><td>0.2341</td></tr><tr><td>Saros (Ours)</td><td>24.66</td><td>0.8417</td><td>0.0860</td><td>0.0628</td></tr><tr><td rowspan="3">RoboDojo</td><td>Cosmos3-Edge</td><td>26.66</td><td>0.8423</td><td>0.0966</td><td>0.0207</td></tr><tr><td>GigaWorld-1 Pro</td><td>24.05</td><td>0.7883</td><td>0.1789</td><td>0.1954</td></tr><tr><td>Saros (Ours)</td><td>29.33</td><td>0.8736</td><td>0.0721</td><td>0.0139</td></tr></table>
+
+Table 7. Video prediction by camera view on RoboCasa and RoboDojo.
+
+<table><tr><td rowspan="2">Benchmark</td><td rowspan="2">View</td><td colspan="3">Cosmos3-Edge</td><td colspan="3">GigaWorld-1 Pro</td><td colspan="3">Saros (Ours)</td></tr><tr><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td></tr><tr><td rowspan="3">RoboCasa</td><td>Left</td><td>23.84</td><td>0.8550</td><td>0.0622</td><td>21.46</td><td>0.8267</td><td>0.0940</td><td>25.72</td><td>0.8771</td><td>0.0536</td></tr><tr><td>Right</td><td>23.86</td><td>0.8562</td><td>0.0625</td><td>21.51</td><td>0.8251</td><td>0.0973</td><td>25.77</td><td>0.8785</td><td>0.0529</td></tr><tr><td>Wrist</td><td>20.67</td><td>0.7342</td><td>0.1804</td><td>17.43</td><td>0.6569</td><td>0.3015</td><td>22.48</td><td>0.7695</td><td>0.1515</td></tr><tr><td rowspan="3">RoboDojo</td><td>High</td><td>27.48</td><td>0.9109</td><td>0.0386</td><td>26.21</td><td>0.9025</td><td>0.0578</td><td>30.65</td><td>0.9383</td><td>0.0239</td></tr><tr><td>Left wrist</td><td>25.63</td><td>0.7943</td><td>0.1341</td><td>22.09</td><td>0.7151</td><td>0.2543</td><td>27.96</td><td>0.8301</td><td>0.1017</td></tr><tr><td>Right wrist</td><td>26.88</td><td>0.8215</td><td>0.1171</td><td>23.85</td><td>0.7472</td><td>0.2245</td><td>29.37</td><td>0.8522</td><td>0.0907</td></tr></table>
+
+## A.2. World Model Prediction on Real-World Tasks
+
+Table 8 reports results separately for ALOHA, BAJIE, and Unitree G1-D. The corresponding video prediction metrics for individual camera views are provided in Table 9.
+
+Table 8. World model prediction on each real-world platform.
+
+<table><tr><td>Platform</td><td>Model</td><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td><td>nRMSE↓</td></tr><tr><td rowspan="3">ALOHA</td><td>Cosmos3-Edge</td><td>29.13</td><td>0.8598</td><td>0.1149</td><td>0.0583</td></tr><tr><td>GigaWorld-1 Pro</td><td>27.70</td><td>0.8392</td><td>0.1612</td><td>0.3104</td></tr><tr><td>Saros (Ours)</td><td>31.23</td><td>0.8840</td><td>0.0850</td><td>0.0230</td></tr><tr><td rowspan="3">BAJIE</td><td>Cosmos3-Edge</td><td>21.80</td><td>0.7295</td><td>0.1863</td><td>0.1409</td></tr><tr><td>GigaWorld-1 Pro</td><td>19.49</td><td>0.6642</td><td>0.2797</td><td>0.3291</td></tr><tr><td>Saros (Ours)</td><td>23.10</td><td>0.7569</td><td>0.1591</td><td>0.1189</td></tr><tr><td rowspan="3">Unitree G1-D</td><td>Cosmos3-Edge</td><td>21.26</td><td>0.7510</td><td>0.1608</td><td>0.4110</td></tr><tr><td>GigaWorld-1 Pro</td><td>19.58</td><td>0.7148</td><td>0.2134</td><td>0.4853</td></tr><tr><td>Saros (Ours)</td><td>22.89</td><td>0.7833</td><td>0.1283</td><td>0.3149</td></tr></table>
+
+![](images/8e8e055d0c12e9837d05df211d061c0953638cc2b49a620b6d951d79b53ea8d3.jpg)
+
+Table 9. Video prediction by camera view on real-world platforms.
+
+<table><tr><td rowspan="2">Platform</td><td rowspan="2">View</td><td colspan="3">Cosmos3-Edge</td><td colspan="3">GigaWorld-1 Pro</td><td colspan="3">Saros (Ours)</td></tr><tr><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td><td>PSNR↑</td><td>SSIM↑</td><td>LPIPS↓</td></tr><tr><td rowspan="3">ALOHA</td><td>Head</td><td>29.34</td><td>0.8846</td><td>0.0789</td><td>28.87</td><td>0.8790</td><td>0.0828</td><td>31.41</td><td>0.9099</td><td>0.0555</td></tr><tr><td>Left wrist</td><td>30.92</td><td>0.8548</td><td>0.1217</td><td>29.37</td><td>0.8348</td><td>0.1662</td><td>32.94</td><td>0.8766</td><td>0.0924</td></tr><tr><td>Right wrist</td><td>27.13</td><td>0.8399</td><td>0.1441</td><td>24.86</td><td>0.8040</td><td>0.2345</td><td>29.35</td><td>0.8655</td><td>0.1072</td></tr><tr><td rowspan="2">BAJIE</td><td>Head</td><td>22.45</td><td>0.7450</td><td>0.1401</td><td>19.68</td><td>0.6568</td><td>0.2470</td><td>23.59</td><td>0.7686</td><td>0.1232</td></tr><tr><td>Right wrist</td><td>21.16</td><td>0.7141</td><td>0.2325</td><td>19.30</td><td>0.6716</td><td>0.3123</td><td>22.60</td><td>0.7452</td><td>0.1950</td></tr><tr><td rowspan="4">Unitree G1-D</td><td>Head (left)</td><td>20.48</td><td>0.7508</td><td>0.1251</td><td>18.67</td><td>0.7079</td><td>0.1778</td><td>22.15</td><td>0.7869</td><td>0.0979</td></tr><tr><td>Head (right)</td><td>20.42</td><td>0.7501</td><td>0.1256</td><td>18.62</td><td>0.7066</td><td>0.1782</td><td>22.10</td><td>0.7858</td><td>0.0989</td></tr><tr><td>Left wrist</td><td>21.74</td><td>0.7421</td><td>0.2020</td><td>19.82</td><td>0.7049</td><td>0.2632</td><td>23.23</td><td>0.7701</td><td>0.1669</td></tr><tr><td>Right wrist</td><td>22.41</td><td>0.7609</td><td>0.1907</td><td>21.20</td><td>0.7399</td><td>0.2345</td><td>24.09</td><td>0.7904</td><td>0.1496</td></tr></table>
+
+## B. Real-World Tasks
+
+We present selected demonstrations covering 24 of the 200 real-world manipulation tasks, with eight tasks each for Unitree G1-D (Fig. 8), ALOHA (Fig. 9), and BAJIE (Fig. 10). Each sequence consists of four frames arranged in chronological order from left to right.
+
+(a) Match mugs to plates  
+![](images/dbb13f73c7dc558ecdbe8c8d62f5b515b2021b8f055c7f679511d1d5d6c745f2.jpg)
+
+![](images/c807f1a554b107b293b3bf75e9c62c34c6e49076931308cf2c8a1e759af0b64f.jpg)
+
+![](images/6bc73a758d40019519ec31f4badf7aaf91cb53a1de71e31cb2dff25d7ed9bc76.jpg)  
+(c) Collect toys
+
+![](images/dd5bfffae8157b0a7ce669814c3533df1ff07eb0d7d6cdf16c2e2d55d54549be.jpg)
+
+(b) Discard the paper  
+![](images/8f27efb6bfc63b2030f763769113488c7b8408f21986bc5a98662738e265ee12.jpg)
+
+![](images/e42ceab4fe7383bac4e05d6e3fb3f9e1eceaa63f5458d56546a420a2e4ec03e2.jpg)
+
+![](images/8bdb8973440a97be3d8b9ea244ee0e2dfc10f84db1284e3632cdf34237a39290.jpg)  
+(d) Put away markers
+
+![](images/debd954dcb9428255e4708925eb319b3d0c0eb677abf656498b713550944a303.jpg)
+
+![](images/176dd8ddddd14857284778bfd9ff92943789fb1e07b152100ffc6abef53a3251.jpg)
+
+![](images/c6a5c15c9258838588cd69e76be4042c846d4988ecc28643f09a74d02c80bec4.jpg)
+
+![](images/9203704d092ccbfe79bc7d69a03f63b603dc44fef44596a95a8d478485e5fa07.jpg)  
+(e) Stack bowls  
+(f) Stand a bottle upright
+
+![](images/eb7014a27ac7d9fcda4798de9cad780cc70b9108e80260942289426c2f39401c.jpg)
+
+![](images/95a861b2b146d7e41eefc801d7bb27fb94163e9ead9165053a7c71d82d4955da.jpg)  
+(g) Lift a mug
+
+![](images/3c94dec9c72132e5ef6e6dea24ce55262ce05d91e6cad45538b7438baebff574.jpg)  
+(h) Grasp a block
+
+![](images/1b26453a73fcf2994c930b67edbcb1eebd26f0cd33ef3d76878a797eb7cec0d8.jpg)
+
+![](images/2ef8b7937ad23180c725de61a981ff2e08da264e5222d17b5cd0e303a5551acb.jpg)
+
+![](images/656a142a53f69fe6204a1d7981bded295f9aa0db0a9df6bea1a7e4d8e289835d.jpg)  
+Figure 8. Real-world demonstrations on Unitree G1-D.
+
+![](images/194f3492f1d39f8646c7d647b8f2f2720fca0a577e7401e343209362470cc24b.jpg)
+
+(a) Stack blocks
+
+![](images/c12ab7e2aa18e0fe38028f6a5159a08a87bdf95f879db5745068a774c80db4b6.jpg)
+
+![](images/a871dc805f4f483f8987d841ccc7e31e6aeddeed719a9b657ddd8ffa24f5bcc7.jpg)
+
+![](images/de7f7a9b9df03339cf1a711f527ca8364ee008ca546f0209be4591d23e76d0c5.jpg)
+
+![](images/9cc0f8515695eb8cbfcc85f6a46da6dd462058f95b6ae8d812895090de17cc60.jpg)  
+(b) Complete the word
+
+![](images/349d85cc4edddb5c468689f2ec92a5d0518812bacc6f1a612a6666ec30832a40.jpg)
+
+![](images/1c597ce04848231cfac1b8d72e6d7a1020c96577219239a30efba90f4fce1b3e.jpg)  
+(c) Hang mugs
+
+![](images/d3f29d575e37f6d0cc67afbcd9d21f68fe700ba0290f54ddac610767c95238eb.jpg)  
+(d) Plug in an adapter
+
+![](images/8a27fbaf62125765d63b076fd9a49c228e3bac76efb0a8cac81c765c84e8c8c5.jpg)
+
+![](images/f211ba72fcc263649be7c2ada658f8ae68c72d263bedce659591d8c6fc43ee18.jpg)
+
+![](images/d3dfc81e3decf25568395e8b871d27465b7d6a6d10a87fd10ded49fbd61f8f32.jpg)
+
+![](images/92687f6c37c2f02cfcf5fad9fa5b189b0e07c80269e511b51cfaa4fec839e323.jpg)
+
+![](images/26c2b814b9069d82adee4bdbf3ed85fedd08829359a1d5a67c37951eb56fcd2b.jpg)
+
+![](images/33e19eaa9b3f69db286f355a3e12cc29baf1295221fde3e7920bbdcf45daaf25.jpg)
+
+![](images/2971d991aed636ca97083f6cbee377ccc9725ecc86ebf7f59c8d8a7df3a7140b.jpg)
+
+![](images/0e8a5515804ec91c5d46f36d334f951e514f99761e5fd1ebc14edd2fb627606e.jpg)
+
+![](images/cca94e3ea2ce4249b97575cc4ea899818554c07baa0bc8ffccf1a10c2a618591.jpg)  
+(e) Sort vegetables  
+(f) Move the basket
+
+![](images/26c4aae6791d226bddace2206edff24b46a1ee00399ecb2f69f9aa987e3eb195.jpg)
+
+![](images/ef4f37c06bbebb434148d64632142d22c527277f41aec09468f7e31f40699b6a.jpg)
+
+![](images/e6c0b85215f05fa5148597ffacc6dcc1b7eb651126482ffaba1fda19784a62eb.jpg)
+
+![](images/799ea773d3a3303d89b326a3c29cb97232bdf0bb676d7a58d744861f3adee984.jpg)
+
+![](images/3332af3b87fc2fcf1b561c56a568eabeafdeb1a8c87308561522f4a1cd313f53.jpg)  
+(g) Fold a towel
+
+![](images/a2cc8aa3e3adc7029b0cc3074ad1649539c3212e8461bde7e8d90fbd679893f8.jpg)
+
+![](images/4f5c6e2db8036211788b976ed713f6a851a98c2af80be80928f0cee0528962f1.jpg)
+
+![](images/ffbaafd85a1f012fd239c8e4daa6492382d267a0e1dfab231a7e1581424eccef.jpg)
+
+![](images/908f7e163ab4a6ac28a587946c8fc561a81cec9646a7b9e910bb883e3ed5d49f.jpg)
+
+![](images/4dc83f62e6fbbbb8fdb55b002e5b02427d721c70e309845d1c1454c3aa6f5343.jpg)
+
+![](images/00b2c23f861946cb732722f6bc1ecbe0af952dcf5d89c193134786d18722778c.jpg)
+
+![](images/b91abfaa289d3407304e016ec0472d0210702fafdf1883e077eea05b87312cfa.jpg)  
+(h) Pass a bottle  
+Figure 9. Real-world demonstrations on ALOHA.
+
+![](images/2ca621ea8c32c1ffa065a00fd3a97c84fbf972b98b082c1318c7d087ff20c19f.jpg)
+
+![](images/5fb9cc58c7176aab2dc5a160f43b9c14d3e7ab4cd3dabc27d9f1e7bdb1a6930f.jpg)
+
+![](images/542445cf82e2d7debe99beffded647c553458de57811a4023be594cd83e5d380.jpg)
+
+![](images/047c28e4d5eeae5c423f2845aec40b7d3c6318e6fb9579007e31840cc552d079.jpg)  
+(a) Sort plush toys
+
+![](images/e106bcf0706fe9d43af7fef9da2431f4d2e58c8ff17c802ba699f64848060593.jpg)
+
+![](images/039af8e6c9282448f45705921fe0a7d5346d99b1aa1c8fb58c1d71ad43d40b35.jpg)
+
+![](images/f5ff4667d5e4a28f0dd822fa41777fb30316161febc8d19fc4a1234b0ced7f47.jpg)  
+(b) Sort objects
+
+![](images/c9b9144b1221cb021803f5a19b53e38e654cce038963edc659ff4bba063eaff8.jpg)  
+(c) Collect clothes
+
+![](images/480f812b715fd847b1778a33604fdf4f78e1ef5ea3ceda8a7337f6d6814b5c36.jpg)
+
+![](images/9eab478e12346eb32e4f0274abb0387b5ae2c09a20551b643e1835411e729e8f.jpg)
+
+![](images/75d57d1973b3fd641dc225293a8dcf441ac3d280195661a8c96ddd5f3652ba3f.jpg)
+
+![](images/1f53ac0708264bb2ce8948a376a40836c14f4e7636d810f9b5bdaac69042360d.jpg)  
+(d) Retrieve a toy
+
+![](images/f0c2801c9c304a89b125f39a709f894de27ce51f4307f4869d83649afe6557c4.jpg)
+
+![](images/b0ab1fa8bffffac37d7b40c90988fa0a0d5b8529a0e925fb17126c0eb3ee5edd.jpg)
+
+![](images/17f1692e22ab85bd2062fff53aaa44dd01b6a7cc24f868ad5b60b9a89e42ec97.jpg)  
+(e) Box the toys
+
+![](images/83cf69f178f1101a2a8ea8dc32bbd2082541af07afeaa3bc0374e6b5036a0330.jpg)
+
+![](images/afc2a4aa50cbbf34f902c1e94ac42af1c057ddb5bda1e62cd5ea72b8bde75c4a.jpg)
+
+![](images/3009dca0e7750dd150b3030a422798eab43f9442ec1e2af286c353935dc8474e.jpg)
+
+![](images/b328f96d49463b4d02bbe60f7a291186728a34c296fac6c14e069778e4a6858f.jpg)  
+(f) Discard a wrapper
+
+![](images/c5289b0d57d43159e2edd29817010f7e01c8b58026eaa0d2748b09e0b4efb526.jpg)
+
+![](images/4f0a834e11b6ca79a6058dc2a741628392c18034e933d86585faae6dc359a10f.jpg)
+
+![](images/f6014408f3a2b93578f142c4759c304f2f788712153a2ac26c620d1bdf20896b.jpg)
+
+![](images/70f926b46310e2cdc639c47f5949c075c65df347d7b7511b575559a4b0d1f74a.jpg)
+
+![](images/50ed63b77577170742c414ab9cb3bf0c6ec72f99d8abe25eb514a4305018775a.jpg)
+
+![](images/23856508b8d13bb761fda9125ad4de8e47151dd86ae0647ec7fa2fb0e537e2e4.jpg)
+
+![](images/c56a6539c40691a4ab042d9629b36af8b65ad593aba0d7bf509cef78690e6905.jpg)  
+(g) Deliver a drink
+
+![](images/8146545f79a35c8facb2d501e3b2071f58514e5d5c7abdd477ea653fe7924156.jpg)  
+(h) Hand over a drink
+
+![](images/cfd40ba6438a1023c5d344daa19e30c21a8ec23d081092ea69c7116cb7144207.jpg)
+
+![](images/4463c3b99465899ca5ca005e5b9dd797d7158b550984911d0ab80bbcc03ea9e7.jpg)
+
+![](images/35e22d4c7550f25ecccfeb07138f07236dcc0599286c47855f88417125645c47.jpg)
+
+![](images/0d7662a8848de4745a4e979c2128e285b0002686bf7a5d3c67ff1f1ebcf191fb.jpg)  
+Figure 10. Real-world demonstrations on BAJIE.
+
+![](images/5f14f04738eb3883f82a78dd3f7bc0a25e5b50524944c63071749f4fd6758d6a.jpg)
+
+![](images/04cf0c7b362642af641147159432abfcb231052218b93839807f5afeb3b9d5eb.jpg)
+
+![](images/eb72f401d1b97d4a1cd12e222251e3050fa510280bbddc655560bcd2b9161228.jpg)
+
+![](images/6f1338d2ee385a2da4d07445bbf595a675f369e4f62c5d212dfc276d66972c43.jpg)
+
+![](images/159d33677e126c0218ec7e19daee5246e6ba7fbd62302a052da150a6834de01a.jpg)

@@ -1,0 +1,298 @@
+![](images/ab9329cb559b6c59bc22ff82b896fa68f071c71c811bcaac95ffd53eea8bcefb.jpg)
+
+# PP@O: Whole-Body Trajectory Optimization with a Tracking-Policy Prior for Humanoid–Object Interaction
+
+Wenxuan Ma<sup>1,2,3,∗</sup> Jens Beißwenger<sup>1,3,∗</sup> Anna Manasyan<sup>2,3,4</sup> Georg Martius<sup>2,3,4</sup> Wieland Brendel<sup>1,2,3</sup>
+
+<sup>1</sup>ELLIS Institute Tübingen <sup>2</sup>Max Planck Institute for Intelligent Systems <sup>3</sup>Tübingen AI Center <sup>4</sup>University of Tübingen <sup>∗</sup>Equal contribution
+
+a Human data kinematic retargeting
+
+hands miss or penetrate the objects; falls when replayed
+
+b Search without and with a tracking-policy prior
+
+wide search on every joint; balance must be searched too
+
+c Physically feasible trajectories from our pipeline
+
+![](images/ee7df2edfa8a68442c129cfb19d4f3359ca06c0712fd37f1904103a4cfecac1c.jpg)  
+Figure 1: A tracking-policy prior turns human demonstrations into physically feasible humanoid loco-manipulation. (a) Kinematic retargeting of human motion to a humanoid preserves the overall motion but not the physics: hands miss or penetrate the objects (red), and the robot falls when the motion is replayed. (b) Whole-body trajectory optimization (TO) must search widely over every joint to find balance and contact together. PPATO instead searches over residuals δ around a tracking policy. The policy keeps the robot balanced, so the search can focus on refining contact, with the greatest exploration effort at the arms. (c) Our method turns kinematic references into physically feasible trajectories across a wide range of object interactions.
+
+## Abstract
+
+Physics-based retargeting of human motions provides dynamically feasible trajectories as high quality training data for general robot control, but retargeting whole-body motions that involve human-object interaction is difficult. Trajectory optimization, the main approach to this problem, has so far worked mostly on hand-only manipulation clips or full-body motions without objects. We present Policy-Prior Anchored Trajectory Optimization (PPATO), which extends this success to whole-body manipulation by introducing a general locomotion-tracking policy into the optimization loop. This surprisingly simple addition provides a strong prior for whole-body optimization that shrinks the effective search space. It allows the solver to concentrate more on handling the objects rather than keeping balance and refining body posture. With PPATO, the retargeted motions achieve an 87.2% success rate on OMOMO and halves the object tracking error of the strongest baseline. It is also 1.4× faster because it needs only half as many samples per iteration. Using these higher-quality retargeted motions, we train a multi-clip box-carrying policy that achieves an 89.1% success rate in simulation. Together, these results establish PPATO as a scalable source of physically consistent wholebody interaction data, a key step towards general-purpose humanoid loco-manipulation policies.
+
+## 1 Introduction
+
+Human demonstrations are a natural source of training data for humanoid loco-manipulation, but the recorded trojectory must be retargeted before a robot can use them. Kinematic retargeting (Yang et al., 2026) maps them to a robot, but the result cannot be executed as it is: hands pass through objects, and nothing specifies the contact forces that would lift them. Physics-based retargeting repairs such motions with trajectory optimization in simulation (Pan et al., 2025; Dhédin et al., 2026; Liu et al., 2026). How hard this optimization is depends on what the motion asks of the robot. When the whole body interacts with an object, the optimizer has two jobs at once. It must make the robot handle the object, while keeping it balanced at all time. With the whole-body joints in the search space, it takes a huge effort to find a viable configuration that satisfies both.
+
+Balance, however, is something learned policies have only recently learned to handle well (Luo et al., 2026; Liao et al., 2026a). These general locomotion-tracking policies follow diverse human motions in closed loop, although they know nothing about objects. Recent work plans around pretrained policies to reach task goals at test time (Zhang et al., 2026; Seo et al., 2026). We bring this idea to retargeting and make trajectory optimization more successful and efficient. The key motivation for our method is that the locomotiontracking policy outputs well-balanced postures that provide a strong prior in the huge search space. Exploration around it shrinks the effective searching complexity. Specifically, PPATO runs a pretrained tracking policy inside every simulated rollout and optimizes only offsets to its joint targets. The policy prior keeps the robot upright and moving along the reference, so the search can concentrate on arm and hand positions that solve the contact with the object. As a consequence, we increase the exploration strength for the upper-body while reduce it for the legs and waist, yielding an object-prioitized search.
+
+By combining the policy prior and the refined trajectory optimization method, PPATO outperforms existing physicsbased retargeting in terms of higher success rate, smaller object-tracking error and faster speed. On 312 box-carrying clips from OMOMO (Li et al., 2023), PPATO succeeds on 87.2%, compared with 82.7% from DynaRetarget and it is 1.4× faster under fair comparison. On 77 clips from HiPHI (Ji et al., 2026) across 40 objects, our method is 6.5% ahead in success rate, and tracks the object two times more closely. We further show that the retargeted motions are also better training data towards a general whole-body loco-manipulation policy: a single policy jointly trained on eight PPATO clips reaches 89.1% success in simulation, compared with 55.2% when trained on kinematic retargeted reference.
+
+In summary, we provide:
+
+• A tracking policy as a prior for trajectory optimization. We formulate physics-based retargeting as a search over offsets to a frozen whole-body tracking policy that runs in the loop of every rollout.
+
+• A fast and scalable data engine. PPATO turns human demonstrations into physically feasible humanoid trajectories at about seven seconds per second of motion, reusing the same prior across clips and objects.
+
+• A general control policy. We train a single policy on the resulting trajectories that tracks multiple objectinteraction motions in closed loop.
+
+## 2 Related Work
+
+Kinematic and physics-based motion retargeting. Kinematic methods such as OmniRetarget (Yang et al., 2026) preserve the contacts between robot, object and terrain, but do not model forces. Physics-based methods optimize controls in simulation. SPIDER (Pan et al., 2025) guides a sampling-based search with virtual contact constraints, DynaRetarget (Dhédin et al., 2026) extends the planning horizon step by step to the full motion, GRASP (Liu et al., 2026) recovers gradients from past rollouts, and direct dynamic retargeting (Roux et al., 2026) tracks human keypoints without an intermediate kinematic solution. In all of these, the optimizer itself has to keep a humanoid balanced. EMBODY (Taouil et al., 2026) reduces this burden by optimizing floating hands before the whole body. PPATO instead leaves balance to a pretrained policy.
+
+Sampling-based planning guided by pretrained policies. Several methods plan around a pretrained policy at run time. Residual-MPPI (Wang et al., 2025) adapts a policy to new objectives, and RGB (Seo et al., 2026) samples joint targets around the output of a walking policy. ProxPI (Im et al., 2026) shows that re-centering the search on the policy at every update discards earlier corrections, which hurts when the policy is out of distribution. PPATO avoids this by carrying its offsets over from one plan to the next. Closest to our work is Sumo (Zhang et al., 2026), which also simulates the policy inside every rollout and shows that this stabilizes the robot and shrinks the search space. These methods solve online control tasks, and Sumo searches over high-level policy commands. PPATO refines human demonstrations offline and searches over offsets to individual joint targets.
+
+Learning residual policies on top of whole-body motion trackers. ResMimic (Zhao et al., 2025) and Art2Sim (Ye et al., 2026) train residual policies on top of a pretrained tracker to add object interaction, and Perceptive SONIC (Zhuang et al., 2026) does the same for terrain on top of SONIC (Luo et al., 2026). These residuals are learned with reinforcement learning and are cheap to evaluate once trained. PPATO searches for the residual of each clip separately. This costs compute for every clip, but needs no training on the object.
+
+## 3 Problem Formulation
+
+From human motion to physically feasible robot trajectories. Given a motion-capture recording of a person as input, the kinematic retargeting (Yang et al., 2026) maps such a recording to a humanoid robot. It returns a kinematic reference $\mathbf { \pmb { g } } _ { 0 : T }$ with each frame $\mathbf { \nabla } _ { \mathbf { \boldsymbol { g } } _ { t } }$ specifies the robot joint positions and object pose.
+
+Physics-based refinement turns the kinematic reference into a trajectory that the robot can successfully execute in simulation. Let $\mathbf { \Delta } _ { \mathbf { \mathcal { X } } _ { t } }$ be the simulator state, i.e., the generalized positions and velocities of robot and object, and let the control $\pmb { u } _ { t } \in \mathbb { R } ^ { n _ { u } }$ be the position targets of the joint-level PD controllers. With the simulator step $\pmb { x } _ { t + 1 } = f ( \pmb { x } _ { t } , \pmb { u } _ { t } )$ refinement is the trajectory optimization problem
+
+$$
+\min _ {\boldsymbol {u} _ {0: T - 1}} \sum_ {t = 1} ^ {T} \ell (\boldsymbol {x} _ {t}, \boldsymbol {g} _ {t}) \quad \text { s.t. } \quad \boldsymbol {x} _ {t + 1} = f (\boldsymbol {x} _ {t}, \boldsymbol {u} _ {t}),\tag{1}
+$$
+
+started from the first frame of the reference, where ℓ penalizes the deviation of the simulated robot and object from the reference. Recent methods solve it by sampling-based search algorithm (Pan et al., 2025; Dhédin et al., 2026), but they face challenges when cost functions include objects.
+
+The challenges for optimizing the whole-body objective with manipulation. For a humanoid that handles an object, the cost has to cover the whole body and the object at once,
+
+$$
+\ell = \ell_ {\mathrm{body}} + \ell_ {\mathrm{obj}} + \ell_ {\mathrm{int}},\tag{2}
+$$
+
+where $\ell _ { \mathrm { b o d y } }$ keeps the robot on the reference body motion, $\ell _ { \mathrm { o b j } }$ keeps the object on its reference pose, and $\ell _ { \mathrm { i n t } }$ shapes the interaction between the hands and the object. Two properties make it hard to minimize by sampling.
+
+• The search space is huge. All joints are optimized together, 29 actuators on the G1 with rigid hands and 41 with Inspire hands, and every knot of the plan holds one target for each of them. A sampler makes slow progress in a space of this size.
+
+• Effort goes into not falling and overlooks manipulation. A humanoid is easy to tip over. A plan that is slightly off at the legs or the waist ends on the floor, and such a rollout says nothing useful about the grasp. The optimizer therefore has to secure balance first, and many of its samples and cost terms serve that, before it can attend to the object.
+
+## 4 Method
+
+PPATO makes a simple modification on the sampling-based method. It adds a pretrained whole-body tracking policy that keeps the robot on the reference body motion (Section 4.1), so that the optimizer only has to find residual corrections to the commands of the policy, with a sampling distribution and a cost that are centered on the object (Section 4.2). A receding horizon extends the search to clips of any length (Section 4.3), and the refined motions finally serve as references for training a single loco-manipulation policy (Section 4.4).
+
+## 4.1 Whole-body tracking policy as a prior
+
+With recent progress in the field, a whole-body tracking policy is easy to train and robust to deploy. The policy π is trained once, with reinforcement learning on robot motion without objects. At every control step it maps an observation $\mathbf { } _ { o _ { t } }$ (a short history of joint positions and velocities, base angular velocity, gravity direction and previous actions) and the upcoming frames of the reference to joint position targets, and it tracks body motions outside its training set.
+
+Our key insight is that such a policy addresses both difficulties mentioned above, when it is used to provide a strong prior for the sampling-based method. Firstly, the search space effectively shrinks, because the commands of the policy already realize the body motion: the sampler no longer explores how to move the whole body, only how to correct it, and the corrections are substantial at the arms and hands alone, where contact with the object is decided (Section 4.2). Secondly, balance no longer has to be discovered. A rollout that stays near the commands of the policy stays upright, and the policy reacts when the object or a correction disturbs the robot, so every sample is informative about the object, and balance is maintained by feedback instead of by cost weights and leg samples.
+
+Concretely, we keep the policy frozen and add a residual to its output,
+
+$$
+\boldsymbol {u} _ {t} = \operatorname{clamp} \left(\pi (\boldsymbol {o} _ {t}, \boldsymbol {g} _ {t}) + \boldsymbol {\delta} _ {t}\right)\tag{3}
+$$
+
+The search over the residual space around the policy prior is generally a much easier problem. On one hand, the origin of the search space moves from an infeasible point to a feasible one. On the other hand, the residual is asked only for what the prior lacks, which is the correct contact with the object.
+
+## 4.2 Object-prioritized residual search
+
+With the policy in the optimization loop, the task decomposes: the policy is responsible for the body, and the residual is responsible for the object. We leverage this decomposition to redirect the two resources of a sampling-based search, its samples and its cost, toward the object.
+
+![](images/8699f18e2bd0cbc9325ffcb4acaaf5f3b66c141fc9376d5863101e9c8832d4a8.jpg)  
+Figure 2: Overview of PPATO. At every replanning step, PPATO searches over a short planning horizon of the target motion g in three stages. (1) Sample residuals: it draws residual sequences over the horizon, with different standard deviation for each joint group, so that the search mainly explores the joints that manipulate the object. (2) Roll out with the policy in the loop: each sample is simulated with the frozen body tracking policy, and the residual is added to its output to give the joint targets. (3) Update the sampling distrubtion: the rollouts are sorted by cost, and µ and σ are refit to the lowest-cost samples. Bottom: Only the first step of the best plan is executed. The rest of the plan is shifted forward and warm-starts the search at the next step.
+
+Residuals are drawn from a diagonal Gaussian whose initial standard deviation $\pmb { \sigma } _ { 0 }$ and bound b are set per joint group. Without the prior, the direct search needs wide sampling at the legs and the waist, because that is where balance has to be found. With the prior we reduce their standard deviation from 0.10 to 0.03 rad. Note that we still keep a small residual so that the search corrects the slow drift of the base, whose position the policy does not observe. In the opposite direction, we widen the sampling of shoulders and elbows from 0.08 to 0.20 rad and their bound from 0.6 to 1.5 rad, so that the hands may depart from the kinematic reference as far as a firm grasp requires. This is how the search space shrinks in practice. The legs and the waist, 15 of the 29 joints of the G1 humanoid, are sampled in a narrow band around the command of the policy, and the search explores essentially the directions that move the hands.
+
+The cost follows the same logic. A sampled plan k, the knots of the residual over the planning horizon (Section 4.3), is scored on its rollout of n control steps by
+
+$$
+\begin{array}{r} J (\pmb {k}) = \frac {1}{n} \sum_ {s = 1} ^ {n} \Big [ \lambda_ {s} \big (w _ {\mathrm{o}} \ell_ {s} ^ {\mathrm{obj}} + w _ {\mathrm{r}} \ell_ {s} ^ {\mathrm{rel}} + w _ {\mathrm{b}} \ell_ {s} ^ {\mathrm{body}} \big) \\ + w _ {\mathrm{h}} \ell_ {s} ^ {\mathrm{hand}} - w _ {\mathrm{g}} \rho_ {s} ^ {\mathrm{grip}} \Big ] + R (\pmb {k}), \end{array}\tag{4}
+$$
+
+with the per-step terms and the regularizer
+
+$$
+\begin{array}{l} \ell_ {s} ^ {\mathrm{obj}} = \frac {1}{P} \sum_ {j = 1} ^ {P} \left\| \boldsymbol {y} _ {j} - \bar {\boldsymbol {y}} _ {j} \right\|, \\ \ell_ {s} ^ {\mathrm{rel}} = \frac {\sum_ {i} m _ {i} \left\| \boldsymbol {R} _ {\mathrm{o}} ^ {\top} (\boldsymbol {z} _ {i} - \boldsymbol {p} _ {\mathrm{o}}) - \bar {\boldsymbol {r}} _ {i} \right\|}{\max \big (\sum_ {i} m _ {i} , 1 \big)}, \\ \rho_ {s} ^ {\mathrm{grip}} = \sum_ {e \in \{\mathrm{L}, \mathrm{R} \}} \bar {c} _ {e}   \frac {\min (F _ {e} , \bar {F})}{\bar {F}}, \\ R (\boldsymbol {k}) = \frac {1}{H} \sum_ {h = 1} ^ {H} \Big (w _ {u} \left\| \tilde {\boldsymbol {k}} _ {h} \right\| ^ {2} + w _ {\Delta} \left\| \tilde {\boldsymbol {k}} _ {h} - \tilde {\boldsymbol {k}} _ {h - 1} \right\| ^ {2} \Big). \end{array}\tag{5}
+$$
+
+Here ${ \pmb y } _ { j }$ are $P = 6 4$ points on the surface of the object, $z _ { i }$ are points on the hands, and $( p _ { \mathrm { o } } , R _ { \mathrm { o } } )$ is the simulated pose of the object; ${ \bar { \mathbf { r } } } _ { i }$ is the reference position of hand point i in the object frame, and $m _ { i } \in \{ 0 , 1 \}$ selects the points that lie within 4 cm of the object in the reference and belong to a hand that is in contact there. $\bar { c } _ { e }$ is the contact flag of hand e in the reference and $F _ { e }$ the net contact force between that hand and the object, saturated at $\bar { F } .$ . The remaining terms $\ell _ { s } ^ { \mathrm { h a n d } }$ and $\ell _ { s } ^ { \mathrm { b o d y } }$ are the mean distances of the hand points and of eleven body points (pelvis, torso, knees, feet and elbows) to their references. The last step of the rollout is emphasized with $\lambda _ { n } = 5 $ , and $\lambda _ { s } = 1$ otherwise; $\tilde { k } _ { h }$ are the knots scaled by the initial sampling std $\pmb { \sigma } _ { 0 }$
+
+## 4.3 Receding-horizon optimization
+
+Manipulation clips last from several seconds to minutes. That means hundreds to thousands of control steps, and optimizing the residuals of a whole clip at once would bring back a search space that is too large to sample. Following SPIDER (Pan et al., 2025), we therefore optimize in a receding horizon instead of extending the horizon to the full clip. At time t the optimizer plans the residual only for the next H knots, which are 0.1 s apart and linearly interpolated to the control rate. After the optimization, it executes the first c of them, and plans again from the state that the robot has reached. Each plan is found with the cross-entropy method (Rubinstein, 1999): N knot sequences are drawn around the current mean and clamped to $\pm b ,$ all of them are rolled out in parallel from the current state with the policy in the loop (Eq. (3)), and mean and standard deviation are refit to the $N _ { e }$ rollouts of lowest cost. After I iterations, the first c knots of the best plan are executed on the actual state, again with the policy in the loop, and the best plan, shifted by c knots, becomes the initial mean of the next search.
+
+Algorithm 1 gives the full procedure. We use $N = 5 1 2$ samples, $I = 8$ iterations, $N _ { e } = 3 2$ elites, a horizon of $H =$ 10 knots $( 1 \mathrm { s } , n = 5 0$ control steps) and a commit of $c = 1$ knot (0.1 s). Every instant of a clip is thus planned $H / c =$ 10 times before it is executed, and the cost of refinement grows linearly with the length of the clip. The output is the simulated trajectory x<sub>0:T</sub> together with the residuals $\delta _ { 0 : T - 1 }$
+
+## 4.4 Learning a multi-clip loco-manipulation policy from the refined motions
+
+For every human motion clip, PPATO finds a trajectory of robot and object that is consistent with the physics of the simulator. Still, as with all the trajectory optimization method, each success is individual and does not transfer. Therefore, it is our higher-level goal that trains a single policy that performs many interactions reactively. Refined motions are the natural input to this step, and its physical feasibility provides a higher quality reference that lowers the difficulty for policy learning.
+
+We adopt the object-aware motion-tracking formulation of DynaRetarget (Dhédin et al., 2026), which builds on BeyondMimic (Liao et al., 2026b), and train one policy π<sub>LM</sub> on M refined clips jointly with PPO (Schulman et al., 2017). Each episode draws a clip and a start frame, and frames at which earlier episodes failed are drawn more often. The policy observes the proprioception of the robot, the current frame of the reference, and the pose of the object together with its error with respect to the reference, expressed in the frame of the torso; it is not told which clip it tracks. Its action $\mathbf { } \mathbf { a } _ { t }$ is a residual on the reference joint angles, $\pmb { u } _ { t } = \bar { \pmb { \theta } } _ { t } + \pmb { \alpha } \odot \pmb { a } _ { t }$ , with a fixed scale α per joint. The reward is a sum of bounded tracking terms,
+
+<div class="mineru-algorithm" style="white-space: pre-wrap; font-family:monospace;">
+Algorithm 1 PPATO
+
+Input: reference $g_{0:T}$, tracking policy $\pi$, initial state $x_0$
+
+Parameters: N samples, I iterations, $N_e$ elites, horizon H, commit length c, sampling std $\sigma_0$, bounds b
+
+Output: feasible trajectory $x_{0:T}$, residuals $\delta_{0:T-1}$
+
+1: $\mu \leftarrow 0$ ▷ residual knots over the horizon
+2: for t = 0, c, 2c, ... until the clip ends do
+3: $\sigma \leftarrow \sigma_0$, $k^{\star} \leftarrow \mu$ ▷ $k^{\star}$: best plan so far
+4: for i = 1, ..., I do
+5: Sample $k^1, \ldots, k^N \sim \mathcal{N}(\mu, \sigma^2)$, clamp to ±b
+6: $k^1 \leftarrow \mu$, $k^2 \leftarrow k^{\star}$ ▷ never lose the best
+7: $\delta^j \leftarrow$ interpolate the knots $k^j$
+8: Start all N rollouts at the current state: $\hat{x}_t^j \leftarrow x_t$
+9: for s = t, ..., t + H - 1, all j in parallel do
+10: $u_s^j \leftarrow \pi(\hat{o}_s^j, g_s) + \delta_s^j$ ▷ policy in loop
+11: $\hat{x}_{s+1}^j \leftarrow f(\hat{x}_s^j, u_s^j)$ ▷ simulate
+12: end for
+13: $J^j \leftarrow$ cost of rollout j
+14: $k^{\star} \leftarrow$ sample with the lowest cost
+15: $\mu, \sigma \leftarrow$ mean, std of the $N_e$ elites (lowest cost)
+16: $\sigma \leftarrow \max(\sigma, 0.1\sigma_0)$ ▷ keep exploring
+17: end for
+18: $x_{t+c} \leftarrow$ execute the first c knots of $k^{\star}$ from $x_t$
+19: $\mu \leftarrow k^{\star}$ shifted by c knots, last knots repeated
+20: end for
+</div>
+
+$$
+r _ {t} = \sum_ {i \in \mathcal {B} \cup \mathcal {O}} w _ {i} \exp \big (- \kappa_ {i} e _ {i, t} ^ {2} \big) + w _ {\mathrm{c}} r _ {t} ^ {\mathrm{con}} - r _ {t} ^ {\mathrm{reg}},\tag{6}
+$$
+
+where $e _ { i , t }$ is the tracking error of quantity i at step t. The robot set $\boldsymbol { B }$ contains the position and orientation of the torso, the positions, orientations and linear and angular velocities of the tracked bodies, and the joint angles; the object set O contains the position, orientation and linear and angular velocity of the object. The contact term $r _ { t } ^ { \mathrm { c o n } }$ rewards each hand for matching the contact state of the reference and discounts contact forces above 10 N, and $\boldsymbol { r } _ { t } ^ { \mathrm { r e g } }$ penalizes the action rate, joint-limit violations and self-collisions. An episode ends early when the torso or an end-effector departs from the reference by more than a threshold; there is no termination on the object. The mass and friction of the object are randomized, robot and object are pushed at random times, and the critic additionally receives the velocity of the object and the contact forces at the hands.
+
+## 5 Experiments
+
+We evaluate PPATO on box-carrying and diverse-object clips with a Unitree G1 under realistic PD-controller gains and torque limits, and ask four questions. (Q1) Does PPATO produce trajectories that track the reference object and body more closely than existing physics-based retargeting methods? (Q2) How much does the tracking-policy prior contribute, and does the result depend on the choice of prior? (Q3) How much GPU compute does PPATO require per second of motion, and how does quality change as the sample budget shrinks? (Q4) Does training on PPATO trajectories yield a better loco-manipulation policy?
+
+## 5.1 Setup
+
+Robot, simulator, and prior All experiments use a Unitree G1 humanoid with 29 actuated joints and rigid rubber hands, simulated in MuJoCo Warp (Google DeepMind and NVIDIA, 2025) with PD joint control. PPATO runs with realistic gains and the torque limits of the physical robot. This is not the default for SPIDER and GRASP, whose released settings use stiff gains $( k _ { p } = 5 0 0 )$ without torque limits and command torques the hardware cannot produce; we therefore also evaluate them with realistic gains and torque limits (Section 5.2). Gains and time steps of all methods are listed in Appendix. Unless stated otherwise (Section 5.3), PPATO uses a SuperMimic policy (Liao et al., 2026a) trained on the object-free motions of BONES-SEED (Bones Studio, 2026) as its prior, kept frozen across all clips and objects.
+
+Datasets We evaluate on two motion datasets. (1) The DynaRetarget benchmark: the 312 clips of OMOMO (Li et al., 2023) in which a person carries a large box, retargeted with OmniRetarget (Yang et al., 2026). A clip is 6 s long on average. DynaRetarget (Dhédin et al., 2026) reports results on 285 of these clips but does not say which, so we evaluate on all 312. (2) HiPHI (Ji et al., 2026): a dataset of 7,025 motions with 40 objects, including tables, chairs, boxes, step stools and trash bins, which we retarget with GMR (Araujo et al., 2026). For computational reasons we randomly sample up to two clips for each of the 40 objects, which gives $^ { 7 7 }$ clips. A clip is about 60 s long, and from the middle on the person mostly repeats the motion from its beginning, so we use only the first 20 s of each clip. Because running SPIDER and GRASP on all of these clips is computationally prohibitive (Section 5.4), we also report results on nested random subsets: 75 and 10 clips of the DynaRetarget benchmark, and 12 and 6 clips of HiPHI.
+
+Baselines We compare PPATO against three samplingbased physics retargeting methods. Our main baseline is DynaRetarget (Dhédin et al., 2026), which we reimplemented and run with the same realistic gains and torque limits as PPATO, on every clip. For SPIDER (Pan et al., 2025) and GRASP (Liu et al., 2026) we use the official code releases. Both use stiff joint gains without torque limits by default, which simplifies balance but is physically unrealizable: commanded torques violate the G1’s hardware limits in 62 % of frames for SPIDER and 99.5 % for GRASP. We therefore evaluate them both in their released stiff-gain configurations and under realistic gains with torque limits, on the subsets they can afford. In the realistic setting, we tune their sampling noise over three clips per method (partially overlapping the evaluation set) and apply the best-performing scale factor (3×). All results use a single random seed.
+
+Metrics A clip counts as a success if the object stays within 10 cm and $2 5 ^ { \circ }$ of its reference pose on average over the trajectory; falls are not penalized separately in this criterion, though we record fall counts explicitly when ablating the prior (Section 5.3). Object error measures the timeaveraged position (cm) and orientation (deg) error of the object relative to its reference. In cross-method comparisons where dropped objects can roll or slide meters away (Tables 1 and 2), we report the median across clips so extreme outliers do not dominate; in controlled benchmark ablations (Tables 4 and 6), we report the mean. Finally, MPKPE denotes the Mean Per-Keypoint Position Error (cm) across all 30 robot bodies with respect to the kinematic reference, averaged over time and clips.
+
+## 5.2 Comparison with physics-based retargeting (Q1)
+
+Box carrying Table 1 reports the DynaRetarget benchmark. On all 312 clips, PPATO achieves an 87.2 % success rate compared to 82.7 % for DynaRetarget. The larger advantage lies in precision: PPATO cuts the median object error by more than half, from 3.9 cm and $8 . 7 ^ { \circ }$ to 1.6 cm and $4 . 0 ^ { \circ }$ , while keeping the robot substantially closer to the reference body motion (3.5 cm vs. 5.9 cm MPKPE). Because the frozen policy tracks the body in closed loop inside every rollout, the search does not need to trade posture fidelity against object manipulation.
+
+SPIDER is too expensive to run on every clip (Section 5.4), so we compare with it on a random subset of 75 clips. With its released stiff gains, SPIDER solves 72.0 % of them, fewer than PPATO, which achieves 84.0 %) with realistic gains. It also depends on these gains: once realistic gains and torque limits are enforced, it collapses to 5.3 %, as the optimizer can no longer keep the robot upright. PPATO never has to find balance by sampling, and loses no clip to a fall on the benchmark.
+
+Diverse objects and long horizons HiPHI (Table 2) is substantially harder due to its longer horizons and diverse object geometries, and a single drop usually fails the clip. PPATO achieves 41 success out of the total 77 clips (53.2 %), 6.5 percentage higher than DynaRetarget, and both outperform SPIDER even with its stiff gains (41.6 %, p = 0.02 vs. PPATO). PPATO again tracks most precisely, with a median object error of 4.4 cm and 7.6<sup>◦</sup> compared to 6.5 cm and 15.5<sup>◦</sup> for DynaRetarget, and less than half its MPKPE (2.9 cm vs. 7.4 cm). Many of DynaRetarget’s successes lie close to the 10 cm / 25<sup>◦</sup> boundary: on the 66 clips that cannot be passed by leaving the object at its start pose, a stricter threshold of 5 cm and 15<sup>◦</sup>, which we chose post hoc, leaves PPATO with 29 successes and DynaRetarget with 17.
+
+Table 1: Results on DynaRetarget benchmark (large-box clips of OMOMO). Top: the 75-clip subset on which SPIDER was run. Bottom: all 312 clips. Obj. reports the median object error across clips; MPKPE is the mean position error over all 30 robot bodies. Stiff: released gains without torque limits. Realistic: realistic gains with torque limits. <sup>†</sup>Our re-implementation. <sup>‡</sup>Public code. Sampling noise ×3.
+
+<table><tr><td>Clips</td><td>Method</td><td>Gains</td><td>Succ. (%)↑</td><td>Obj. (cm/deg) ↓</td><td>MPKPE (cm) ↓</td></tr><tr><td rowspan="3">75</td><td>SPIDER‡</td><td>stiff</td><td>72.0</td><td>4.2 / 5.8</td><td>5.5</td></tr><tr><td>SPIDER‡*</td><td>realistic</td><td>5.3</td><td>32.0 / 24.5</td><td>22.0</td></tr><tr><td>PPATO (ours)</td><td>realistic</td><td>84.0</td><td>1.4 / 3.8</td><td>3.5</td></tr><tr><td rowspan="2">312</td><td>DynaRetarget†</td><td>realistic</td><td>82.7</td><td>3.9 / 8.7</td><td>5.9</td></tr><tr><td>PPATO (ours)</td><td>realistic</td><td>87.2</td><td>1.6 / 4.0</td><td>3.5</td></tr></table>
+
+Table 2: Results on HiPHI, first 20 s of 77 clips across 40 objects. Columns and markers as in Table 1.
+
+<table><tr><td>Clips</td><td>Method</td><td>Gains</td><td>Succ. (%)↑</td><td>Obj. (cm/deg)↓</td><td>MPKPE (cm)↓</td></tr><tr><td rowspan="3">77</td><td>DynaRetarget $^{\dagger}$ </td><td>realistic</td><td>46.7</td><td>6.5 / 15.5</td><td>7.4</td></tr><tr><td>SPIDER $^{\ddagger}$ </td><td>stiff</td><td>41.6</td><td>24.6 / 18.4</td><td>4.1</td></tr><tr><td>PPATO (ours)</td><td>realistic</td><td>53.2</td><td>4.4 / 7.6</td><td>2.9</td></tr></table>
+
+Expensive baselines on small subsets GRASP needs about 33 times the compute of PPATO (Section 5.4), and SPIDER with realistic gains rarely succeeds, so we ran them only on the small subsets of Table 3. The pattern of the larger runs repeats. On 10 benchmark clips GRASP solves 7 with stiff gains and 1 with realistic gains, against 9 for PPATO. On HiPHI, SPIDER with realistic gains solves 1 of 12 clips and GRASP none of 6 with either gains, where PPATO and DynaRetarget solve 5 and 2. These subsets are too small to rank PPATO against DynaRetarget, and four of the six HiPHI clips are solved by no method.
+
+Failure cases PPATO’s failures are characteristically bimodal: when a grasp misses or slips, the policy continues tracking the body motion without the object, and the receding-horizon search rarely recovers a lost grasp. Consequently, dropped objects that roll away (such as balls) inflate PPATO’s mean object position error on HiPHI relative to DynaRetarget (47.2 cm vs. 32.9 cm), despite its lower median error. Across all methods, none solves the bottle, bucket, or ball clips: rigid rubber hands struggle to cage small curved objects, and solid primitive collision approximations prevent the fingers from reaching inside concave containers such as buckets as humans do.
+
+Table 3: Results on small subsets for the most expensive runs. GRASP uses its public code. Markers as in Table 1.
+
+<table><tr><td>Subset</td><td>Method</td><td>Gains</td><td>Solved ↑</td></tr><tr><td rowspan="4">DynaR. bench.(10 clips)</td><td> $DynaRetarget^†$ </td><td>realistic</td><td>8</td></tr><tr><td>GRASP</td><td>stiff</td><td>7</td></tr><tr><td>GRASP*</td><td>realistic</td><td>1</td></tr><tr><td>PPATO (ours)</td><td>realistic</td><td>9</td></tr><tr><td rowspan="3">HiPHI(12 clips)</td><td> $DynaRetarget^†$ </td><td>realistic</td><td>5</td></tr><tr><td> $SPIDER^{‡*}$ </td><td>realistic</td><td>1</td></tr><tr><td>PPATO (ours)</td><td>realistic</td><td>5</td></tr><tr><td rowspan="4">HiPHI(6 clips)</td><td> $DynaRetarget^†$ </td><td>realistic</td><td>2</td></tr><tr><td>GRASP</td><td>stiff</td><td>0</td></tr><tr><td>GRASP*</td><td>realistic</td><td>0</td></tr><tr><td>PPATO (ours)</td><td>realistic</td><td>2</td></tr></table>
+
+Table 4: Ablation of tracking-policy priors on all 312 DynaRetarget benchmark clips using the Unitree G1 with rubber hands. Obj. reports the mean object position (cm) and orientation (deg) error, and Falls counts the clips in which the robot falls. ∇-PO is trained by us using its released configuration.
+
+<table><tr><td rowspan="2">Prior policy</td><td>Policy alone</td><td colspan="3">With residual search</td></tr><tr><td>Succ. (%) ↑</td><td>Succ. (%) ↑</td><td>Obj. (cm/deg) ↓</td><td>Falls ↓</td></tr><tr><td>None (TO alone)</td><td>-</td><td>59.9</td><td>15.2 / 23.5</td><td>48</td></tr><tr><td>w/ SONIC</td><td>1.3</td><td>88.5</td><td>7.1 / 11.5</td><td>0</td></tr><tr><td>w/ SuperMimic</td><td>0.6</td><td>88.5</td><td>6.7 / 10.7</td><td>0</td></tr><tr><td>w/ ∇-PO</td><td>2.2</td><td>90.1</td><td>4.7 / 9.0</td><td>0</td></tr></table>
+
+## 5.3 The role of the prior (Q2)
+
+Table 4 isolates the contribution of the tracking-policy prior across all 312 benchmark clips. Removing the prior reduces the method to direct trajectory optimization over joint targets around the kinematic reference; success drops to 59.9 % and the robot falls in 48 of the 312 clips (15.4 %), confirming that maintaining balance—rather than grasp discovery alone—bottlenecks whole-body sampling (Section 3). Con versely, rolling out any of the tracking policies without residual search solves at most 2.2 % of the clips, as the policies follow the body motion reliably but are unaware of the box. Combining the two eliminates falls completely across all 312 clips and lifts success to 88.5 %–90.1 %: neither component suffices on its own, as the prior supplies closed-loop balance while the residual search supplies contact.
+
+Furthermore, PPATO is not tied to a single policy architec-
+
+Table 5: Downstream PPO tracking policies trained on different reference trajectories (single training seed). Success reports mean ± standard deviation across the eight clips; <sup>†</sup> denotes values reported by Dhédin et al. (2026). Success and object errors are scored against the object trajectory of each policy’s own training reference (own) and against that of the kinematic reference (kinematic).
+
+<table><tr><td rowspan="2">Reference</td><td colspan="2">Success (%) ↑</td><td rowspan="2">MPKPE (cm) ↓</td><td colspan="2">Object Pos. Error (cm) ↓</td><td colspan="2">Object Ori. Error (rad) ↓</td></tr><tr><td>own</td><td>kinematic</td><td>own</td><td>kinematic</td><td>own</td><td>kinematic</td></tr><tr><td colspan="8">One policy per clip, averaged across 8 clips</td></tr><tr><td>Kinematic†</td><td>79.4 ± 32.6</td><td>-</td><td>3.7</td><td>12.5</td><td>-</td><td>0.18</td><td>-</td></tr><tr><td>DynaRetarget†</td><td>97.1 ± 2.3</td><td>-</td><td>3.6</td><td>8.8</td><td>-</td><td>0.11</td><td>-</td></tr><tr><td>PPATO</td><td>97.3 ± 2.6</td><td>94.7 ± 7.3</td><td>2.1</td><td>6.5</td><td>7.4</td><td>0.09</td><td>0.13</td></tr><tr><td colspan="8">One policy jointly trained on 8 clips</td></tr><tr><td>Kinematic</td><td>55.2 ± 37.4</td><td>55.2 ± 37.4</td><td>11.5</td><td>21.2</td><td>21.2</td><td>0.31</td><td>0.31</td></tr><tr><td>DynaRetarget</td><td>81.2 ± 22.5</td><td>65.9 ± 35.4</td><td>9.5</td><td>10.7</td><td>11.9</td><td>0.19</td><td>0.24</td></tr><tr><td>PPATO</td><td>89.1 ± 11.2</td><td>86.3 ± 17.0</td><td>8.2</td><td>9.8</td><td>10.6</td><td>0.15</td><td>0.17</td></tr></table>
+
+Table 6: Compute efficiency and tracking quality on the DynaRetarget benchmark. GPU: seconds of H100 GPU time per second of motion, measured across 16 clips. Rel.: GPU cost relative to our batched default $( 5 1 2 \times 8 ,$ , ten clips planned concurrently). Obj. (mean error) are evaluated on the 75-clip subset. <sup>†</sup>Our reimplementation. <sup>‡</sup>Public code. <sup>§</sup>Released stiff gains without torque limits. <sup>¶</sup>Evaluated on the 16 timing clips, where our default solves 16/16 and default DynaRetarget solves 13/16.
+
+<table><tr><td>Method</td><td>Setting</td><td>GPU (s/s) ↓</td><td>Rel.</td><td>Obj. err. (cm/deg) ↓</td></tr><tr><td rowspan="2">DynaRetarget†</td><td>1024 samples (def.)</td><td>34.5</td><td>4.9×</td><td>7.5 / 14.9</td></tr><tr><td>512 samples</td><td>22.2</td><td>3.2×</td><td>10.2 / 16.4</td></tr><tr><td rowspan="2">SPIDER‡§</td><td>early stop (def.)¶</td><td>5.1</td><td>0.7×</td><td>27.8 / 24.6</td></tr><tr><td>full optimization</td><td>45.9</td><td>6.6×</td><td>17.8 / 16.3</td></tr><tr><td rowspan="2">GRASP§¶</td><td>1000 particles (def.)</td><td>231</td><td>33×</td><td>8.9 / 12.9</td></tr><tr><td>500 particles</td><td>184</td><td>26×</td><td>16.0 / 14.2</td></tr><tr><td rowspan="4">PPATO (ours)</td><td>512 × 8, sequential</td><td>24.8</td><td>3.5×</td><td>5.1 / 9.1</td></tr><tr><td>512 × 8, batched (def.)</td><td>7.0</td><td>1×</td><td>6.3 / 11.3</td></tr><tr><td>256 × 8, batched</td><td>4.9</td><td>0.7×</td><td>8.0 / 13.1</td></tr><tr><td>512 × 4, batched</td><td>3.6</td><td>0.5×</td><td>6.6 / 14.0</td></tr></table>
+
+ture. Although SONIC (Luo et al., 2026), SuperMimic (Liao et al., 2026a), and ∇-PO (Lu et al., 2026) differ in model design and training procedure, all three yield comparably high success rates, with ∇-PO achieving the lowest mean object error (4.7 cm and 9.0<sup>◦</sup>). Stronger whole-body trackers can therefore be plugged directly into PPATO without modifying the optimization loop.
+
+## 5.4 Efficiency (Q3)
+
+Table 6 compares trajectory quality against wall-clock GPU time per second of motion on a single H100. Planning one clip at a time, PPATO requires 24.8 s/s—1.4× faster than default DynaRetarget (34.5 s/s) and comparable in cost to DynaRetarget with half the samples (22.2 s/s), which loses 10.6 percentage points of success. Moreover, because both policy inference and simulator rollouts vectorize across clips, PPATO can plan ten clips concurrently on one single
+
+GPU. Cross-clip batching lowers the cost to 7.0 s/s—a 4.9× speedup over default DynaRetarget and 33× over GRASP (231 s/s).
+
+PPATO also degrades gracefully under tighter compute budgets: halving either the sample count $( 2 5 6 \times 8 )$ or the optimization iterations (512 × 4) reduces cost further to 4.9 s/s and 3.6 s/s (9.6× faster than default DynaRetarget) while maintaining 84.0 % and 81.3 % success, respectively. Among the baselines, only SPIDER’s default early-stopping configuration (5.1 s/s) approaches these speeds, but it relies on unrealizable stiff gains and solves just 43.8 % of its clips.
+
+## 5.5 Refined motions as training data (Q4)
+
+Finally, we test whether PPATO’s refined trajectories provide better supervision for downstream reinforcement learning (Section 4.4). Using an identical PPO pipeline, we train closed-loop tracking policies on eight box-carrying clips supervised by three reference sources: raw kinematic retargeting, DynaRetarget trajectories, and PPATO trajectories. Each policy is evaluated over 1,024 episodes per clip; an episode succeeds if no termination is triggered and the object remains within 25 cm and 0.8 rad of its reference pose at every step.
+
+Table 5 reports the mean and standard deviation across the eight clips. When training a separate specialist policy per clip, both physics-refined references yield near-ceiling tracking (97.3 % for PPATO and 97.1 % for DynaRetarget), far above raw kinematic references (79.4 %), with PPATO achieving lower object error. The difference becomes pronounced when a single multi-clip policy must learn all eight clips jointly: PPATO reaches 89.1 ± 11.2 % success compared to 81.2±22.5 % for DynaRetarget, cutting clip-to-clip variance in half while reducing both body (MPKPE) and object tracking errors. We attribute this gain to the closer physical agreement between PPATO’s robot and object trajectories (Table 1), which gives a single generalist policy fewer conflicting tracking targets to reconcile.
+
+## 6 Limitations
+
+The success of trajectory optimization, PPATO included, is individual at clip level. It is not yet a general policy that handles humanoid-object manipulation. Therefore, there is always a higher level goal of training a policy across clips. We’ve demonstrated that PPATO enables training a better multi-clip manipulation policy by providing physically feasible reference as training data. However, the scope of the training is limited at present and should be extended in the future.
+
+## 7 Conclusion
+
+We presented PPATO, a method that achieves physics-based motion retargeting by using a pretrained whole-body tracking policy as a prior. The policy provides a balanced robot posture as a good initialization for the searching, so a receding-horizon search over residual actions can concentrate on moving the object. In our experiments, PPATO attains higher success rates than existing methods, and downstream PPO policies trained on its trajectories match or exceed those trained on DynaRetarget references. Because the prior removes most of the per-clip search effort and the output is a physically consistent rollout, PPATO is a promising scalable source of references for training general loco-manipulation policies. Currently we train policies on at most eight clips, and leave large-scale reinforcement learning of a general policy to future work.
+
+## Acknowledgements
+
+Jens Beißwenger was supported by the German Research Foundation (DFG) through the SFB 1233, Robust Vision: Inference Principles and Neural Mechanisms, project number: 276693517. WielandBrendel acknowledges financial support via an Emmy Noether Grant funded by the German Research Foundation (DFG) under grant no. BR 6382/1- 1, via the Federal Ministry of Research, Technology and Space of Germany (BMFTR, formerly BMBF) under grant no. 01IS24085C (OPENHAFM) and the German Research Foundation (DFG) through the SFB 1233, Robust Vision: Inference Principles and Neural Mechanisms, TP A2, project number: 276693517. WB is a member of the Machine Learning Cluster of Excellence, EXC number 2064/1 – Project number 390727645. This research utilized compute resources at the Tübingen Machine Learning Cloud, DFG FKZ INST 37/1057-1 FUGG.
+
+## References
+
+Joao Pedro Araujo, Yanjie Ze, Pei Xu, Jiajun Wu, and C. Karen Liu. Retargeting matters: General motion retargeting for humanoid motion tracking. In IEEE International Conference on Robotics and Automation (ICRA), 2026.
+
+Bones Studio. BONES-SEED: Skeletal everyday embodiment dataset. https://huggingface.co/ datasets/bones-studio/seed, 2026.
+
+Victor Dhédin, Ilyass Taouil, Shafeef Omar, Dian Yu, Kun Tao, Angela Dai, and Majid Khadiv. DynaRetarget: Dynamically-feasible retargeting using sampling-based trajectory optimization. arXiv preprint arXiv:2602.06827, 2026.
+
+Google DeepMind and NVIDIA. MuJoCo Warp: GPU-accelerated MuJoCo. https://github.com/ google-deepmind/mujoco\_warp, 2025.
+
+Euncheol Im, Myotaeg Lim, and Yisoo Lee. ProxPI: Proximal prior injection for sampling-based MPC under learned-prior mismatch. arXiv preprint arXiv:2609.00941, 2026.
+
+Jiahao Ji, Ji Ma, Runhan Zhang, Runyi Yu, Wenjia Wang, Weiheng Chi, Qianqian Peng, Weichao Yan, Yongfei Gu, Ye Tian, Ting Wu, Longwei Li, Chun Yuan, Ruoli Dai, and Lei Han. HiPHI: A large-scale benchmark for highprecision human motion and object-interaction. In Conference on Robot Learning (CoRL), 2026.
+
+Jiaman Li, Jiajun Wu, and C. Karen Liu. Object motion guided human motion synthesis. ACM Transactions on Graphics, 42(6):202:1–202:11, 2023. doi: 10.1145/3618333.
+
+Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka, Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath. SuperMimic: Scaling humanoid whole-body control with one differentiable world model. In Conference on Robot Learning (CoRL), 2026a.
+
+Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman Gao, Guy Tevet, Koushil Sreenath, and C. Karen Liu. BeyondMimic: From motion tracking to versatile humanoid control via guided diffusion. Science Robotics, 11(117): eadx8924, 2026b. doi: 10.1126/scirobotics.adx8924.
+
+Yang Liu, Tong Wang, Yiming Bao, and Heng Yang. GRASP: Gradient-guided sampling for contact-rich physics-based motion retargeting. arXiv preprint arXiv:2611.05754, 2026.
+
+Weyl Lu, Gao Zhu, Weijie Lai, Zaishuo Xia, and Yubei Chen. ∇PO: Ultra-efficient policy optimization through
+
+environment gradients. arXiv preprint arXiv:2611.39503, 2026.
+
+Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando Castañeda, Sirui Chen, Zi-Ang Cao, Jiefeng Li, David Minor, Qingwei Ben, Jinhyung Park, David Sami, Zi Wang, Xingye Da, Runyu Ding, Cyrus Hogg, Lina Song, Edy Lim, Eugene Jeong, Tairan He, Haoru Xue, Wenli Xiao, Simon Yuen, Jan Kautz, Yan Chang, Umar Iqbal, Linxi Fan, and Yuke Zhu. SONIC: Supersizing motion tracking for natural humanoid whole-body control. Science Robotics, 11(117):eaed4592, 2026. doi: 10.1126/scirobotics.aed4592.
+
+Chaoyi Pan, Changhao Wang, Haozhi Qi, Julen Urain, Zixi Liu, Homanga Bharadhwaj, Akash Sharma, Tingfan Wu, Guanya Shi, Jitendra Malik, and Francois Hogan. SPI-DER: Scalable physics-informed dexterous retargeting. arXiv preprint arXiv:2511.09484, 2025.
+
+Constant Roux, Ludovic De Matteïs, Mathias Gatineau, Armand Jordana, Valentin Guillet, Nicolas Mansard, Olivier Stasse, and Philippe Souères. Direct dynamic retargeting for humanoid imitation learning from videos. arXiv preprint arXiv:2605.23762, 2026.
+
+Reuven Y. Rubinstein. The cross-entropy method for combinatorial and continuous optimization. Methodology and Computing in Applied Probability, 1(2):127–190, 1999. doi: 10.1023/A:1010091220143.
+
+John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy optimization algorithms. arXiv preprint arXiv:1707.06347, 2017.
+
+Yunsoo Seo, Sol Choi, Euncheol Im, Myo Taeg Lim, and Yisoo Lee. RGB: RL guided whole-body MPPI for humanoid control. arXiv preprint arXiv:2606.25123, 2026.
+
+Ilyass Taouil, Jim Yun-Jin Li, Tuba Girgin, Angela Schoellig, Angela Dai, and Majid Khadiv. EMBODY: From egocentric human demonstrations to whole-body humanoid loco-manipulation. arXiv preprint arXiv:2612.10702, 2026.
+
+Pengcheng Wang, Chenran Li, Catherine Weaver, Kenta Kawamoto, Masayoshi Tomizuka, Chen Tang, and Wei Zhan. Residual-MPPI: Online policy customization for continuous control. In International Conference on Learning Representations (ICLR), 2025.
+
+Lujie Yang, Xiaoyu Huang, Zhen Wu, Angjoo Kanazawa, Pieter Abbeel, Carmelo Sferrazza, C. Karen Liu, Rocky Duan, and Guanya Shi. OmniRetarget: Interactionpreserving data generation for humanoid whole-body loco-manipulation and scene interaction. In IEEE International Conference on Robotics and Automation (ICRA), 2026.
+
+Hang Ye, Yuan Xu, Baiting Zhan, Jinlu Zhang, Tianshu Wu, Qin Xu, Hao Dong, and Yizhou Wang. Art2Sim: Learning physically executable full-body humanoid interaction with articulated objects from video priors. arXiv preprint arXiv:2611.41803, 2026.
+
+John Z. Zhang, Maks Sorokin, Jan Brüdigam, Brandon Hung, Stephen Phillips, Dmitry Yershov, Farzad Niroui, Tong Zhao, Leonor Fermoselle, Xinghao Zhu, Chao Cao, Duy Ta, Tao Pang, Jiuguang Wang, Preston Culbertson, Zachary Manchester, and Simon Le Cléac’h. Sumo: Dynamic and generalizable whole-body loco-manipulation. IEEE Transactions on Robot Learning, 2026. Accepted for publication. arXiv:2604.08508.
+
+Siheng Zhao, Yanjie Ze, Yue Wang, C. Karen Liu, Pieter Abbeel, Guanya Shi, and Rocky Duan. ResMimic: From general motion tracking to humanoid whole-body loco-manipulation via residual learning. arXiv preprint arXiv:2510.05070, 2025.
+
+Zikun Zhuang, Ming Lei, Jun Wang, Malin Wang, and Zhiyun Lin. Perceptive SONIC: Terrain-aware residual adaptation of a frozen behavior foundation model. arXiv preprint arXiv:2611.35752, 2026.

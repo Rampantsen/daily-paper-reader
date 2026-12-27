@@ -1,0 +1,328 @@
+# PACEM: A Policy-Aware Coverage Expansion Method for Iterative Self-Augmentation of Humanoid Motion Libraries
+
+Yuzhi Jiang, Yujun Liang, Junhao Li, Zeru Zhao, Aoyang Li, Han Ding, Lijun Zhu
+
+Abstract— Iterative self-augmentation aims to expand a humanoid motion library from existing recordings without new capture, yet two challenges complicate selection and evaluation: synthetic motions must be feasible, challenging, and non-redundant to earn practice time, while extra updates on a fixed library alone continue to improve tracking and confound library growth with continued training. We introduce the Policy-Aware Coverage Expansion Method (PACEM) and evaluate it against a matched-budget continuation control on a simulated Unitree G1. PACEM generates a pool of qualitychecked retimed and mirrored references. In each round, it screens the pool with the current policy to retain motions that remain trackable across multi-offset rollouts and do not exceed the upper return threshold from the first frame, and ranks candidates by combining tracking difficulty with coverage gain for underrepresented short motion patterns measured by a frozen motion encoder, adding 48,000 frames from 60 distinct recording directories. Across five rounds and two seeds, where each paired control starts from the same checkpoint and receives identical training environment steps and optimization updates on the original library, mean observed tracking return on 136 AMASS clips improves over the preceding round in eight of ten seed–round comparisons, but exceeds the matched control in only three. Both seeds lead in round three yet fall behind in rounds four and five. In round five, each completes one extra AMASS clip but earns lower return on jointly completed clips. This round-three lead and round-five deficit persist on 1,200 stress-test clips under equal recording-directory weighting, showing that at a matched training budget, expansion provides only a temporary advantage over continued training.
+
+## I. INTRODUCTION
+
+Figure 1 shows the added motions and compares the paired runs. Over five expansions, two growing-library policies gain 0.112 and 0.119 in observed tracking return, while originallibrary controls from the same starting points gain 0.117 and 0.132. Gains over an earlier checkpoint alone cannot show whether a new batch beats continued training.
+
+Prior whole-body trackers learned diverse skills from reference motion [1]–[3], and large systems gained by scaling data, model capacity, and computation together [4]. A different decision arises when the recording collection and controller are fixed. Which transformations deserve training time, and what advantage do they provide over repeated exposure to the original recordings? This question matters particularly for model-based trackers, where each interaction can affect both the learned dynamics and subsequent policy updates [5].
+
+The seeds lead together only in round three before regressing in round four and trailing in round five. Reporting only the change from initialization or only the strongest intermediate result would give different answers to the training decision.
+
+(a) Motion windows in latent space
+
+![](images/e27987def124b0fcc2767b637b166f0bc1a5c5e0bfe382b6cc1dc371ce522271.jpg)
+
+![](images/79f93771415a1a7ca4342f6f8d41c3ca6e7b94da48897ea3fc50df2efeac06cb.jpg)  
+Fig. 1. Motion-library expansion and tracking performance. (a) Eight-frame windows from the initial library (gray, sampled) and each batch added for seed 10 (color). All panels share the same PCA projection of frozen encoder features, fitted on the initial library. (b) Mean observed AMASS return across both seeds for the expanded and original libraries.
+
+PACEM selects motions by combining current tracking difficulty with reset-weighted coverage of short movements. It reserves unused source intervals for future batches. We then evaluate five successive expansions against paired continuation runs, tracing the differences to actual practice, tracking quality on jointly completed clips, and transfer to similar intervals.
+
+## II. RELATED WORK
+
+## A. Humanoid motion tracking
+
+DeepMimic [1] combined imitation with task objectives. Perpetual Humanoid Control [2] extended tracking to large motion collections and recovery. BeyondMimic [3] and SONIC [4] use tracking to acquire versatile humanoid behaviors. SuperMimic [5] fit differentiable dynamics to simulator transitions. We hold its trainer fixed so reference changes affect both visited states and the data used to fit dynamics.
+
+## B. Curricula and reference augmentation
+
+Reverse curricula [6] and automatic goal generation [7] allocate practice according to the learner’s abilities. In tracking, EGM [8] adapted bin sampling with tracking error, and Extreme-RGMT [9] studied the balance between skill acquisition and retention. We sample reset frames uniformly while changing the library itself. Every admitted sequence remains available, so early choices continue to affect later training.
+
+![](images/c50373af558569d49e54e496ab1c13d1df7d1dd31914948704bd6b2e50c3b508.jpg)  
+Fig. 2. Paired training for one seed. The upper branch rescores the screened pool before each expansion. Both branches inherit their own final checkpoints and receive equal training budgets. The evaluation panels supply no inputs to the selection objective.
+
+MotionBricks [10] synthesizes motion from modular primitives. To avoid join artifacts, our main experiment uses contiguous intervals and pairs each retimed sequence with its reflection. A frozen variational autoencoder [11] describes short motions for selection while the controller tracks the transformed trajectories directly.
+
+## C. What constitutes a gain?
+
+Implementation and training randomness affect empirical comparisons in reinforcement learning [12]–[14]. We report each seed as a paired trajectory. We also compare references within recording directories to characterize variation across motions conditional on the fitted policies.
+
+## III. PACEM: POLICY-AWARE COVERAGE EXPANSION METHOD
+
+## A. Decision and comparison
+
+Let $\mathcal { D } _ { 0 }$ be a library of retargeted reference clips and $\theta _ { 0 }$ the training state after initial optimization. For each seed, we create an expansion branch E and an original-library branch B with identical initial states. At round r, the expansion branch selects a batch $S _ { r }$ using its previous policy and current library. With T denoting one fixed block of training, the two branches evolve as
+
+$$
+\begin{array}{l} \mathcal {D} _ {r} = \mathcal {D} _ {r - 1} \cup S _ {r}, \\ \theta_ {r} ^ {\mathrm{E}} = T (\theta_ {r - 1} ^ {\mathrm{E}}, \mathcal {D} _ {r}), \qquad \theta_ {r} ^ {\mathrm{B}} = T (\theta_ {r - 1} ^ {\mathrm{B}}, \mathcal {D} _ {0}). \end{array}\tag{1}
+$$
+
+For a scalar evaluation measure $R ,$ define
+
+$$
+\begin{array}{c} I _ {r} = R (\theta_ {r} ^ {\mathrm{E}}) - R (\theta_ {r - 1} ^ {\mathrm{E}}), \\ \Delta_ {r} = R (\theta_ {r} ^ {\mathrm{E}}) - R (\theta_ {r} ^ {\mathrm{B}}). \end{array}\tag{2}
+$$
+
+$I _ { r }$ tracks per-round change on the expansion trajectory, and $\Delta .$ <sub>r</sub> measures cumulative difference from continuation. Input policies diverge after round one, so isolating batch $S _ { r }$ would require a further branch trained from $\theta _ { r - 1 } ^ { \mathrm { E } }$ on $\mathcal { D } _ { r - 1 }$
+
+## B. Building paired references
+
+Each 50 Hz reference frame contains the root position and quaternion, 29 joint angles, and their linear, angular, and joint velocities. We always draw from the original recordings. At each speed factor $\alpha \in \{ 0 . 8 8 , 1 . 1 2 \}$ , we sample a 400-frame reference at source indices i + αt for $t = 0 , \ldots , 3 9 9$ . We use shape-preserving cubic interpolation for positions and joint angles and spherical interpolation for root orientations. Candidate starts combine up to six evenly spaced positions with a grid of complete intervals measured from each end of the recording. We discard intervals that would require padding.
+
+We reflect each reference across the sagittal plane, exchange left and right joints, and adjust signs using the joint axes. Velocities are recomputed from the stored poses. For screening, we also split each direction into two 200-frame clips and recompute velocities at the new boundaries. A candidate thus contains two full sequences and four half sequences. Only the two full sequences enter training.
+
+We check all six sequences against the G1 model. The checks include joint limits, a joint speed limit of 20 rad/s, ground penetration of at most 2 mm, and peak horizontal ankle speed of at most 0.28 m/s when the corresponding foot is within 5 mm of the ground. When all collision bodies clear the ground by more than 5 cm for at least eight frames, we discard two frames at either end and require median vertical center-of-mass acceleration within $4 \mathrm { { m } / \mathrm { { { \bar { s } } ^ { 2 } \mathrm { { 0 f } - 9 . 8 1 \mathrm { { m } / \mathrm { { s } ^ { 2 } } } } } } }$ . We reject uninterrupted flight longer than 62 frames. These are geometric and kinematic screens. An interval with no nearground foot frames supplies no evidence about slip under load.
+
+## C. Screening with the current policy
+
+Each full reference starts at offsets 0, 67, and 200 frames. Each half starts at 0, 33, and 100. These resets test entry without the preceding approach. All 18 rollouts must finish with normalized return at least 0.45. To limit easy additions, both full references must score at most 0.96 from frame zero. For return $R _ { i d o }$ on full reference i in direction d from offset
+
+o, define
+
+$$
+M _ {i} = \frac {1}{2} \sum_ {d = 1} ^ {2} \min _ {o \in \{0, 6 7, 2 0 0 \}} R _ {i d o}.\tag{3}
+$$
+
+Lower $M _ { i }$ indicates a harder pair. Halves affect eligibility only. We screen the pool anew before every round.
+
+## D. Measuring coverage under random resets
+
+Motion representation. We remove horizontal translation and initial heading within each eight-frame window. Replacing the root quaternion with the first two columns of its rotation matrix [15] gives an 8×73 input. A 128-channel temporal encoder with two residual blocks and a 512-unit hidden layer predicts a diagonal Gaussian in 32 dimensions. We use its mean as the feature. The decoder reconstructs poses and velocities. Its loss includes pose, velocity, finite-difference, forward-kinematic, foot-motion, interpolation, and Gaussian regularization terms. The interpolation penalty discourages excessive speed, acceleration, and joint-limit violations at latent midpoints between nearby examples.
+
+We train the encoder once on the initial recordings, using stride four, batches of 192 windows, and 1,600 AdamW steps with peak learning rate $8 \times 1 0 ^ { - 4 }$ . We fit the feature standardization and 256 k-means centers using 13 evenly spaced windows per source clip. A window beyond the 95th percentile of seed-set nearest-center distances receives no coverage credit. This convention limits the influence of outliers but can also exclude valid rare motions. The feature map and centers remain fixed.
+
+Opportunity counts. A late reset skips early targets, while an early reset can reach both early and late targets. To account for this asymmetry we count possible tracking targets. For a clip of length $L ,$ a nominal reset i starts at $b _ { i } = \operatorname* { m i n } ( i , L - 3 )$ . For each of its $d _ { i } = \operatorname* { m i n } ( 5 0 0 , L - b _ { i } )$ ) subsequent steps, the target frame is min $( b _ { i } + t , L - 1 )$ . The opportunity count of window w is
+
+$$
+h _ {w} = \sum_ {i = 0} ^ {L - 1} \sum_ {t = 1} ^ {d _ {i}} \mathbf {1} \left\{\min \left(b _ {i} + t, L - 1\right) \in w \right\}.\tag{4}
+$$
+
+Here the windows are disjoint, with any trailing frames assigned to the last complete window. One source clip shorter than eight frames is omitted from this count. We divide $h _ { w }$ by the initial library’s mean count per window and sum within each cell. This gives the current library mass $n _ { j }$ and candidate mass $c _ { i j }$ for cell $j .$ The calculation assumes no early termination. Section VI compares this proxy with actual practice.
+
+## E. Choosing a batch while reserving future intervals
+
+We assign each candidate a coverage gain $g _ { i }$ and a priority $s _ { i } ,$
+
+$$
+g _ {i} = \sum_ {j = 1} ^ {2 5 6} \log \left(1 + \frac {c _ {i j}}{1 + n _ {j}}\right), \quad s _ {i} = (1 - M _ {i}) g _ {i}.\tag{5}
+$$
+
+Equal mass carries more weight in a rare cell. Fixing $n _ { j }$ during selection lets multiple candidates claim credit in the same sparse region. We measure this overlap with joint gain $G ( S )$ , replacing $c _ { i j }$ in (5) with $\textstyle \sum _ { i \in S } c _ { i j }$
+
+We divide pairs by minimum pelvis height at 0.55 and 0.75 m. The low, middle, and high strata have quotas $q =$ (2, 10, 48). We remove candidates that reuse source time or duplicate a pose sequence from any previous batch. To identify duplicates, we canonicalize horizontal position and quaternion signs before hashing quantized poses. We group clips by recording collection and subdirectory, using the subject tag for LaFAN1. Directories are proxies for source diversity and may share performers.
+
+For each remaining pair we introduce binary variables $x _ { i }$ for immediate selection and $y _ { i }$ for provisional reservation. With $k = 5 - r$ rounds remaining after the current batch, the optimization is
+
+$$
+\begin{array}{l l} \max _ {x, y} & \sum_ {i} \operatorname{round} (1 0 ^ {6} s _ {i}) x _ {i} \\ \text {s.t.} & \sum_ {i \in H _ {b}} x _ {i} = q _ {b}, \quad \sum_ {i \in H _ {b}} y _ {i} = k q _ {b}, \quad \forall b, \\ & \sum_ {i \in D _ {a}} x _ {i} \leq 1, \quad \sum_ {i \in D _ {a}} y _ {i} \leq k, \quad \forall a, \\ & \sum_ {i \in C _ {\ell}} (x _ {i} + y _ {i}) \leq 1, \quad \forall \ell . \end{array}\tag{6}
+$$
+
+$H _ { b }$ denotes a height stratum, $D _ { a }$ a recording directory, and $C _ { \ell }$ all candidates using a particular source frame or fullor half-sequence hash. We round ties to even and break objective ties by minimizing the sum of selected indices. We verify that the reserved candidates can be assigned to the remaining rounds with the same quotas and directory limits. Only x is committed. Recomputing eligibility can invalidate the reservation, so we solve again each round.
+
+We independently bound the objective by dropping future reservations and matching the 60 slots to distinct directories, keeping the highest admissible score per directory and stratum. All ten selections attained this upper bound while admitting a feasible reservation.
+
+## IV. EXPERIMENTAL PROTOCOL
+
+## A. Robot, controller, and data
+
+We use the 29-actuated-joint Unitree G1 in a MuJoCobased simulator [16], with a 5 ms physics step and a 20 ms control period. The training library contains 1,506 clips from AMASS [17] and three from LaFAN1 [18], totaling 966,442 frames. The subset was drawn from a qualityfiltered pool of 14,179 retargeted recordings by stratifying on collection, minimum pelvis height, horizontal speed quartile, and duration quartile. A minimum allocation of 150 clips each preserved the two lower height strata.
+
+We identified shoulder angles with changes exceeding π over one or two frames. In affected channels we used a local quadratic projection penalizing squared displacement and twice the squared second difference, subject to an adjacent change limit of 0.396 rad. We recomputed affected velocities. This preprocessing changed pose or velocity entries on 9,892 frames (1.02%) and preserved clip lengths. We used the corrected references for both training branches and for candidate construction. The frozen encoder and cell boundaries had been fitted on the same source clips before correction. We recomputed the cell counts on corrected trajectories.
+
+The screened pool contains 117 low, 333 middle, and 2,371 high pairs. Of these 2,821 pairs, 2,685 qualify initially for seed 10 and 2,695 for seed 11, including 2,654 in common. Selection proceeds independently for each seed.
+
+## B. Matching the training budget
+
+Figure 2 summarizes the experiment. We run Super-Mimic [5] with 4,096 parallel environments and uniform sampling of reset frames. The policy observes ten steps of proprioceptive history and ten future reference frames. The policy encoder and decoder each have hidden widths (2048, 1024, 512, 256) and a 32-dimensional latent interface. This controller representation is separate from the frozen selection encoder. The world model uses three hidden layers of width 2,048. Policy optimization uses a 32-step horizon, batch size 2,048, and discount 0.99. Each update includes ten world-model minibatches of size 2,048 and sequence length eight.
+
+For each seed we start from a common checkpoint at step 6,000 with 2,384 completed updates. Every round adds 3,000 parallel steps, or 12,288,000 environment transitions, per branch. A 40-step warm-up followed by 0.4 updates per step gives 1,184 additional updates. The learning-rate schedule follows the same cosine clock from $2 \times 1 0 ^ { - 4 }$ to $1 . 5 \times 1 0 ^ { - 5 }$ at step 21,000. We restore network and optimizer states and retain existing motion-bin statistics. The expansion branch appends 120 clips per round, reaching 2,109 clips and 1,206,442 frames after five rounds. Both branches finish with 8,304 updates.
+
+All post-fork training uses RTX 5090 GPUs. We reuse the completed first-round original-library runs for the corresponding seeds and verify checkpoint identity, update counts, and learning-rate schedules. Hardware assignment was not randomized. The last round paired runs across hosts with different driver versions. Candidate assessment adds 2,821 × $1 8 \ = \ 5 0 { , } 7 7 8$ rollout attempts per seed and round to the expansion procedure. We match training interactions and optimization steps, leaving the additional cost of screening explicit.
+
+## C. Development panels and outcomes
+
+The first panel has 136 AMASS validation clips. A second, deliberately challenging panel contains 1,200 other AMASS clips excluded from the initial library, with 450 low, 350 middle, and 400 high clips and a maximum length of 1,500 frames. Selection favors demanding postures and fast upright motions. We refer to these panels as AMASS and Stress. The latter measures performance under targeted sampling. Neither panel establishes generalization to unseen people.
+
+Each evaluation starts at the first frame and runs a deterministic policy without action, observation, or reset noise or domain randomization. Failure occurs if the absolute pelvis height error exceeds 0.25 m or if the vertical components of the root-frame gravity vectors differ by more than 0.8. Reaching the clip end is a successful timeout. For clip i with $L _ { i }$ frames, $T _ { i }$ evaluated steps, and per-step reward $u _ { i t }$ we compute
+
+$$
+\begin{array}{c} {r _ {i} = \frac {1}{0 . 1 T _ {i}} \sum_ {t = 1} ^ {T _ {i}} u _ {i t}, \qquad p _ {i} = T _ {i} / L _ {i},} \\ {R _ {\mathrm{obs}} = \frac {1}{N} \sum_ {i} r _ {i}, \qquad R _ {\mathrm{full}} = \frac {1}{N} \sum_ {i} p _ {i} r _ {i}.} \end{array}\tag{7}
+$$
+
+The nominal reward ceiling is 0.1 per step. Rewards combine root and body tracking with action-rate and joint-limit penalties. Both metrics weight clips equally and retain failures. Observed return averages over executed steps. Full return assigns zero to unexecuted frames. We also count failures $F .$
+
+## D. Endpoint rule and scope of inference
+
+We fixed five rounds and the following rule before firstbatch selection. Of three evaluations spaced 1,000 steps apart, only the last determines each round’s result. Both seeds must improve AMASS $R _ { \mathrm { o b s } }$ over their own preceding round and concurrent control. Mean $R _ { \mathrm { f u l l } }$ across seeds must match or exceed the control on both panels, with no more total Stress failures. We complete all five rounds but require all five to pass before independent evaluation.
+
+Successive comparisons per seed share training history, and counts are descriptive. Directory reweighting and reward decomposition are post hoc. We specified the withindirectory study after two rounds and before computing matched contrasts.
+
+## V. RESULTS
+
+## A. Progress and paired advantage diverge
+
+Both expanded runs improve observed AMASS return in rounds one, two, three, and five (Fig. 3). First-round gains of 0.03002 and 0.01720 trail control gains of 0.04101 and 0.06552. Round two yields a positive mean gap, but seedlevel gaps have opposite signs (Table I).
+
+Round three alone satisfies the joint criterion. Per clip, full return exceeds the controls on 115 and 104 of 136 AMASS clips and 894 and 853 of 1,200 Stress clips. Four fewer Stress failures for seed 10 and three more for seed 11 yield one fewer failure overall.
+
+In round four both expanded policies regress as both controls improve. Round five restores 0.02144 and 0.02983 in observed AMASS return, bringing the policies to 0.68701 and 0.67654 against controls of 0.69224 and 0.69008. Across ten observed-return comparisons, $I _ { r } > 0$ holds eight times and $\Delta _ { r } > 0$ three times. Because only round three met the joint criterion, the curriculum did not qualify for independent evaluation.
+
+![](images/66bc4e9c1a6d3bd36361f16039f734454a3ecd42c7959a140b1510bf95e12947.jpg)  
+Expansion round  
+Fig. 3. Fixed endpoints for each seed. Round zero is the common starting point. Higher is better in (a)–(c) and lower in (d). Shading marks the only round satisfying the joint development criterion. Lines connect successive evaluations of the same training branch.
+
+TABLE I  
+EXPANDED MINUS ORIGINAL AT FIXED ENDPOINTS. RETURN DIFFERENCES ARE IN UNITS OF $1 0 ^ { - 3 }$ . THE TWO FULL-RETURN COLUMNS AVERAGE SEEDS. $\Delta F$ SUMS STRESS FAILURE DIFFERENCES ACROSS SEEDS.
+
+<table><tr><td rowspan="2">Round</td><td colspan="2">AMASS Δ $R_{\text{obs}}$ </td><td colspan="2">Mean Δ $R_{\text{full}}$ </td><td rowspan="2">ΔF</td></tr><tr><td>S10</td><td>S11</td><td>AMASS</td><td>Stress</td></tr><tr><td>1</td><td>-11.00</td><td>-48.32</td><td>-33.33</td><td>-49.25</td><td>-6</td></tr><tr><td>2</td><td>+18.60</td><td>-9.71</td><td>-2.60</td><td>-11.20</td><td>0</td></tr><tr><td>3</td><td>+37.04</td><td>+22.76</td><td>+27.75</td><td>+32.66</td><td>-1</td></tr><tr><td>4</td><td>-5.85</td><td>-21.09</td><td>-10.55</td><td>-17.42</td><td>+19</td></tr><tr><td>5</td><td>-5.23</td><td>-13.54</td><td>-8.83</td><td>-14.49</td><td>+3</td></tr></table>
+
+## B. Does a different first batch change the comparison?
+
+Five additional development runs per seed share the initial checkpoint, control, and update budget. They probe firstbatch sensitivity under different selection constraints.
+
+The representative set rewards similarity to difficult examples from other clips using the inner product of square-root cell frequencies. Its matched comparison preserves height and speed with an absolute $M _ { i }$ difference of at most 0.015 per pair. A separate size comparison selects 90 pairs by (5) and a nested subset of 60 with matched proportions of speed and height. A transition-based set replaces members of the subset to improve coverage of consecutive cell pairs, retaining at least 93% of the summed individual singlewindow gains. It matches speed and height and restricts deviations in both $M _ { i }$ and mean start-of-clip return to 0.02. The final row is the curriculum in (6).
+
+No first batch beats the control on observed AMASS return for both seeds (Table II). Increasing the nested batch by 50% adds 0.020 to seed 10’s observed return and subtracts 0.022 from seed 11’s. The transition objective yields a near-zero mean AMASS gap alongside 49 extra Stress failures. Figure 4 tracks the directory-quota runs through the remaining rounds.
+
+TABLE II  
+FIRST-ROUND SENSITIVITY. ALL GAPS USE THE SAME ORIGINAL-LIBRARY CONTROL PER SEED. RETURNS ARE SCALED BY $1 0 ^ { 3 }$ . STRESS COLUMNS GIVE THE MEAN FULL-RETURN DIFFERENCE AND TOTAL FAILURE DIFFERENCE.
+
+<table><tr><td rowspan="2">Selection</td><td rowspan="2">Pairs</td><td colspan="2">AMASS  $\Delta R_{\text{obs}}$ </td><td colspan="2">Stress</td></tr><tr><td>S10</td><td>S11</td><td> $\Delta R_{\text{full}}$ </td><td> $\Delta F$ </td></tr><tr><td>Representative</td><td>60</td><td>-21.7</td><td>-6.8</td><td>-26.5</td><td>-5</td></tr><tr><td>Difficulty match</td><td>60</td><td>+2.8</td><td>-42.3</td><td>-29.6</td><td>-2</td></tr><tr><td>Nested subset</td><td>60</td><td>+2.5</td><td>-2.9</td><td>+0.8</td><td>+22</td></tr><tr><td>Larger batch</td><td>90</td><td>+22.4</td><td>-24.9</td><td>-25.2</td><td>+9</td></tr><tr><td>Transitions</td><td>60</td><td>+21.9</td><td>-22.0</td><td>-16.6</td><td>+49</td></tr><tr><td>Directory quota</td><td>60</td><td>-11.0</td><td>-48.3</td><td>-49.2</td><td>-6</td></tr></table>
+
+## C. Sensitivity to recording composition
+
+For each recording directory d in Stress, let $n _ { d }$ be its size and $\bar { \delta } _ { d }$ its mean full-return gap. We replace the primary weights $n _ { d } / 1 2 0 0$ with equal weights 1/284. Separately, we delete each directory in turn, weighting remaining clips equally.
+
+In Fig. 5, the smallest round-three gaps after any deletion are +0.03199 and +0.03138. Even the largest round-five gaps are negative, −0.02050 and −0.00719. Equal directory weights preserve these signs, although the seed-10 round-five estimate shifts from −0.02114 to −0.03251. In round four, deleting one directory can change the sign for seed 10.
+
+(c) Added motion share (%)  
+![](images/8a5bbbe294ceb68ec3939e34a1d0fd2349ddbcec61715402674041afe5bdbe60.jpg)
+
+![](images/3d9b3b88829c657fece5a51ef851386d51ec1e463d27480d542e408d9b32d36d.jpg)
+
+![](images/cffc792d58d98f2127b10c4c24f89c896733c56d00fd3647ae2022ec1f08e400.jpg)  
+Fig. 4. From selection to realized practice. (a) Joint log-coverage gain $G ( S _ { r } )$ for each batch. (b) Number of selected pairs that change when updating difficulty or cell frequency on the common eligible set. Bars average the two seeds. Circles and squares show seeds 10 and 11. (c) Cumulative additions as a share of stored frames, environment transitions, and policy-update starts, averaged over seeds within each round.
+
+![](images/cdf0c1dec9789eac5c13aed35eefad5702c78bb8201e8dbdee3b6395dff5fbbc.jpg)  
+Fig. 5. Stress full-return gaps by seed. Horizontal ticks give the clipweighted result. Vertical segments span the values obtained by deleting each of 284 recording directories in turn. Open symbols give the equally weighted directory mean. These ranges describe sensitivity to sample composition.
+
+## VI. ANALYSIS OF SELECTION AND TRACKING
+
+## A. What changes the selected references?
+
+By round five, 2,491 and 2,746 pairs still pass the policy screen. Excluding overlap with earlier selections reduces the usable sets to 1,314 and 1,505, roughly half the initial supply.
+
+To separate the roles of $M _ { i }$ and $n _ { j }$ in (5), we restrict each adjacent comparison to pairs eligible under both policies and fix exclusions and remaining quotas. We solve all four combinations of old and updated inputs. We count replacements as 60 minus the intersection size, changing one input at a time and averaging over both orders.
+
+Updating difficulty replaces 19 to 27 pairs across eight comparisons, versus 1 to 4.5 for cell frequencies (Fig. 4b). This offline test measures batch-selection sensitivity only. Measuring downstream policy effects would require retraining.
+
+Selected mean $M _ { i }$ rises from 0.665 to 0.876 and from 0.640 to 0.856. Joint gains fall from 10.06 to 3.71 and from 10.47 to 3.85, partly reflecting diminishing returns in (5). Across all ten batches, summing individual gains overstates joint gain by 1.97% to 3.14%. The largest joint gains occur in round one, when both policies trail the controls.
+
+## B. How much practice reaches the controller?
+
+By round five, 240,000 added frames form 19.89% of the library. Realized practice reaches only 13.25% and 13.42% of environment transitions in the two runs. Policy updates start on added references 13.72% and 13.88% of the time (Fig. 4c). Residual episode durations, termination, and replay sampling can all shift exposure after reset.
+
+The trainer tracks return in 50-frame bins. Since the first target follows the reset frame, only 49 of 400 nominal resets can reach the first bin. All 400 can reach the last bin given successful tracking. In all ten batches, fewer new clips show a changed statistic in the first bin than in the last after one block. For the last batch we count 90 versus 120 and 95 versus 120. Unchanged values cannot rule out practice.
+
+## C. Is the benefit specific to practiced intervals?
+
+A positive paired gap on an added reference can reflect broad policy improvement. To test whether practiced intervals gain more, we match each first-round selection to an unselected candidate from the same directory, height stratum, and speed factor. Candidates cannot share source time or pose hashes with the first batch. Each match minimizes the absolute difference in initial $M _ { i }$ within a 0.03 tolerance. Only 22 of 60 directories for seed 10 and 24 of 60 for seed 11 admit matches.
+
+We keep these pairs fixed through round four, the final round for which both branches have the requisite candidate replays. For each policy we recompute (3) with full returns over the remaining horizon from each offset, retaining early terminations. Let $A _ { i }$ be the expanded policy’s score minus the original policy’s score on interval i. For selected interval $i _ { d }$ and match $j _ { d } ,$ the local contrast is
+
+$$
+\ell_ {d} = A _ {i _ {d}} - A _ {j _ {d}}.\tag{8}
+$$
+
+We resample directories with replacement within seed, retaining both intervals and both policies in each draw. The intervals in Fig. 6 describe variation over this matched subset for fixed policies.
+
+At round three, expanded policies gain 0.01952 and 0.02664 on selected references and 0.01775 and 0.02218 on matched candidates. Local contrasts of 0.00177 and 0.00446 both have intervals spanning zero. These exploratory tests apply no multiplicity correction. Seed 10 has a negative first-round contrast of −0.01169 with interval [−0.02204, −0.00138], and the other seven intervals include zero. Later additions can touch initially unselected intervals. Excluding those pairs cuts the sample to six and seven directories at round four. Sparse matches and later reuse limit inference on direct practice and transfer.
+
+![](images/df8d0fd7c9c618830f149db73573f4e802b58cbc5e75b37a805cc671c4e87ab4.jpg)  
+Paired diference in full return (×10⁻³)  
+Fig. 6. First-batch references and same-directory matches. Points in (a) and (b) show expanded minus original return on the indicated references. Panel (c) subtracts the matched contrast from the selected contrast within each directory. Lines are 95% percentile intervals from 10,000 paired directory resamples, conditional on the fitted policies. The same initial matches are followed through round four.
+
+TABLE III  
+ROUND-FIVE OUTCOMES ON IDENTICAL REFERENCES. BOTH AND NEITHER COUNT JOINT SUCCESSES AND FAILURES. E ONLY AND B ONLY COUNT EXCLUSIVE SUCCESSES. THE LAST COLUMN IS THE CONTRIBUTION OF JOINT SUCCESSES TO THE FULL-RETURN GAP, SCALED BY 10<sup>3</sup>.
+
+<table><tr><td>Panel</td><td>Seed</td><td>Both</td><td>E only</td><td>B only</td><td>Neither</td><td>Both gap</td></tr><tr><td rowspan="2">AMASS</td><td>10</td><td>130</td><td>3</td><td>2</td><td>1</td><td>-6.48</td></tr><tr><td>11</td><td>132</td><td>2</td><td>1</td><td>1</td><td>-13.97</td></tr><tr><td rowspan="2">Stress</td><td>10</td><td>1,148</td><td>12</td><td>12</td><td>28</td><td>-23.77</td></tr><tr><td>11</td><td>1,151</td><td>3</td><td>6</td><td>40</td><td>-6.57</td></tr></table>
+
+## D. Why completion and tracking quality disagree
+
+Both seed-10 policies fail on 40 Stress clips in round five, and only 28 failures overlap (Table III). The 1,148 joint successes contribute −0.02377 after division by the entire panel size. Other outcomes partially offset this deficit, giving −0.02114 overall. Failure counts alone miss changes in precision and in which clips fail.
+
+We further decompose each clip’s contribution using the exact midpoint identity
+
+$$
+p ^ {\mathrm{E}} r ^ {\mathrm{E}} - p ^ {\mathrm{B}} r ^ {\mathrm{B}} = \bar {p} (r ^ {\mathrm{E}} - r ^ {\mathrm{B}}) + \bar {r} (p ^ {\mathrm{E}} - p ^ {\mathrm{B}}),\tag{9}
+$$
+
+where bars denote the average across branches on the same clip. The first term measures changes in executed-step reward at the average completion fraction. The second captures changes in completion at the average reward. We split the first term into the logged root-orientation reward and all remaining terms.
+
+TABLE IV  
+HISTORICAL EXPERIMENT WITH VALIDATION-SELECTED CHECKPOINTS. EACH ROW AVERAGES TWO SEEDS. BONES-SEED RETURN AND FAILURE COUNTS REFER TO THE SAME 129,491-CLIP EVALUATION SUBSET.
+
+<table><tr><td rowspan="2">Round</td><td colspan="2">Observed return</td><td colspan="2">Failures</td></tr><tr><td>Expanded</td><td>Original</td><td>Expanded</td><td>Original</td></tr><tr><td>0</td><td>0.79649</td><td>0.79649</td><td>1,697</td><td>1,697</td></tr><tr><td>1</td><td>0.80925</td><td>0.81110</td><td>2,066.5</td><td>1,529</td></tr><tr><td>2</td><td>0.81201</td><td>0.80978</td><td>1,447.5</td><td>1,634.5</td></tr><tr><td>3</td><td>0.81911</td><td>0.81586</td><td>1,473.5</td><td>1,741</td></tr><tr><td>4</td><td>0.82243</td><td>0.82336</td><td>1,542</td><td>1,639.5</td></tr><tr><td>5</td><td>0.82525</td><td>0.82146</td><td>1,445</td><td>1,766</td></tr></table>
+
+At round five, each expanded policy completes one more AMASS clip than its control, but full return trails by 0.00637 for seed 10 and 0.01130 for seed 11. The root-orientation component contributes −0.00528 and −0.00918, respectively. Completion contributes −0.00097 and +0.00232. In round three the orientation contributions were positive, +0.02143 and +0.01451. These values identify a component of the measured change. They do not identify a cause of the policy update or predict the effect of changing the reward function.
+
+## VII. DISCUSSION
+
+## A. Historical results under checkpoint selection
+
+An earlier experiment used more mature policies from steps 25,000 and 24,000 for seeds 10 and 11, respectively. Both training clocks resumed at step 25,000. Each round added 450 clips of 300 frames, equally divided among the three height strata. Candidates included mirrors, retiming, and bridged sequences. The selection favored difficult feasible references within each stratum. Each branch trained for 6,000 steps per round and continued from its final state. Evaluation used one of six checkpoints per round chosen with both development panels. The chosen checkpoints could therefore differ in training age across branches.
+
+Checkpoint selection reverses the sign of the final AMASS increment. Selected round-four expansion checkpoints at steps 46,000 and 47,000 average 0.77713, above the 0.77067 mean of the two checkpoints used to resume training at step 49,000. Round-five selection retains both endpoints at step 55,000 with mean 0.77693, a 0.00020 drop from the selected pair and a 0.00626 gain over the actual starting pair.
+
+On the recorded subset of BONES-SEED [19], the expanded mean increases in all five rounds (Table IV). At the last round, mean return exceeds the original library by 0.00379 and the expanded policies average 321 fewer failures. On AMASS the expanded mean trails the concurrent control by 0.00020. Only one of the ten seed–round comparisons improves both returns and reduces BONES-SEED failures relative to both its preceding checkpoint and the concurrent control.
+
+The earlier procedure also relaxed ground-support checks to fill low-posture quotas. On reinspection, 509 and 503 of the respective 750 low clips contained over 62 consecutive frames with all collision bodies more than 5 cm above the ground. The main study enforces the same support checks for all strata. The historical and main protocols differ in starting policy, candidates, budgets, and endpoint selection. Their contrast cannot isolate the effect of any single design choice. Only the historical policies were evaluated on BONES-SEED.
+
+## B. Implications and limitations
+
+The reversal after round three does not show that the fourth batch harmed tracking. Isolating that batch would require forking the round-three expanded policy into a second branch trained for the same duration with its library held fixed.
+
+Changing the library alters references, revisitation of original motions, and data available to the world model. A difficulty-only selection arm with identical quotas could isolate the added value of coverage. Matching actual practice time across arms could further distinguish exposure from reference content.
+
+Two seeds on one robot model limit scope, and resampling recordings cannot replace additional training seeds. The panels informed earlier development, and the first-round control results were already known. Hardware deployment and generalization to new motion collections remain untested.
+
+## VIII. CONCLUSION
+
+PACEM added 60 motion pairs from 60 recording directories per round for five rounds in both simulated runs. AMASS return improved over the preceding round in eight of ten comparisons and exceeded matched continuation in three. All five rounds had to pass for independent evaluation, and only round three met the joint criterion. Post hoc AMASS analysis showed broad clip gains and positive root-orientation differences in round three. Relative to controls in round five, each expanded policy completed one extra AMASS clip yet had lower full return, with negative orientation differences accounting for most of the deficit.
+
+## ACKNOWLEDGMENT
+
+OpenAI Codex (GPT-6) wrote the initial draft and generated analysis code, figures, and tables from the experimental records. Gemini 4 Carbon High revised the English prose, and Codex performed review and Chinese revision.
+
+## REFERENCES
+
+[1] X. B. Peng, P. Abbeel, S. Levine, and M. van de Panne, “DeepMimic: Example-guided deep reinforcement learning of physics-based character skills,” ACM Trans. Graph., vol. 37, no. 4, Art. no. 143, 2018.
+
+[2] Z. Luo, J. Cao, A. Winkler, K. Kitani, and W. Xu, “Perpetual humanoid control for real-time simulated avatars,” in Proc. IEEE/CVF Int. Conf. Comput. Vis., 2023, doi: 10.1109/ICCV51070.2023.01000.
+
+[3] Q. Liao et al., “BeyondMimic: From motion tracking to versatile humanoid control via guided diffusion,” Sci. Robot., vol. 11, no. 117, Art. no. eadx8924, 2026.
+
+[4] Z. Luo et al., “SONIC: Supersizing motion tracking for natural humanoid whole-body control,” arXiv:2511.07820, 2025.
+
+[5] Q. Liao et al., “SuperMimic: Scaling humanoid whole-body control with one differentiable world model,” arXiv:2610.28480, 2026.
+
+[6] C. Florensa, D. Held, M. Wulfmeier, M. Zhang, and P. Abbeel, “Reverse curriculum generation for reinforcement learning,” in Proc. Conf. Robot Learn., 2017, pp. 482–495.
+
+[7] C. Florensa, D. Held, X. Geng, and P. Abbeel, “Automatic goal generation for reinforcement learning agents,” in Proc. Int. Conf. Mach. Learn., 2018, pp. 1515–1528.
+
+[8] C. Yang, Y. Sun, P. Ye, X. Chen, C. Yu, and T. Chen, “EGM: Efficiently learning general motion tracking policy for high dynamic humanoid whole-body control,” arXiv:2512.19043, 2025.
+
+[9] Y. Ma et al., “Extreme-RGMT: Continual learning of highly dynamic skills for robust generalist humanoid control,” arXiv:2607.20110, 2026.
+
+[10] T. Wang et al., “MotionBricks: Scalable real-time motions with modular latent generative model and smart primitives,” arXiv:2604.24833, 2026.
+
+[11] D. P. Kingma and M. Welling, “Auto-encoding variational Bayes,” in Proc. Int. Conf. Learn. Represent., 2014, arXiv:1312.6114.
+
+[12] P. Henderson, R. Islam, P. Bachman, J. Pineau, D. Precup, and D. Meger, “Deep reinforcement learning that matters,” in Proc. AAAI Conf. Artif. Intell., 2018, pp. 3207–3214.
+
+[13] L. Engstrom et al., “Implementation matters in deep policy gradients: A case study on PPO and TRPO,” in Proc. Int. Conf. Learn. Represent., 2020.
+
+[14] R. Agarwal, M. Schwarzer, P. S. Castro, A. Courville, and M. G. Bellemare, “Deep reinforcement learning at the edge of the statistical precipice,” in Adv. Neural Inf. Process. Syst., vol. 34, 2021, pp. 29304– 29320.
+
+[15] Y. Zhou, C. Barnes, J. Lu, J. Yang, and H. Li, “On the continuity of rotation representations in neural networks,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2019, pp. 5745–5753.
+
+[16] E. Todorov, T. Erez, and Y. Tassa, “MuJoCo: A physics engine for model-based control,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst., 2012, pp. 5026–5033.
+
+[17] N. Mahmood, N. Ghorbani, N. F. Troje, G. Pons-Moll, and M. J. Black, “AMASS: Archive of motion capture as surface shapes,” in Proc. IEEE/CVF Int. Conf. Comput. Vis., 2019, pp. 5442–5451.
+
+[18] F. G. Harvey, M. Yurick, D. Nowrouzezahrai, and C. Pal, “Robust motion in-betweening,” ACM Trans. Graph., vol. 39, no. 4, Art. no. 60, 2020.
+
+[19] Bones Studio, “BONES-SEED,” motion capture dataset. [Online]. Available: https://huggingface.co/datasets/bones-studio/seed

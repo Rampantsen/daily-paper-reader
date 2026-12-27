@@ -1,0 +1,241 @@
+# MemSeek: Learning Whole-Body Search and Spatial-Memory Recall for Humanoid VLAs
+
+Daesol Cho<sup>1</sup>, Wontaek Kim<sup>1</sup>, Donghoon Baek<sup>1</sup>, Jeongeun Park<sup>1</sup>, Jinwoong Park<sup>2</sup>, Akash Iyer<sup>1</sup>, Joobee Park<sup>1</sup>, Andrew Lieu<sup>3</sup>, Jeonghwan Kim<sup>1</sup>, Vineet Kulkarni<sup>1</sup>, Jude Rifai<sup>1</sup>, MinKi Kim<sup>4</sup>, JinSeong Park<sup>4</sup>, Seong-yeol Yoo<sup>4</sup>, Jeyoun Dong<sup>5</sup>, Joonho Lee<sup>6</sup>, Sehoon Ha<sup>1</sup>
+
+<sup>1</sup>Georgia Institute of Technology <sup>2</sup>Korea Advanced Institute of Science & Technology <sup>3</sup>Fulton Science Academy Private School <sup>4</sup>Keimyung University <sup>5</sup>Electronics and Telecommunications Research Institute <sup>6</sup>Neuromeka
+
+![](images/9e66fbe85d9cf4152f574fac27893f3675646c88aff8b73070dbab703a55b092.jpg)  
+Fig. 1. MemSeek searches for objects it has not yet observed, returns to objects it remembers and searches again when a remembered object has moved (1) The robot scans the room and stores the basket and the table with the towel as 3D boxes (purple). (2) It walks to the table and picks up the towel. (3) The basket is now out of view, so a memory path turns the robot toward it. (4, 5) A person moves the basket twice (purple arrows). After each move, the robot searches for the basket again and finally places the towel in it. Yellow, blue and green mark the search, recall and act phases.
+
+Abstract—Everyday tasks are often partially observable, and people handle them by finding unobserved objects through active perception and returning to observed ones through spatial memory. However, prior robot policies focus on only one of the two. We hypothesize that coordinating visual search and memory-guided return within one vision-language-action (VLA) policy improves task performance over either ability alone. Coordinating the two is challenging because the same body and gaze motions draw on different information: the current image during search and the memory of an object outside the image during return. We present MemSeek, a whole-body VLA that selects its current target from a map-anchored object memory. A vision path learns to search from the current image through demonstrations with a head-following neck camera, and a gated memory path learns to return to the selected out-of-view target from the memory. To train both paths, we collected 60 hours of teleoperated demonstrations with whole-body, dexterous-hand and neck actions. Given language instructions, MemSeek enables a real Unitree G1 to carry a frying pan, push a laundry basket and kick a ball in scenes where the required objects are not all in view. In preliminary trials, its learned search reached an unobserved object in 39.8% less time than a scripted scan, and its memory found a hidden target in 64.2% less time than π<sub>0.5</sub>. Project page: https://dscho1234.github.io/MemSeek/
+
+## I. INTRODUCTION
+
+To assist people in everyday tasks, humanoid robots should be able to find and interact with objects spread across a room. These objects are not always visible: some have yet to be located, while others leave the robot’s view as it moves. These tasks are therefore partially observable, and success depends on acquiring new observations and on retaining earlier ones. Humans combine active perception, which directs gaze through head and body movements to seek relevant information [22], with spatial memory, which retains observed object locations for later use [6, 17].
+
+Vision-language-action (VLA) models [16] provide a framework for integrating these abilities with language-conditioned whole-body control [14, 21, 7, 10, 8, 25]. Existing works, however, focus on only one of the two, either active perception [30, 12] or a memory of observed objects [3, 19]. This leaves out how the two depend on each other: a search determines which objects the memory holds, and the memory determines whether the robot has to search again or can return directly. Our goal is to develop a unified humanoid VLA that learns visual search, memory-guided return and manipulation from the same demonstrations, so that its tasks can extend beyond the current view.
+
+Our central hypothesis is that coordinating visual search and memory-guided return within one policy improves task performance over either ability alone in partially observable real-world scenarios. We expect this policy to reach out-ofview objects sooner than a policy that lacks either ability. Given the same camera view, the robot should head toward different locations depending on where it remembers seeing the target. This would indicate that it acts on its memory.
+
+Bringing these behaviors into a single policy requires both remembering where objects were seen and acting on that memory. A brief head turn during a demonstration may reveal an object that the robot approaches many steps later, from a different pose and with the object out of view. Prior work shows that robots can learn where to look from demonstrations [4, 26, 27], but a short observation window can exclude the very sighting that explains a later return. Storing past views preserves earlier sightings [24, 27, 20], though the policy must still infer where the target lies relative to its current pose. Other approaches store 3D object locations explicitly, using a scripted scan to populate the memory [9]. Acting on the memory also requires identifying the object that the current step needs and switching among three phases as this object leaves and re-enters the view: search when it has not been located, recall when it is remembered but out of view, and act when it is visible. Therefore, the policy has to learn from the same demonstrations both where to look and when to rely on what it remembers rather than on what it currently sees.
+
+Our key idea is to derive the phase from an explicit selection of the current target among the remembered objects and to let the memory drive body and gaze only during recall. We present MemSeek, a whole-body VLA that realizes this idea with three components. Figure 2 shows the overall architecture. (i) The vision path reads the images and generates commands for every joint, including those of an actuated neck camera. It learns the search from our demonstrations, in which the neck camera follows the demonstrator’s head. (ii) An object memory tracks every observed object as a 3D box in a map [5] with appearance features [23, 29]. The vision path selects the current target among them, or none for an unobserved target. (iii) While the selected target is remembered but out of view, a gate assigns body and gaze to a memory path. This path reads the selected objects and the robot’s state, not the image.
+
+Trained on 2,167 teleoperated demonstrations of 38 tasks that we collected, 60 hours in total, MemSeek enables a real Unitree G1 to carry a frying pan, push a laundry basket and kick a ball from language instructions, even when the required objects are not all in view. Public humanoid datasets keep the camera fixed or record neck motion only in tasks without search [10, 3, 28], whereas our demonstrations record neck motion in tasks with both search and return. In preliminary trials, the learned search reached an unobserved object after a median of 20.6 s versus 34.2 s for a scripted scan, and MemSeek brought a hidden target back into view in 39.0 s versus 108.8 s for $\pi _ { 0 . 5 }$ [16]. The vision path alone read the same memory but first turned to the same side in most trials, so the memory helps only when it drives body and gaze. These preliminary results are consistent with the expectations. In summary, our contributions are:
+
+• MemSeek, a whole-body VLA that decides whether to search, return or act by selecting its target from a mapanchored object memory.
+
+• A two-stage training scheme that adds the memory path to a frozen vision path, so that the robot learns the return without changing its learned search and manipulation.
+
+• Real-robot experiments that show MemSeek completing diverse whole-body loco-manipulation tasks in partially observable scenes.
+
+• A 60-hour dataset of 2,167 teleoperated whole-body demonstrations with dexterous hands and neck-camera gaze in tasks with search and return, to be released.
+
+## II. MEMSEEK
+
+MemSeek is a whole-body VLA designed for tasks in which the required objects are not always in view. A task consists of sub-tasks, each with one target object, such as picking up a towel and then placing it in a basket. With respect to its current target, the robot is in one of three phases: search while the target has not been observed, recall while it has been observed but is out of view, and act while it is in view.
+
+Such tasks pose three challenges. First, the robot should know where each observed object lies now, although the robot has moved since. Second, it should identify its target among these objects and, with it, its phase, which the current image does not show. Third, the remembered position of an out-ofview target should drive body and gaze in place of the image.
+
+MemSeek overcomes these challenges with three components trained in two stages (Fig. 2). First, an object memory stores each observed object as a 3D box in a map, so that its current direction, distance and visibility follow from geometry (Sec. II-B). Second, a vision path selects the current target among them and predicts its own phase from this selection (Sec. II-C). Third, during recall, a gate assigns body and gaze to a memory path that reads the remembered objects instead of the image (Sec. II-D). We train the vision path first and then the memory path with the vision path frozen, so that the robot acts exactly as the vision path whenever the gate is closed.
+
+## A. Robot, Action Space and Dataset
+
+We use a Unitree G1 humanoid with two 6-DoF dexterous hands and a 2-DoF (yaw, pitch) neck [28] that carries a ZED Mini stereo camera. An action $a \in \mathbb { R } ^ { 4 7 }$ holds absolute targets for the 29 body joints, 12 hand joints and 2 neck joints, together with the pelvis orientation as a quaternion. The policy outputs chunks $A _ { t } \ = \ ( a _ { t , 1 } , \dotsc , a _ { t , H } )$ of $H { = } 5 0$ actions. A whole-body motion tracker [13] tracks the leg, waist and pelvis targets, and joint controllers track the others.
+
+![](images/3f1ad213de943c1954db0b4fcb4beb364d27e66c2d5a196e0a7474394120216a.jpg)  
+Fig. 2. Overview. (1) The vision path generates every joint and predicts the target distribution α<sub>t</sub>. (2) With the vision path frozen, the memory path reads the five objects of highest α and the body state, but not the image or the instruction. It generates a plan $P _ { t }$ and reads it back to generate body and gaze Losses are shown in red. Right: at test time, the gate assigns body and gaze to the memory path while the selected target is remembered but out of view.
+
+Dataset. We collected 2,167 demonstrations of 38 tasks by teleoperation in virtual reality, with 60 hours of neck-camera images, joint states and actions. In each of our tasks, the objects lie around the robot in a room, so the robot has to move its gaze, turn or walk to find them, and many demonstrations also include a return to an object that has left the view. We will release the dataset so that other humanoid VLAs can also learn search and return from demonstrations.
+
+## B. Object Memory and Training Labels
+
+Object memory. The object memory stores up to N=64 observed objects as 3D boxes in a map expressed in a fixed world frame. We use stereo-inertial ORB-SLAM3 [2] to estimate the camera pose $T _ { t } \in S E ( 3 )$ and Boxer [5] to track objects in the same frame. We update the map incrementally during each demonstration and at test time. An object stays in the map while it is out of view and is removed when its box is in view but the object is no longer detected.
+
+Object features. At every frame, we compute the geometry $g _ { t , j } \in \mathbb { R } ^ { 3 6 }$ of object j in the current camera frame from its box and the pose $T _ { t } \colon$ the box corners, center, size and orientation. It also holds the horizontal distance $d _ { t , j }$ and angle $\varphi _ { t , j }$ from the camera to the box center, with the angle measured from the camera’s heading. Finally, it holds the visibility $\nu _ { t , j } \in \{ 0 , 1 \}$ which is 1 when the box projects into the image. Each object also carries two appearance features: patch features of the last frame in which it was visible, averaged over its projected box. A DINOv3 [23] feature $f _ { j } ^ { \mathrm { D } }$ re-identifies the object, and a SigLIP [29] feature $f _ { j } ^ { \mathrm { S } }$ matches it to the instruction.
+
+Target and phase labels for training. Offline, Qwen3.5 [18] segments each demonstration into sub-tasks and names the target object of each sub-task. The tracked object that matches this name becomes the target. We then label every frame with the target $k _ { t } ^ { \star } \in \{ 1 , \ldots , N , \emptyset \}$ , where $\mathcal { D }$ (none) means that the sub-task names no target or that no tracked object matches it. Each frame also receives the phase $y _ { t } \in$ {search, recall, act}: search until the target is first tracked, act when its box projects into the image, and recall otherwise. On act and recall frames, we also label the target’s angle sector $\bar { \varphi } _ { t }$ (eight $4 5 ^ { \circ }$ sectors or a ninth within 0.5 m) and distance bin $\bar { d } _ { t }$ (split at 1, 2 and 4 m). These labels supervise the target and phase heads (Sec. II-C).
+
+## C. Vision Path
+
+The phase and the gate depend on which remembered object is the current target, and this target changes with the sub-task in progress. The vision path therefore selects it by querying the memory with the state of its VLM, which reads the instruction, the images and the robot’s proprioception.
+
+Backbone and inputs. The vision path adopts $\pi _ { 0 . 5 } \mathrm { ^ { 5 } s }$ [16] VLM backbone and action expert. The action expert attends to the keys and values $\mathrm { K V } ( o _ { t } )$ that the VLM computes from the observation $o _ { t }$ at every layer. The observation consists of the current image, the instruction, the proprioceptive state $q _ { t }$ and a MEM-style visual history [24]. Its six frames are one second apart and fused by temporal attention in the vision encoder. Target selection. Each object $j$ becomes a token $\begin{array} { r l } { m _ { t , j } } & { { } = } \end{array}$ $\mathrm { L N } \big ( \mathrm { M L P } _ { \mathrm { g } } ( g _ { t , j } ) + \mathrm { M L P } _ { \mathrm { D } } ( f _ { j } ^ { \mathrm { D } } ) + \mathrm { M L P } _ { \mathrm { S } } ( f _ { j } ^ { \mathrm { S } } ) \big )$ , where LN is layer normalization. A target head selects one of these objects, or none if no remembered object is the target. It is a crossattention layer whose query $c _ { t }$ is the VLM’s hidden state at the last instruction token and whose keys and values are the object tokens, with a constant zero logit appended for ∅. Its logits $z _ { t , j }$ give the target distribution $\alpha _ { t } = \mathrm { s o f t m a x } ( [ z _ { t , 1 } , \dots , z _ { t , N } , 0 ] )$ and the selected target $\hat { k } _ { t } = \arg \operatorname* { m a x } \alpha _ { t }$ . Its output $r _ { t }$ is the $\alpha _ { t }$ -weighted sum of the values.
+
+Phase. The current image does not show the phase, so the vision path predicts it. A phase head is an MLP on $c , \ r _ { t }$ and the expected visibility $\begin{array} { r } { \bar { \nu } _ { t } = \sum _ { j } \alpha _ { t , j } \nu _ { t , j } } \end{array}$ . It predicts a distribution $\hat { p } _ { t }$ over the phase and distributions $\hat { p } _ { t } ^ { \varphi }$ and $\hat { p } _ { t } ^ { d }$ over the 9 angle sectors and the 4 distance bins.
+
+Action expert conditioning. The action expert attends to $\mathrm { K V } ( o _ { t } )$ and to $r _ { t }$ as an additional token. It also receives the predicted phase and the target’s position as two embeddings, which enter through its flow-time conditioning (AdaLN [15]) and make its actions phase-aware. The phase embedding $e _ { t } ^ { y } = E ^ { \top } \hat { p } _ { t }$ weights the learnable rows of $E$ (one per phase) by the predicted distribution, and the position embedding $e _ { t } ^ { g }$ encodes the objects’ horizontal positions weighted by $\alpha _ { t }$
+
+Training. The action expert v<sub>θ</sub> is trained by flow matching [11]. With noise $\epsilon \sim \mathcal { N } ( 0 , I )$ and a flow time $\tau \in [ 0 , 1 ]$ , it predicts the velocity of the noisy chunk $A _ { t } ^ { \tau } = \tau \epsilon + ( 1 - \tau ) A _ { t }$ given the conditioning $C _ { t } = ( \mathrm { K V } ( o _ { t } ) , r _ { t } , e _ { t } ^ { y } , e _ { t } ^ { g } )$
+
+$$
+\mathcal {L} _ {\mathrm{FM}} = \mathbb {E} _ {\tau , \epsilon} \big \| v _ {\theta} (A _ {t} ^ {\tau}, \tau \mid C _ {t}) - (\epsilon - A _ {t}) \big \| ^ {2}.\tag{1}
+$$
+
+We apply training-time real-time chunking [1], which makes consecutive chunks continuous under inference delay.
+
+The heads are trained with cross-entropy losses: ${ \mathcal { L } } _ { \mathrm { p h a s e } } =$ $- \log \hat { p } _ { t } ( y _ { t } )$ on labeled frames, ${ \mathcal { L } } _ { \mathrm { d i r } } ~ = ~ - \log { \hat { p } _ { t } ^ { \varphi } ( \bar { \varphi } _ { t } ) }$ and $\mathcal { L } _ { \mathrm { d i s t } } = - \log \hat { p } _ { t } ^ { d } ( \bar { d } _ { t } )$ on act and recall frames, and a per-object binary cross-entropy $\begin{array} { r } { \mathcal { L } _ { \mathrm { t a r g e t } } = - \sum _ { j = 1 } ^ { N } [ \delta _ { t , j } \log \sigma ( z _ { t , j } ) + ( 1 - } \end{array}$ $\delta _ { t , j } ) \log ( 1 - \sigma ( z _ { t , j } ) ) ]$ , where σ is the logistic function and $\delta _ { t , j } { = } 1$ if object j is the target $k _ { t } ^ { \star }$ and 0 otherwise. On frames without a target, every object is a negative, so the zero logit of ∅ dominates $\alpha _ { t } .$ . The total loss is $\mathcal { L } = \mathcal { L } _ { \mathrm { F M } } + \lambda ( \mathcal { L } _ { \mathrm { p h a s e } } +$ $\mathcal { L } _ { \mathrm { d i r } } + \mathcal { L } _ { \mathrm { d i s t } } + \mathcal { L } _ { \mathrm { t a r g e t } } ) , \lambda { = } 0 . 0 0 1$
+
+## D. Gated Memory Path
+
+During recall, the image does not show the target, and its remembered position determines where to move. The vision path reads this position from its object tokens, but in preliminary tests this input rarely changed its body motion (Sec. III-C). The memory path therefore reads only the remembered objects, the target selection and the robot’s state.
+
+Memory path. The memory path $v _ { \psi }$ is a copy of the vision path’s action expert. Its inputs ${ \cal C } _ { t } ^ { \psi } ~ = ~ ( q _ { t } , \bar { q } _ { t } , { \cal K } _ { t } )$ are the proprioceptive state $q _ { t } ,$ a token $\bar { q } _ { t }$ that summarizes the past states, and the set $\textstyle { \mathcal { K } } _ { t }$ of the five objects with the highest $\alpha _ { t }$ Each of these objects becomes a token that the memory path computes like $m _ { t , j } ,$ with $\alpha _ { t , j }$ as an additional input.
+
+Plan. The expert grounds its actions in the memory by first generating the scene that its camera will observe as the robot moves. It generates this scene as object geometry: its plan $P _ { t }$ gives the box center of each object $j \in \mathcal { K } _ { t }$ in the camera frame of $T _ { t + s \Delta }$ and its horizontal angle $\varphi _ { t + s \Delta , j }$ at each future time $t + s \Delta \left( s = 1 , \ldots , 1 6 ; \Delta = 0 . 2 \mathrm { s } \right)$ . The plan thus serves as a spatial intermediate representation between the memory and the action. Generating it requires reading where the objects are, and it expresses the goal of recall in the camera frame:
+
+the remembered target comes into view. The expert then reads back its generated plan $\tilde { P } _ { t }$ with $C _ { t } ^ { \psi }$ and generates the body and gaze dimensions $\bar { A } _ { t } ^ { \mathrm { b g } }$ (legs, waist, neck and pelvis orientation) that produce this change of view.
+
+Gate. The gate applies the definition of recall (Sec. II-B) to the policy’s own target selection $\hat { k } _ { t } \mathrm { : }$
+
+$$
+\gamma_ {t} = \mathbf {1} \big [ \hat {k} _ {t} \neq \varnothing \land \nu_ {t, \hat {k} _ {t}} = 0 \land d _ {t, \hat {k} _ {t}} > 1 \mathrm{m} \big ],\tag{2}
+$$
+
+where $\mathbf { 1 } [ \cdot ]$ is the indicator function. The gate closes once the remembered place comes into view. While the gate is open, the body and gaze dimensions come from the memory path. The arms and hands depend on what the robot observes and holds and always come from the vision path:
+
+$$
+v ^ {\mathrm{bg}} = (1 - \gamma_ {t}) v _ {\theta} ^ {\mathrm{bg}} + \gamma_ {t} v _ {\psi} ^ {\mathrm{bg}},\tag{3}
+$$
+
+where $v _ { \theta }$ and $v _ { \psi }$ are the velocities predicted by the vision path and the memory path, and the superscript bg denotes their components in the body and gaze dimensions listed above. At every step of integrating this combined velocity from noise, the vision path reads the entire noisy chunk $A _ { t } ^ { \tau }$ , including the body and gaze dimensions from the memory path. The gate is evaluated once per chunk.
+
+Training. The vision path remains frozen. Both the plan and the actions are generated by flow matching. The target plan $P _ { t }$ is computed from the camera poses $T _ { t + s \Delta }$ recorded in the demonstration. With its own flow time $\tau ^ { \prime }$ and noise $\epsilon ^ { \prime } ,$ it is noised as $P _ { t } ^ { \tau ^ { \prime } } = \tau ^ { \prime } \epsilon ^ { \prime } + ( 1 - \tau ^ { \prime } ) P _ { t }$ , and the plan loss is
+
+$$
+\mathcal {L} _ {\mathrm{plan}} = \mathbb {E} _ {\tau^ {\prime}, \epsilon^ {\prime}} \left\| v _ {\psi} ^ {\mathrm{plan}} (P _ {t} ^ {\tau^ {\prime}}, \tau^ {\prime} \mid C _ {t} ^ {\psi}) - (\epsilon^ {\prime} - P _ {t}) \right\| ^ {2},\tag{4}
+$$
+
+where $v _ { \psi } ^ { \mathrm { p l a n } }$ is the expert’s velocity for the plan. The memory path is trained with $\mathcal { L } _ { \mathrm { p a t h } } = \mathcal { L } _ { \mathrm { F M } } ^ { \mathrm { b g } } + \mathcal { L } _ { \mathrm { p l a n } } ,$ where $\mathcal { L } _ { \mathrm { F M } } ^ { \mathrm { b g } }$ is Eq. (1) with $v _ { \psi } ^ { \mathrm { b g } } ( A _ { t } ^ { \tau } , \tau \mid C _ { t } ^ { \psi } , \tilde { P } _ { t } )$ in place of $v _ { \theta } ( A _ { t } ^ { \tau } , \tau \mid C _ { t } )$ restricted to the body and gaze dimensions.
+
+## III. EXPERIMENTS
+
+We test the hypothesis of Sec. I with three questions. (1) Does the learned search find unobserved objects sooner than a scripted scan? (2) Does the memory bring the robot back to an observed target, and does it need to drive body and gaze? (3) Do the memory and the learned search complement each other when a remembered target is hidden or has moved?
+
+## A. Setup
+
+Conditions. A trial is one task with two sub-tasks, each with its own target object. Four conditions differ in what the robot has observed of the second target. In P (present), the second target is in place and observed during the first sub-task. In N (not observed), it is placed only after the robot has turned toward the first target. In H (hidden), it is in place, but a screen hides it from where the first sub-task ends. In M (moved), it is moved after the robot has observed it and turned away.
+
+Baselines. We compare MemSeek with three VLAs without the memory $( \pi _ { 0 . 5 }$ [16], GR00T [14] and OpenHLM [7]) and with two of its variants, the scripted scan (Sec. III-B) and the vision path alone (Sec. III-C). All policies are trained on our dataset (Sec. II-A), and we will compare their task success.
+
+Vision path alone
+
+Scripted scan  
+Kick a ball  
+![](images/b864d4a1a72ba4aa84981aff428eff4abacd8bd9f432d5461f2e0f11b053b318.jpg)  
+Push a laundry basket
+
+![](images/acd937b0d632090efab90b4ebb5b2d160217e4bd0f3ca94e7534f25ec169ce94.jpg)  
+Lift a pillow
+
+![](images/a6fb664122d7e74f6f0935e55cf4a87d09cc0e6abd24428bda0704238c12b13d.jpg)
+
+![](images/58d3ece466ca16892461067d9b87538b67d6ff5640ec75c968895c63cdecb31b.jpg)  
+Carry a frying pan
+
+![](images/51462beac633575660e304d21d5c43a2c1679d15f08ab9156bf746f25e1d35d2.jpg)  
+Put a doll in a basket
+
+![](images/51eaa73b26cd443bac55a610e38d911ef236c75e65cda0b0cbceacd5e6273c61.jpg)  
+Put a racket in the bin
+
+Fig. 3. MemSeek on the real G1. Tasks from our dataset begin with objects out of view and combine walking, squatting and kicking with dexterous grasps.  
+![](images/dab3cd1d00e994e27c01af2d363be4fc131d11e10d0017a0474554950af10f50.jpg)  
+MemSeek
+
+![](images/6d73de11e824982d3910868d2eb7b6513656df66144bba95fff399e2c7ea44cc.jpg)  
+Fig. 4. Learned search. (a) Percentage of trials reaching the table. (b) Percentage of N trials facing the basket after the pick-up. Dots mark medians.
+
+![](images/236c82a164d16da94cd16ad70d2b2c66d631b9616458c1d2f275c826414af427.jpg)
+
+Preliminary trials. We ran one task without GR00T and OpenHLM: moving a towel from a table into a laundry basket. The basket stood at random positions not used in the demonstrations, and no demonstration has the screen in H.
+
+We compare MemSeek with $\pi _ { 0 . 5 }$ [16], which keeps no memory, to test whether returning to an observed object needs a memory. We also compare it with the vision path alone (gate always closed) to test whether the robot needs a separate memory path that drives body and gaze. After the pick-up in P and N, MemSeek turned toward an observed basket without a head scan in 66.7% of the trials but scanned first in 80.0% of the trials with an unobserved basket (Fig. 5a). $\pi _ { 0 . 5 }$ scanned first in most trials of both conditions, even when it had already seen the basket. Also, we mirror the remembered target leftright on recall frames of held-out demonstrations, while the
+
+## C. The Memory Returns the Robot to Observed Targets
+
+![](images/4740aa38b4a0ae2bfc11a3144be27b25c347b742a622c6a8ccd7b4a8b58dbc5f.jpg)
+
+## B. The Learned Search Finds Unobserved Objects Sooner
+
+To assess whether the robot needs a learned search, we compare MemSeek with a scripted scan, a variant of MemSeek that replaces the learned search with a fixed sweep while no target is selected. The sweep moves the neck over ±60<sup>◦</sup> in yaw at two pitch angles (0<sup>◦</sup> and 45<sup>◦</sup>), turns the body by half a turn and repeats. Every trial begins with a search for the towel, which the robot has not observed. In N, the robot also has to search for the basket after the pick-up. MemSeek reached the towel table after a median of 20.6 s, which is 39.8% less time than the scan (34.2 s; Fig. 4a). In N, it faced the basket 23.4 s after the pick-up, which is 22.8% less time than the scan (30.3 s; Fig. 4b). Therefore, finding objects that the robot has not observed calls for a search learned from demonstrations. We will also run the three VLAs on further tasks with a receptacle and measure when each policy finds the first object and when it finds the receptacle in N.
+
+![](images/90a971292c7cb1f7c6f8d519001c770d8bb40b8f1b6fe1e9ba5c4737af078478.jpg)
+
+(d) Hidden basket (H)  
+![](images/af84d1669cc00448e4be362f7c81266267431269453b9bf4966fc501fc4a40c0.jpg)  
+Fig. 5. Memory. (a) Percentage of returns that begin without a head scan. (b) Reversal of the body turn when the remembered target is mirrored in held-out demonstrations. (c) Percentage of trials with an observed basket in which the robot turned toward the basket until it faced it, by basket side. (d) Percentage of H trials with the basket back in view after the pick-up.
+
+images stay the same. Mirroring reversed the body turn by 79.5% for MemSeek but only by 1.6% for the vision path alone (Fig. 5b). The robot trials showed the same trend. MemSeek turned toward the basket in most trials on either side, whereas the vision path alone mostly turned right wherever the basket lay (Fig. 5c). Returning to an observed object therefore needs a separate memory path that drives body and gaze: without memory, the robot searches again, and with the memory only as an input, it turns the same way wherever the object lies. We will also run the remaining VLAs in P and N on further tasks, with the receptacle placed on either side, and measure how often each policy returns without a head scan and turns toward the receptacle first.
+
+## D. Memory and Search Complement Each Other
+
+We next ask whether the two abilities complement each other when a remembered target is hidden or has moved. In both cases, the memory can turn the robot toward the remembered place, but the target is not visible from there and has to be found by search. In H, the screen hid the basket from the towel table. MemSeek brought the basket back into view after a median of 39.0 s, compared with 108.8 s for π<sub>0.5</sub> (Fig. 5d). We will also run the remaining baselines in H.
+
+In M, a person will move the second target from place A to place B while the robot faces away, which no demonstration contains. B is out of view when the robot faces A. We will run all policies in M. We expect MemSeek to turn toward A from memory and to search again once it sees that A is empty, and we will measure when this search starts and when each policy finds B. If MemSeek is faster than all baselines in H and M, this would indicate that the two abilities complement each other: the memory sets where to turn, and the learned search finds what the memory misses or never held.
+
+## IV. CONCLUSION
+
+MemSeek coordinates visual search and memory-guided return within one whole-body VLA. Preliminary trials suggest that search can be learned from demonstrations and that memory helps only when it drives body and gaze.
+
+## REFERENCES
+
+[1] Kevin Black et al. Training-Time Action Conditioning for Efficient Real-Time Chunking, 2025.
+
+[2] Carlos Campos et al. ORB-SLAM3: An Accurate Open-Source Library for Visual, Visual-Inertial and Multi-Map SLAM, 2020. IEEE Transactions on Robotics 2021.
+
+[3] Chenyuan Chen et al. Memory before Goal: Role of Pre-History Memory for Humanoid Loco-Manipulation, 2026.
+
+[4] Ian Chuang et al. Active Vision Might Be All You Need: Exploring Active Vision in Bimanual Robotic Manipulation, 2024.
+
+[5] Daniel DeTone et al. Boxer: Robust Lifting of Open-World 2D Bounding Boxes to 3D, 2026.
+
+[6] Gregor Hardiess, Kai Basten, and Hanspeter A. Mallot. Acquisition vs. memorization trade-offs are modulated by walking distance and pattern complexity in a largescale copying paradigm. PLoS ONE, 6(4):e18494, 2011.
+
+[7] Yingdong Hu et al. OpenHLM: An Empirical Recipe for Whole-Body Humanoid Loco-Manipulation, 2026.
+
+[8] Haoran Jiang et al. WholeBodyVLA: Towards Unified Latent VLA for Whole-Body Loco-Manipulation Control, 2025.
+
+[9] Pengteng Li et al. Spatial Memory for Out-of-Vision Manipulation in Vision-Language-Action, 2026.
+
+[10] Zhe Li et al. ω-0: A Latent Predictive World Action Model for Concurrent Humanoid Loco-Manipulation, 2026.
+
+[11] Yaron Lipman et al. Flow Matching for Generative Modeling, 2022. ICLR 2023.
+
+[12] Mengzhen Liu et al. SaPaVe: Towards Active Perception and Manipulation in Vision-Language-Action Models for Robotics, 2026.
+
+[13] Zhengyi Luo et al. SONIC: Supersizing Motion Tracking for Natural Humanoid Whole-Body Control, 2025.
+
+[14] NVIDIA et al. GR00T N1: An Open Foundation Model for Generalist Humanoid Robots, 2025.
+
+[15] William Peebles and Saining Xie. Scalable Diffusion Models with Transformers, 2022. ICCV 2023.
+
+[16] Physical Intelligence et al. π<sub>0.5</sub>: a Vision-Language-Action Model with Open-World Generalization, 2025.
+
+[17] Tianying Qing et al. Shifting reliance between the internal and external world: A meta-analysis on visualworking memory use. Psychonomic Bulletin & Review, 32(3):1118–1130, 2025.
+
+[18] Qwen Team. Qwen3.5: Towards Native Multimodal Agents. https://qwen.ai/blog?id=qwen3.5, 2026.
+
+[19] Peng Ren et al. Closing the Loop in Humanoid VLA: Persistent 3D Object Tokens for Verifiable Loco-Manipulation, 2026.
+
+[20] Hao Shi et al. MemoryVLA: Perceptual-Cognitive Memory in Vision-Language-Action Models for Robotic Manipulation, 2025.
+
+[21] Modi Shi et al. EgoHumanoid: Unlocking In-the-Wild Loco-Manipulation with Robot-Free Egocentric Demonstration, 2026.
+
+[22] Ludwig Sidenmark and Hans Gellersen. Eye, head and torso coordination during gaze shifts in virtual reality. ACM Transactions on Computer-Human Interaction, 27 (1):1–40, 2019.
+
+[23] Oriane Simeoni et al. DINOv3, 2025.´
+
+[24] Marcel Torne et al. MEM: Multi-Scale Embodied Memory for Vision Language Action Models, 2026.
+
+[25] Songlin Wei et al. Ψ<sub>0</sub>: An Open Foundation Model Towards Universal Humanoid Loco-Manipulation, 2026.
+
+[26] Haoyu Xiong et al. Vision in Action: Learning Active Perception from Human Demonstrations, 2025.
+
+[27] Justin Yu et al. EgoMI: Learning Active Vision and Whole-Body Manipulation from Egocentric Human Demonstrations, 2025.
+
+[28] Yanjie Ze et al. TWIST2: Scalable, Portable, and Holistic Humanoid Data Collection System, 2025.
+
+[29] Xiaohua Zhai et al. Sigmoid Loss for Language Image Pre-Training, 2023. ICCV 2023.
+
+[30] Zehui Zhao et al. HALOMI: Learning Humanoid Loco-Manipulation with Active Perception from Human Demonstrations, 2026.

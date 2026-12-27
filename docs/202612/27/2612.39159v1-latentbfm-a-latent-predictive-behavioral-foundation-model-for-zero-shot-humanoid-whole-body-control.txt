@@ -1,0 +1,388 @@
+# LatentBFM: A Latent-Predictive Behavioral Foundation Model for Zero-Shot Humanoid Whole-Body Control
+
+Zeru Zhao<sup>1</sup>, Junhao Li<sup>1</sup>, Yujun Liang<sup>1</sup>, Yuzhi Jiang<sup>1</sup>, Aoyang Li<sup>1</sup>, Han Ding<sup>1</sup>, and Lijun Zhu<sup>1,†</sup> <sup>1</sup> Huazhong University of Science and Technology, Wuhan, China <sup>†</sup> Corresponding author
+
+(a) Reward control
+
+(b) Pose goals
+
+![](images/b6881934a98ffa4ed845445716caad80206466cc27447fcbad2ebc36104627a5.jpg)  
+(c) Motion tracking  
+(d) SLERP & push recovery  
+Fig. 1. LatentBFM zero-shot whole-body control on a simulated 29-DoF Unitree G1. One frozen policy $\pi _ { \theta } ( \phi ( h _ { t } ) , z )$ uses prompts computed with $M _ { \mathrm { r e f } } ^ { - 1 }$ for (a) reward-driven control, (b) pose goals (gold target), and (c) motion tracking (teal reference). (d) Spherical prompt interpolation for squatting and recovery from a 1.8 m/s lateral velocity perturbation in separate trials.
+
+Abstract—Behavioral Foundation Models (BFMs) unify pose goals, motion tracking, and reward-driven humanoid control under one promptable policy. However, existing unsupervised RL BFMs largely rely on Forward-Backward (FB) representations, whose contrastive objective and strong orthonormality constraints can limit latent expressivity in high-DoF whole-body control. We propose LatentBFM, which replaces FB with TD-JEPA to jointly learn state and task representations by predicting future latent features, relaxing heavy orthonormality constraints for a physically richer latent space. Extending TD-JEPA online, however, introduces a new challenge: under loose orthonormality, the latent space is non-isotropic and continuously drifts as the policy evolves, mismatching online training prompts and test-time zero-shot inference. We resolve this with a shared reference metric $M _ { \mathrm { r e f } }$ across training and inference to build a unified zero-shot interface with smoothly weighted reward readout. In 29-DoF Unitree G1 simulation, LatentBFM holds 270 of 300 pose goals versus 241 for UFO-192M and lowers joint tracking error from $8 . 8 5 ^ { \circ }$ to $8 . 0 2 ^ { \circ }$ despite training on fewer motions. Against UFO with its official WR10 readout, LatentBFM cuts velocity RMSE by 39.3%, raises mean reward across 42 skills by 16.34%, and achieves 2.17× the squat depth range. It retains lower RMSE under all eight dynamics perturbations. The same frozen policy runs at 50 Hz on a physical Unitree G1 across all three interfaces, with close sim-to-real agreement and no on-robot policy updates.
+
+## I. INTRODUCTION
+
+Training one generalist controller for high-DoF humanoids remains a core challenge in robotics. Rather than training a specialist policy for each skill, Behavioral Foundation Models (BFMs) [29, 16] pre-train one promptable policy via unsupervised reinforcement learning (URL) and human motion priors, handling pose goals, motion tracking, and rewarddriven control with frozen weights at test time. Forward-Backward (FB) representations [30, 31] and TD-JEPA [2] have demonstrated strong zero-shot capabilities on fixed, reward-free datasets. For humanoid control, Meta Motivo combines online FB learning with human motion priors through FB-CPR [29], an approach further extended to physical humanoids by BFM-Zero [16].
+
+Most online humanoid BFMs [16, 36, 10, 33] rely on FB representations. These methods use a contrastive objective and strong orthonormality constraints, such as η=100 in FB-CPR [29], to prevent collapse and keep backward features roughly isotropic [31, 2]. For high-DoF humanoids, this raises a question: can weaker orthonormality constraints support richer physical representations? On motions held out from probe fitting, full-state $R ^ { 2 }$ is 0.755 for UFO-192M and 0.851 for LatentBFM. Interpolating between standing and crouching prompts changes pelvis height by 0.101 m for UFO with its official WR10 readout and 0.220 m for LatentBFM.
+
+Latent-predictive representations such as TD-JEPA [2], building on Joint-Embedding Predictive Architectures (JEPAs) [14, 1], offer a compelling alternative. By directly predicting future latent features instead of matching state pairs contrastively, TD-JEPA relaxes orthonormality constraints by orders of magnitude while jointly learning state and task representations.
+
+Humanoid tasks can be specified using full-body kinematics, while the deployed policy relies on proprioceptive observations and a task prompt. We design an asymmetric dual-forward TD-JEPA architecture that predicts future full-body task features from proprioceptive history to guide policy learning, while jointly predicting future proprioceptive features from privileged full-body states to train the task encoder. This design couples the two representations during pre-training while keeping the deployed policy lightweight.
+
+Extending this architecture to online training introduces an additional challenge. Under weak orthonormality constraints, the latent space becomes anisotropic and evolves with the policy. We introduce a shared reference metric to maintain consistent task prompting across online training and zero-shot inference.
+
+To address these issues, we propose LatentBFM (Fig. 1), a latent-predictive online BFM for zero-shot humanoid control.<sup>1</sup> Our main contributions are as follows:
+
+• Asymmetric dual-forward TD-JEPA representation. We develop an online BFM that jointly learns proprioceptive representations for control and privileged full-body representations for task specification through asymmetric dual-forward prediction. With weak orthonormality regularization $( \eta { = } 0 . 1 )$ , LatentBFM achieves $R ^ { 2 } { = } 0 . 8 5 1$ on the full-state linear probe test set and deploys a policy with 8.37M parameters.
+
+• Shared reference metric and unified prompting. We share $M _ { \mathrm { r e f } }$ across online training and test-time inference. Its inverse yields closed-form prompts for pose goals, motion tracking, and reward-driven control. We interpolate prompts on the sphere to blend skills.
+
+• Whole-body control and real-world deployment. Trained on fewer motions, LatentBFM holds more pose goals, reduces joint tracking error, and increases mean reward across 42 skills by 16.34% over UFO-192M with its official WR10 readout. The same frozen policy runs at 50 Hz on a physical Unitree G1 with close sim-to-real agreement.
+
+## II. RELATED WORK
+
+## A. Motion Priors and Tracking
+
+Adversarial motion priors [12, 24, 25, 28] encourage natural motion. Humanoid controllers coordinate upper-body imitation with locomotion [7, 35] and support whole-body teleoperation [38, 15].
+
+A single policy can learn diverse motions through large-scale tracking [19, 6] or masked distillation [39]. SONIC [20] scales data, compute, and policy capacity, while ScaleBFM [40] shows how the benefits of more rollouts depend on motion diversity. SuperMimic [17] reduces training cost by differentiating through a learned world model.
+
+Tracking targets range from highly dynamic motions in OmniXtreme [34] to world-frame end-effector paths in HiWET [4]. To control behavior with rewards, BeyondMimic [18] guides a diffusion model at inference time. LatentBFM computes a prompt in closed form from reward samples.
+
+## B. Zero-Shot RL and Humanoid BFMs
+
+Successor representations and features [8, 3] separate dynamics from rewards. FB [30, 31] factorizes successor measures, while HILP [23] learns Hilbert space embeddings. To encode richer tasks, autoregressive FB [5] refines coarse features and FRE [9] embeds sets of state–reward pairs. At inference, OpTI-BFM [27] selects informative reward queries and BLS [32] accounts for occupancy mismatch.
+
+Meta Motivo [29] combines online FB learning with motion priors through FB-CPR. BFM-Zero [16] unifies pose goals, tracking, and reward control on a physical G1. UFO [26] provides an open FB-CPR implementation and a pretrained G1 policy [36]. I-BFM [10] extends FB to humanoid–object interactions, while P-BFM [33] separates behavioral intent from terrain-conditioned execution. LatentBFM retains the online motion prior and replaces FB with latent prediction.
+
+## C. Latent-Predictive World Models
+
+JEPAs [14, 1] predict latent features without reconstructing observations. TD-JEPA [2] predicts successor features from offline data. Sparse-TD-JEPA [21] adds sparsity to task embeddings. AdaBFM [13] adapts to unseen dynamics by reweighting an ensemble of predictors according to their Bellman residuals.
+
+BeJEPA [37] shares an encoder across one-step dynamics and goal-conditioned successor prediction. LatentBFM uses separate encoders for proprioceptive inputs and privileged states. Each forward branch predicts the other encoder’s discounted future features. A shared reference metric aligns pose, motion, and reward prompts across training and inference.
+
+## III. METHOD
+
+We formulate humanoid whole-body control as a rewardfree POMDP $( \mathcal { S } , \mathcal { O } , \mathcal { A } , P , \gamma )$ , with privileged state space $s ,$ proprioceptive observation space ${ \mathcal { O } } _ { : }$ action space ${ \mathcal { A } } ,$ state transition $P ,$ and discount factor $\gamma .$ . Let $h _ { t } = o _ { t - n + 1 : t } \in \mathcal { H }$ denote an n-step proprioceptive history $( \mathcal { H } = \mathcal { O } ^ { n } )$ , where each $o _ { t }$ contains IMU data, joint states, and previous actions. During simulation pre-training with unlabeled human motions M, the agent accesses both $h _ { t }$ and the mocap-aligned full-body state $s _ { t } \in S ;$ at deployment, it observes only $h _ { t }$ and runs at 50 Hz $( \mathrm { F i g } . \ 2 )$
+
+## A. Asymmetric Dual-Forward TD-JEPA Architecture
+
+To generalize zero-shot across arbitrary tasks, we map states to a d-dimensional task embedding $\psi ( s ) \in \mathbb { R } ^ { d } \left( d { = } 2 5 6 \right)$ so any task prompt $z \in \mathbb { R } ^ { d }$ induces a linear reward $r _ { z } ( s ) = \psi ( s ) ^ { \top } z$ . Under this reward, the action value of a prompt-conditioned policy $\pi _ { z } ( \cdot ) = \pi _ { \theta } ( \phi ( \cdot ) , z )$ factors into an inner product with its successor features $F _ { \psi } ^ { \pi _ { z } }$
+
+$$
+\begin{array}{r l} & Q _ {z} (h _ {t}, a _ {t}) = F _ {\psi} ^ {\pi_ {z}} (h _ {t}, a _ {t}) ^ {\top} z, \\ & F _ {\psi} ^ {\pi_ {z}} (h _ {t}, a _ {t}) = \mathbb {E} _ {\pi_ {z}} \Big [ \sum_ {\tau \geq 0} \gamma^ {\tau} \psi (s _ {t + \tau + 1}) \Big | h _ {t}, a _ {t} \Big ]. \end{array}\tag{1}
+$$
+
+Instead of fitting state-pair densities via a contrastive loss as in FB [30, 31], we adopt TD-JEPA [2] to predict these successor features directly in latent space.
+
+Because deployment observes only $h _ { t }$ while whole-body task specification requires $s _ { t } ,$ , we build two unshared encoders (Fig. 2, left): a State Encoder $\phi : \mathcal { H } \to \mathbb { R } ^ { d }$ for proprioceptive control dynamics and a Task Encoder $\psi : \mathcal { S }  \mathbb { R } ^ { d }$ for privileged full-body semantics. Both encoder outputs and all prompts z are normalized onto a sphere $\mathcal { Z } _ { \kappa }$ of radius $\scriptstyle \kappa = { \sqrt { d } }$ Once z is computed at test time, ψ and both predictors are discarded so deployment runs only ϕ and the frozen policy $\pi _ { \theta }$
+
+Given transitions $\left( h _ { t } , s _ { t } , a _ { t } , z \right)$ sampled from replay buffer ${ \mathcal { D } } ,$ , the first branch uses a twin-head predictor $T _ { \phi }$ to estimate the discounted future task features $F _ { \psi } ^ { \pi _ { z } }$ from $\left( \phi ( h _ { t } ) , a _ { t } , z \right)$ via TD learning. Averaging the two heads gives the action-value estimate
+
+$$
+\hat {Q} _ {z} (h _ {t}, a _ {t}) = \bar {T} _ {\phi} (\phi (h _ {t}), a _ {t}, z) ^ {\top} z,\tag{2}
+$$
+
+which directly guides policy learning. To prevent collapse, our bootstrapped TD target $y _ { \phi , t }$ uses stop-gradient $( \mathrm { s g } )$ EMA networks $\phi ^ { - } , \psi ^ { - } , \bar { T } _ { \phi } ^ { - }$ . Because sg[·] blocks gradients through $\psi ^ { - }$ , this branch updates only $\phi$ and $T _ { \phi } ,$ giving $\psi$ no learning signal. To jointly train both encoders, we introduce a second forward branch. Its twin-head predictor $T _ { \psi }$ , with heads $T _ { \psi } ^ { ( 1 , 2 ) }$ and mean $\hat { T } _ { \psi }$ , cross-predicts discounted future $\phi ^ { - }$ features from $( \psi ( s _ { t } ) , a _ { t } , z )$ , coupling both latent spaces during pre-training with zero deployment overhead.
+
+With shared next action $\begin{array} { l l l } { a _ { t } ^ { \prime } } & { \sim } & { \pi _ { \theta } ( \phi ^ { - } ( h _ { t + 1 } ) , z ) } \end{array}$ , each branch minimizes the squared TD loss plus lightweight batch orthonormality regularization on its encoder $f \in \{ \phi , \psi \}$ :
+
+$$
+\mathcal {L} (T, y _ {t}, f) = \frac {1}{4} \sum_ {j = 1} ^ {2} \mathbb {E} \left[ \| T ^ {(j)} - y _ {t} \| _ {2} ^ {2} \right] + \eta \mathcal {L} _ {\text { orth }} (f),\tag{3}
+$$
+
+toward the stop-gradient future targets (on nonterminal transitions)
+
+$$
+y _ {\phi , t} = \mathrm{sg} \big [ \psi^ {-} (s _ {t + 1}) + \gamma \bar {T} _ {\phi} ^ {-} (\phi^ {-} (h _ {t + 1}), a _ {t} ^ {\prime}, z) \big ],\tag{4}
+$$
+
+$$
+y _ {\psi , t} = \mathrm{sg} \left[ \phi^ {-} (h _ {t + 1}) + \gamma \bar {T} _ {\psi} ^ {-} (\psi^ {-} (s _ {t + 1}), a _ {t} ^ {\prime}, z) \right].\tag{5}
+$$
+
+Here ${ \mathcal L } _ { \mathrm { o r t h } }$ is the exact same batch orthonormality regularizer as FB-CPR (penalizing off-diagonal feature inner products across the batch), but weighted at $\eta { = } 0 . 1$ , 1000× weaker than FB-CPR.
+
+Latent prediction directly drives policy learning. For each prompt $z ,$ the actor uses $\hat { Q } _ { z } = \bar { T } _ { \phi } ^ { \top } z \ \mathrm { a s }$ its task value in (11). This design draws on the link between multi-policy latent prediction and low-rank factorization of successor measures established for linear predictors in TD-JEPA [2].
+
+## B. Online Pre-training Pipeline
+
+Shared reference metric. Given a target reward $r ( s )$ and a state distribution $\rho ,$ we seek a task vector z such that $\dot { \psi } ( s ) ^ { \intercal } z$ approximates $r ( s )$ . When the feature second-moment matrix C is invertible, minimizing $\mathbb { E } _ { s \sim \rho } [ ( \psi ( s ) ^ { \top } z - r ( s ) ) ^ { 2 } ]$ yields
+
+$$
+z ^ {*} = C ^ {- 1} \bar {\psi}, C = \mathbb {E} _ {\rho} [ \psi (s) \psi (s) ^ {\top} ], \bar {\psi} = \mathbb {E} _ {\rho} [ r (s) \psi (s) ].\tag{6}
+$$
+
+Under strong orthonormality, $C \approx I ,$ , and the reward-weighted feature average $\bar { \psi }$ approximates the task vector. With weak orthonormality $( \eta { = } 0 . 1 )$ , the learned features become anisotropic, so we apply $C ^ { - 1 }$ to recover the least-squares solution.
+
+During online training, the task encoder and replay distribution both evolve. Cached prompts become stale as ψ<sub>k</sub> changes, while resampling reference states adds variation to the metric.
+
+We draw $K _ { \mathrm { r e f } } = 2 { , } 0 4 8$ states with replacement from early replay and fix the resulting batch $R _ { \mathrm { r e f } } = ( s _ { i } ) _ { i = 1 } ^ { K _ { \mathrm { r e f } } }$ throughout training. At each update k, we re-encode $R _ { \mathrm { r e f } }$ with $\psi _ { k }$ to compute the second moment
+
+$$
+C _ {\mathrm{ref}} = \frac {1}{K _ {\mathrm{ref}}} \sum_ {i = 1} ^ {K _ {\mathrm{ref}}} \psi_ {k} (s _ {i}) \psi_ {k} (s _ {i}) ^ {\top}.\tag{7}
+$$
+
+We set $M _ { \mathrm { { r e f } } } = C _ { \mathrm { { r e f } } } + \lambda _ { C } I$ with $\lambda _ { C } > 0$ to ensure invertibility. For a target feature summary $\bar { \psi } ,$ the prompt is
+
+$$
+z = P _ {\kappa} (M _ {\mathrm{ref}} ^ {- 1} \bar {\psi}), \qquad P _ {\kappa} (u) = \frac {\kappa u}{\| u \| _ {2}}.\tag{8}
+$$
+
+We use this same mapping for online prompt generation and zero-shot inference. We stop gradients through the prompts.
+
+Motion prior and off-policy training loop. Following FB-CPR [29] and BFM-Zero [16], we pair TD-JEPA with Conditional Policy Regularization (CPR) and physical auxiliary penalties (Fig. 2, left). For parallel rollouts, we sample prompts from $L _ { E } { = } 8 { \mathrm { - } } \mathrm { f r a m e }$ expert windows, replay goal poses, or uniform random directions:
+
+$$
+\begin{array}{r l} & {\bar {\psi} _ {E} = \frac {1}{L _ {E}} \sum_ {\ell = 1} ^ {L _ {E}} \psi_ {k} (s _ {\ell} ^ {E}),} \\ & {z _ {E} = P _ {\kappa} (M _ {\mathrm{ref}} ^ {- 1} \bar {\psi} _ {E}),} \\ & {z _ {G} = P _ {\kappa} (M _ {\mathrm{ref}} ^ {- 1} \psi_ {k} (s _ {g} ^ {\prime})),} \\ & {z _ {U} = P _ {\kappa} (\epsilon), \qquad \epsilon \sim \mathcal {N} (0, I _ {d}).} \end{array}\tag{9}
+$$
+
+We execute $\pi _ { \theta } ( \phi ( h _ { t } ) , z _ { \mathrm { r o l l o u t } , t } )$ and store $( h _ { t } , s _ { t } , a _ { t } , z _ { \mathrm { r o l l o u t } , t } )$ in replay.
+
+Before relabeling, we train $D _ { \omega } ( x _ { D } ( s ) , z )$ to distinguish expert states paired with $z _ { E }$ from replay states paired with their original $z _ { \mathrm { r o l l o u t } , t }$ . Here $x _ { D } ( s )$ denotes the state features supplied to the discriminator.
+
+![](images/265787389bcb4236215ade0c8961cf544dae8dffc8e70417ecdc3f169e807809.jpg)  
+Fig. 2. LatentBFM online pre-training and unified zero-shot deployment. $L e f t { \mathrm { : } }$ Unshared encoders $( \phi , \psi )$ train twin cross-predicting forward TD-JEPA branches under weak orthonormality $( \eta { = } 0 . 1 )$ , while ψ re-encodes a fixed batch $R _ { \mathrm { r e f } }$ of 2,048 early replay samples at each update to maintain a shared reference metric $M _ { \mathrm { r e f } }$ for online prompts, policy learning, and CPR motion-prior regularization. Right: Pose goals, 8-frame motion tracking, and smoothly weighted scalar rewards share the final $M _ { \mathrm { r e f } } ^ { \div 1 }$ for closed-form prompt inference. Given a prompt, the deployed controller requires only the proprioceptive encoder $\phi$ and policy $\pi _ { \theta } ,$ totaling 8.37M parameters.
+
+![](images/af3c679b9c95f8dfb5ec198f9ece4e4ea13637cbc07dcebf3938ec5073875509.jpg)
+
+![](images/d318def723ef4d9bc27af179cbdf0348a07b3ba7472287415a88a4c8c0abfe9e.jpg)
+
+![](images/740aaf05fc9ffec32e688d3832d685142ebc429cda976ae34ea6e8956ab2ad8b.jpg)  
+Fig. 3. Latent representations and control. (a) A t-SNE projection of $z _ { G } { = } P _ { \kappa } ( M _ { \mathrm { r e f } } ^ { - 1 } \psi )$ for six posture families. (b) On motions held out from probe fitting, linear probes achieve higher $R ^ { 2 }$ with LatentBFM on five of six targets (full state 0.851 vs. 0.755). (c) Ratios relative to UFO with WR10 (1×). We invert errors and recovery time so that larger ratios indicate better performance. Radius scales with the square root of the ratio.
+
+We relabel most sampled transitions with prompts from $\{ z _ { E } , z _ { G } , z _ { U } \}$ and update both TD-JEPA branches via $( 3 ) – ( 5 )$ Twin CPR critics $C ^ { ( j ) }$ learn from the discriminator’s clipped log-odds, while twin auxiliary critics $A ^ { ( j ) }$ learn from penalties on action rate, joint limits, foot tilt, and slip.
+
+Actor objective. We maximize task value while encouraging natural, physically feasible motion. We detach $\bar { \phi } _ { t } = \mathrm { s g } [ \phi ( h _ { t } ) ]$ and sample $\hat { a } _ { t } ~ \sim ~ \pi _ { \theta } ( \bar { \phi } _ { t } , z _ { t } )$ . The task, motion-prior, and auxiliary values are
+
+$$
+\begin{array}{l} q _ {T} = \bar {T} _ {\phi} (\bar {\phi} _ {t}, \hat {a} _ {t}, z _ {t}) ^ {\top} z _ {t}, \\ q _ {C} = \min _ {j} C ^ {(j)}, \qquad q _ {A} = \min _ {j} A ^ {(j)}. \end{array}\tag{10}
+$$
+
+The actor minimizes
+
+$$
+L _ {\pi} (\theta) = - \mathbb {E} \big [ q _ {T} + w _ {T} (\alpha_ {0} q _ {C} + \beta_ {0} q _ {A}) \big ],\tag{11}
+$$
+
+where $\alpha _ { 0 } , \beta _ { 0 } > 0$ weight the motion prior and physical penalties, respectively. We scale both terms by $w _ { T } = \mathrm { s g } ( \mathbb { E } [ | q _ { T } | ] )$ to maintain their relative strength as the task value changes. We then update the EMA targets.
+
+## C. Zero-Shot Prompting and Reward Inference
+
+After pre-training, we freeze $\phi , \psi ,$ , and $\pi _ { \theta }$ and compute the final $M _ { \mathrm { r e f } }$ once using the same reference states as in training $( \mathrm { F i g . ~ } 2$ , right). All three zero-shot interfaces share the same mapping $z = P _ { \kappa } ( M _ { \mathrm { r e f } } ^ { - 1 } \bar { \psi } )$ and differ only in how they construct the target feature summary $\bar { \psi }$
+
+Pose goals. For a target pose $s _ { g } .$ , we set $\bar { \psi } _ { g } = \psi ( s _ { g } )$
+
+Motion tracking. At 50 $\mathrm { H z } ,$ we update the prompt by averaging the task features of the next $L _ { E } { = } 8$ reference frames.
+
+Scalar rewards. Given a reward function $r ( s ) \in [ 0 , 1 ]$ , we evaluate it on a pool of unlabeled states $\{ s _ { i } \} _ { i = 1 } ^ { N }$ and compute a reward-weighted feature summary as described below.
+
+TABLE I  
+ZERO-SHOT WHOLE-BODY CONTROL ON UNITREE G1. ROWS 3–5 ABLATE THE REWARD READOUT WITH LATENTBFM FROZEN. POSE AND TRACKING RESULTS ARE SHARED ACROSS READOUTS.
+
+<table><tr><td>Method / Readout</td><td>Pose Goals↑</td><td>Track. RMS↓</td><td>Cmd RMSE (m/s)↓</td><td>42-Skill↑</td><td>120 s Yaw (°)↓</td><td>SLERP Squat/Arm (m)↑</td></tr><tr><td>UFO-192M (FB-OLS)</td><td rowspan="2">241/300</td><td rowspan="2">8.85°</td><td>0.1405</td><td>0.477</td><td>460.5</td><td>0.020 / 0.210</td></tr><tr><td>UFO-192M (official WR10)</td><td>0.1673</td><td>0.616</td><td>669.9</td><td>0.101 / 1.013</td></tr><tr><td>LatentBFM + OLS (Orig.)</td><td></td><td></td><td>0.4837</td><td>0.394</td><td>332.5</td><td>0.030 / 0.583</td></tr><tr><td>LatentBFM + Top-256 (Aligned)</td><td>270/300</td><td>8.02°</td><td>0.1027</td><td>0.686</td><td>223.0</td><td>0.134 / 1.032</td></tr><tr><td>LatentBFM +  $\text{WR}_{M_{\text{ref}}}$ (40) (Ours)</td><td></td><td></td><td>0.1015</td><td>0.717</td><td>171.6</td><td>0.220 / 1.043</td></tr></table>
+
+Given a prompt z, action generation requires only the proprioceptive encoder ϕ and the policy $\pi _ { \theta }$
+
+Applying (6) empirically on the query pool, offline TD-JEPA solves ordinary least squares (OLS):
+
+$$
+\begin{array}{r} z _ {r} ^ {\mathrm{OLS}} = P _ {\kappa} \big (C _ {\mathrm{pool}} ^ {\dagger} \bar {\psi_ {r}} \big), \\ \bar {\psi_ {r}} = \frac {1}{N} \sum_ {i = 1} ^ {N} r _ {i} \psi (s _ {i}), \\ C _ {\mathrm{pool}} = \frac {1}{N} \sum_ {i = 1} ^ {N} \psi (s _ {i}) \psi (s _ {i}) ^ {\top}, \end{array}\tag{12}
+$$
+
+where $C _ { \mathrm { p o o l } } ^ { \dagger }$ denotes the Moore-Penrose pseudoinverse of $C _ { \mathrm { p o o l } }$ In offline TD-JEPA, the same dataset supplies both the training and query states. In online training, however, the policy acquires new behaviors beyond those represented in the early reference batch $R _ { \mathrm { r e f } }$
+
+We therefore use a large query pool to cover the learned behaviors while retaining $M _ { \mathrm { r e f } }$ as the shared metric for prompt inference. Our Metric-Aligned Smooth Readout, $\mathrm { W R } _ { M _ { \mathrm { r e f } } } ( \beta )$ combines this reference metric with smooth reward weighting
+
+$$
+\begin{array}{l} z _ {r} (\beta) = P _ {\kappa} \big (M _ {\mathrm{ref}} ^ {- 1} \bar {\psi} _ {r} (\beta) \big), \\ \bar {\psi} _ {r} (\beta) = \sum_ {i = 1} ^ {N} p _ {i} (\beta) r _ {i} \psi (s _ {i}), \\ p _ {i} (\beta) = \frac {e ^ {\beta r _ {i}}}{\sum_ {j = 1} ^ {N} e ^ {\beta r _ {j}}}, \end{array}\tag{13}
+$$
+
+with inverse temperature $\beta \geq 0$ and normalized Boltzmann weights $p _ { i } ( \beta )$ . At $\beta { = } 0 , p _ { i } ( 0 ) { = } 1 / N$ recovers $\bar { \psi } _ { r } ( 0 ) { = } \bar { \psi } _ { r }$ <sub>r</sub> and replaces only $C _ { \mathrm { p o o l } } ^ { \dagger }$ with $M _ { \mathrm { r e f } } ^ { - 1 }$ to restore coordinate alignment. Increasing $\beta > \mathsf { \bar { 0 } }$ smoothly concentrates weight on high-reward states while weighting tied maxima equally, avoiding hard top-K truncation bias.
+
+The shared prompt space also enables skill interpolation and few-shot adaptation. We use spherical linear interpolation (SLERP) between two prompts on $\mathcal { Z } _ { \kappa }$ to generate intermediate behaviors. For few-shot adaptation, we refine the prompt using the spherical cross-entropy method (CEM) while keeping the policy frozen.
+
+## D. Motion Generation via Spherical Prompt Interpolation
+
+We specify a transition by choosing two endpoint rewards and a schedule. For example, standing and crouching define the endpoints of a squat. We infer $z _ { 0 } , z _ { 1 } \in \mathcal { Z } _ { \kappa }$ via (13). For angular separation ω = arccos $( z _ { 0 } ^ { \top } z _ { 1 } / \kappa ^ { 2 } ) \in \mathrm { ~ ( 0 , \pi ) ~ }$ , SLERP follows the shorter great-circle arc
+
+$$
+z (\alpha) = \frac {\sin ((1 - \alpha) \omega)}{\sin \omega} z _ {0} + \frac {\sin (\alpha \omega)}{\sin \omega} z _ {1}, \quad \alpha \in [ 0, 1 ].\tag{14}
+$$
+
+The schedule $\alpha _ { t }$ controls progress along the arc while $\| z ( \alpha _ { t } ) \| _ { 2 } = \kappa .$ At each step, the frozen policy maps $\phi ( h _ { t } )$ and $z ( \alpha _ { t } )$ to joint targets. To measure the spans in Table I, we evaluate nine fixed prompts $( \alpha = i / 8 , i = 0 , \ldots , 8 )$ in separate rollouts (Sec. IV-B).
+
+## IV. EXPERIMENTS
+
+We ask four questions. (1) How well does one frozen policy perform across the three control interfaces? (2) What physical information do the task features encode, and how can we use the prompts to control movement? (3) How do the shared reference metric and reward weighting affect performance? (4) How closely do physical G1 executions match simulation?
+
+Setup. We compare LatentBFM with the official FB-CPR checkpoint UFO-192M (UFO) [36] on the 29-DoF Unitree G1 in MJLab at 50 Hz. Both policies were pretrained for approximately 192M environment steps. LatentBFM uses 32 of the 40 LAFAN1 [11] motions and UFO uses all 40. Unless otherwise specified, we use five paired evaluation seeds in simulation. For reward inference, both policies share a pool of 150,000 successor states sampled from LatentBFM’s pretraining replay buffer. Our primary reward comparison pairs UFO’s official WR10 readout $( \beta ~ = ~ 1 0 )$ with LatentBFM’s $\mathrm { W R } _ { M _ { \mathrm { r e f } } } ( 4 0 )$ $( \beta = 4 0 )$ . Table I also reports alternative readouts for each frozen policy.
+
+## A. Zero-Shot Whole-Body Control
+
+With a single frozen policy, LatentBFM holds more pose goals, tracks joint angles more accurately, and achieves higher mean skill reward than UFO (Table I).
+
+Pose goals. LatentBFM holds the target in 270/300 trials (90.0%), including all 241 successful UFO trials and 29 additional trials. We test 30 poses at two initial roll angles (0<sup>◦</sup>, 5<sup>◦</sup>) with five seeds. Throughout the final 0.5 s of each 12 s trial, joint RMS error, pelvis height error, and mean yaw-aligned, pelvis-relative key-body error must stay within 0.25 rad, 0.10 m, and 0.15 m, respectively. LatentBFM succeeds in all 120 trials from motions held out during its pretraining, versus 114 for UFO. In the high-step trial (Fig. 5a), LatentBFM holds the target for the final 11.86 s versus 0.02 s for UFO and reduces final joint RMS error from 11.4<sup>◦</sup> to 5.2<sup>◦</sup>.
+
+![](images/767e6ec571cd21e94b49f367dcdc023ec6f3a563b1c46129870f277d8add4677.jpg)  
+Fig. 4. Two physical G1 executions. (a) G1 alternates arm raises while walking forward. (b) G1 bends down and lifts its left hand. Curves connect manuall marked pelvis and wrist positions. Each row shows the original projection (left) and seven frames spaced horizontally in time order (right).
+
+Motion tracking. With an eight-frame lookahead, LatentBFM reduces mean joint RMS error from 8.85<sup>◦</sup> to 8.02<sup>◦</sup> across 862 LAFAN1 clips. It improves on UFO in all eight motion families and on the 180 clips from eight motions held out during LatentBFM pretraining (7.23<sup>◦</sup> vs. 7.81<sup>◦</sup>). For the side kick in Fig. 5b, the error falls from 17.2<sup>◦</sup> to 6.2<sup>◦</sup> in the frame shown and from 8.2<sup>◦</sup> to $7 . 2 ^ { \circ }$ over the clip.
+
+Reward-driven control. Across ten velocity commands, LatentBFM reduces velocity RMSE by 39.3%, from 0.1673 to 0.1015 m/s. We also evaluate 42 whole-body skills, comprising 38 default tasks and four additional turning and low-posture tasks. Averaged over the final 500 steps of each 750-step rollout, mean reward rises by 16.34%, from 0.616 to 0.717. The gains are especially pronounced in coordinated wholebody tasks. Across 16 tasks combining locomotion with arm positioning, LatentBFM increases mean reward by 41.6% (0.560 to 0.793) and outperforms UFO on 14 of 16 tasks.
+
+Command switching. We execute twelve consecutive 10 s velocity commands without resets or heading feedback. For each rollout, we measure the largest absolute change in unwrapped yaw from its initial value. Across ten paired 120 s rollouts, LatentBFM reduces mean peak absolute yaw drift by 74.4%, from 669.9<sup>◦</sup> to 171.6<sup>◦</sup>, and mean segment-wise velocity RMSE from 0.253 to 0.115 m/s.
+
+Robustness and actuation. LatentBFM achieves lower velocity RMSE than UFO under nominal dynamics and all eight perturbations to mass and inertia, friction, or control latency (100 rollouts per setting, Table II). At 40 ms delay, RMSE falls by 41.2%, from 0.211 to 0.124 m/s. In a separate simulation study across 12 tasks and three paired seeds, LatentBFM reduces RMS ankle torque by 18.3% and mean absolute mechanical power by 30.7% under the same commands.
+
+TABLE II  
+VELOCITY TRACKING ROBUSTNESS AND ACTUATION LOAD
+
+<table><tr><td>Velocity RMSE (m/s)↓</td><td>UFO</td><td>LatentBFM</td></tr><tr><td>Nominal</td><td>0.168</td><td>0.102</td></tr><tr><td>Mass &amp; inertia 0.8/1.2/1.4×</td><td>.185 / .166 / .204</td><td>.120 / .092 / .160</td></tr><tr><td>Friction 0.3/0.6/1.5×</td><td>.155 / .169 / .167</td><td>.105 / .102 / .101</td></tr><tr><td>Delay 20/40 ms</td><td>.185 / .211</td><td>.115 / .124</td></tr><tr><td>Actuation↓</td><td>UFO</td><td>LatentBFM</td></tr><tr><td>Ankle torque RMS (N m)</td><td>10.31</td><td>8.42</td></tr><tr><td>Peak torque (% limit)</td><td>100.0</td><td>91.8</td></tr><tr><td>Mean absolute power (W)</td><td>55.0</td><td>38.1</td></tr></table>
+
+We reran the nominal trials from Table I. At 40 ms delay, each policy fell once. Both trials contribute to the reported RMSE.
+
+## B. Representation Quality and Skill Interpolation
+
+Physical information in the latent space. We fit linear ridge probes on 10,416 poses using the frozen task features ψ(s) of LatentBFM and the backward features of UFO. On 3,024 test poses from nine motions held out from probe fitting, LatentBFM achieves higher $R ^ { 2 }$ on five of six targets (Fig. 3b). Full-state $R ^ { 2 }$ , averaged over 70 physical coordinates, rises from 0.755 to 0.851, with gains in angular velocity (0.662 to 0.807) and root height (0.789 to 0.882).
+
+Continuous posture control. The probes also recover wrist height $( R ^ { 2 } = 0 . 9 1 6 )$ . Figure 3a shows goal prompts for six posture families. We use SLERP (14) to vary squat depth and arm asymmetry on the original prompt sphere. We evaluate nine fixed prompts per path in separate rollouts and average heights over the final 500 of 750 steps.
+
+![](images/4cc913fc0740196f14130a9f7bde480539303aca8381731c81f7a755680bb726.jpg)  
+Fig. 5. Matched trials with frozen policies. Gold marks references held out from LatentBFM pretraining. (a) Final hold duration for the high step. (b) Joint RMS error over the side-kick clip. (c) Mean low-walk reward over five seeds after 96 CEM rollouts per policy. Red lines trace pelvis height.
+
+Pelvis height decreases monotonically over 0.220 m, 2.17× the range of UFO (Table I). At the crouching endpoint, LatentBFM reaches 0.561 m, within 1.1 cm of the 0.550 m target versus 13.1 cm for UFO. Along the arm path, the left– right wrist height difference reverses sign, spanning 1.043 m for LatentBFM and 1.013 m for UFO.
+
+Few-shot adaptation. We refine each frozen policy’s reward prompts with spherical CEM (6 rounds of 16 rollouts per task). Across slow walking, turning, low walking, and crouching, mean reward on five held-out seeds rises from 0.436 to 0.724 for LatentBFM and from 0.396 to 0.546 for UFO (Fig. 3c). For low walking, mean reward is 0.869 for LatentBFM versus 0.463 for UFO. In Fig. 5c, the corresponding horizontal pelvis path lengths are 2.58 and 0.43 m.
+
+## C. Shared Metric Ablations and Frozen-Policy Evaluation
+
+Reference stability during training. A fixed sample from early replay gives the best results across all three interfaces in four matched 50M-step runs (Table III). All runs re-encode the states at each update, so the metric adapts as the encoder changes even with a fixed sample. Keeping the same states yields 223 successful holds, compared with 170 after five replacements in the first 10M steps and 165 after twelve replacements throughout training. Replacing a fixed motion capture sample with fixed early replay raises successful holds from 111 to 223, cuts joint RMS error from 13.05<sup>◦</sup> to 8.70<sup>◦</sup>, and lowers velocity RMSE from 0.448 to 0.157 m/s.
+
+TABLE III  
+MATCHED 50M-STEP RUNS. VELOCITY RMSE USES THE SAME UNIFORM WEIGHTING (β = 0) IN ALL FOUR RUNS.
+
+<table><tr><td>Reference sample</td><td>Holds ↑</td><td>Joint RMS ↓</td><td>m/s ↓</td></tr><tr><td>Fixed early replay</td><td>223/300</td><td>8.70°</td><td>0.157</td></tr><tr><td>5 replacements</td><td>170/300</td><td>11.89°</td><td>0.173</td></tr><tr><td>12 replacements</td><td>165/300</td><td>12.45°</td><td>0.201</td></tr><tr><td>Fixed motion capture</td><td>111/300</td><td>13.05°</td><td>0.448</td></tr></table>
+
+Frozen-policy readout ablation. The last three rows of Table I compare reward readouts with and without $M _ { \mathrm { r e f } }$ for the same frozen LatentBFM policy. The original OLS readout uses the unregularized query-pool matrix $C _ { \mathrm { p o o l } }$ and achieves a mean reward of 0.394 across 42 skills. With $M _ { \mathrm { r e f } }$ , mean reward rises to 0.686 for Top-256 and 0.717 for smooth weighting. Top-256 includes ties at the cutoff for skills. With $M _ { \mathrm { r e f } }$ fixed, smooth weighting expands the squat range by 63.5% and reduces mean peak yaw drift by 23.0% relative to Top-256, with similar velocity RMSE (0.1015 vs. 0.1027 m/s).
+
+Interaction between the metric and reward weighting. To isolate the metric’s contribution, we compare $C _ { \mathrm { p o o l } } + \lambda _ { C } I$ and $M _ { \mathrm { r e f } }$ at both $\beta = 0$ and $\beta = 4 0$ . We fix $\lambda _ { C } = 1 0 ^ { - 3 }$ , query states, rewards, seeds, and solver across all four conditions, each with 100 command and 210 skill rollouts.
+
+Replacing the query-pool matrix with $M _ { \mathrm { r e f } }$ reduces velocity RMSE on all ten commands under both uniform (0.471 to 0.156 m/s) and smooth weighting (0.541 to 0.102 m/s). For whole-body skills, the effect depends on reward weighting. With uniform weights, mean reward changes from 0.432 to 0.320. With smooth weights, the reference metric raises mean reward from 0.370 to 0.717 and improves 37 of 42 skills.
+
+## D. Real-World Deployment on Unitree G1
+
+We deploy the same frozen checkpoint on a physical Unitree G1. At 50 Hz, the onboard encoder and policy map five frames of proprioception and the current prompt to joint targets for the PD controllers. We recorded 46 completed executions of 29 programs, including repeats. We used an overhead safety harness throughout and did not measure its tension.
+
+Pose goals. Across five trials of four static goals, G1 achieves a mean joint error of $6 . 5 0 ^ { \circ }$ when we average trials within each goal and weight all goals equally. The error is 4.58<sup>◦</sup> for a guard pose from a held-out motion.
+
+Motion tracking. G1 follows a Kimodo-G1-RP [22] reference with heading feedback, lowering its pelvis to reach down with its left hand and lifting the hand as it stands up (Fig. 4b). Across three executions, the time-averaged RMS errors over 29 joints are 8.21<sup>◦</sup>, 8.14<sup>◦</sup>, and 8.03<sup>◦</sup>.
+
+Reward-driven control. We apply reward weighting to squat poses generated by inverse kinematics and arm poses generated by enumerating joint configurations. G1 walks with left–right–left arm raises (Fig. 4a) using heading feedback and a blend of walking and arm prompts with weights selected in simulation. For turn commands of ±0.80 rad/s, G1 turns in the requested direction in all five trials. Measured yaw rates range from +0.97 to +0.98 rad/s to the left and from −0.57 to −0.42 rad/s to the right.
+
+![](images/8363d8ece85712eac6e6b5328134144a9fa7bf688cf9d3ff2f5f810ccc5e45ae.jpg)
+
+![](images/e423f13f424e14330bde83aec56fd3abce3efce810f79e278ed8a51faed096ba.jpg)  
+Fig. 6. Sim-to-real agreement at matched control steps. (a) Hip and knee phase portraits for the reach in Fig. 4b (1.5–6.5 s). (b) Pelvis and wrist height computed with the same foot-grounded forward kinematics in MuJoCo and on G1. For each complete motion in (b), we pool all 29 joint angles across all frames to compute one Pearson correlation and one RMSE.
+
+Sim-to-real agreement. We compare one complete trial per motion at matched 50 Hz control steps without temporal realignment (Fig. 6). The two-stage squat, arm sequence, and reach yield Pearson correlations of 0.986, 0.980, and 0.970 and joint-angle RMSEs of 4.45<sup>◦</sup>, 4.22<sup>◦</sup>, and 5.93<sup>◦</sup>, respectively. Simulation reproduces both changes in squat depth and the timing of the left, right, and simultaneous arm raises. The reach illustrates how tracking error carries over to hardware. In the trial shown in Fig. 4b, G1 tracks the reference with 8.03<sup>◦</sup> mean joint RMS error. At the bottom of the reach, the simulated and physical left wrists follow nearly identical paths above the reference before converging toward it as G1 stands up (Fig. 6b).
+
+## V. CONCLUSION
+
+LatentBFM brings pose goals, motion tracking, and rewarddriven whole-body control into one prompt space. Its asymmetric dual-forward TD-JEPA architecture encodes tasks from privileged whole-body states while the policy acts on proprioception and a task prompt. During online training, we reencode a fixed batch of physical states as the representation evolves. At inference, all three interfaces use the resulting reference metric to prompt the same frozen policy.
+
+Squatting illustrates the link between representation and control. A linear probe predicts root height from the task features with $R ^ { 2 } = 0 . 8 8 2$ . Interpolating between standing and crouching prompts changes pelvis height monotonically over
+
+0.220 m, 2.17× the range of UFO. Across 42 skills, LatentBFM increases mean reward by 16.34% over UFO. In the frozen-policy ablation at $\beta \ : = \ : 4 0$ , replacing the query-pool matrix with $M _ { \mathrm { r e f } }$ raises reward on 37 of the 42 skills.
+
+The same frozen policy runs at 50 Hz on a physical Unitree G1. It holds target poses, follows motion clips, and coordinates walking with alternating arm raises. Over the three full motions, pooled joint-angle correlations between simulation and hardware range from 0.970 to 0.986 without temporal realignment.
+
+## VI. LIMITATIONS AND FUTURE WORK
+
+1) Pose and tracking accuracy. LatentBFM fails to hold the target in 30 of 300 pose trials. Across 862 tracking clips, pelvis-relative mean per-joint position error (MPJPE) is 90.79 mm without yaw alignment. Direct supervision of hand and foot positions could help LatentBFM approach the precision of dedicated trackers [17, 20].
+
+2) Perceptive control. LatentBFM does not use vision to select footholds. Building on TD-JEPA’s ability to learn from pixels [2], we could combine egocentric depth images with proprioception to anticipate changes in terrain.
+
+3) Latent planning. LatentBFM does not plan sequences of prompts. We prescribe the SLERP schedule and use CEM to refine individual prompts. A closed-loop planner could use feedback to revise prompt order and timing.
+
+4) Contact-rich loco-manipulation. We have not evaluated LatentBFM on grasping and carrying objects. Predicting object motion and contact forces could help the policy detect slip and adjust its grasp mid-stride.
+
+## ACKNOWLEDGMENT
+
+OpenAI Codex (GPT-6) prepared the initial manuscript draft and generated analysis code, figures, and tables from experimental records. Astra and Gemini Neon helped refine the English prose.
+
+## REFERENCES
+
+[1] M. Assran, Q. Duval, I. Misra, P. Bojanowski, P. Vincent, M. Rabbat, Y. LeCun, and N. Ballas. Self-supervised learning from images with a joint-embedding predictive architecture. In IEEE/CVF CVPR, 2023.
+
+[2] M. Bagatella, M. Pirotta, A. Touati, A. Lazaric, and A. Tirinzoni. TD-JEPA: Latent-predictive representations for zero-shot reinforcement learning. In ICLR, 2026.
+
+[3] A. Barreto, W. Dabney, R. Munos, J. J. Hunt, T. Schaul, H. van Hasselt, and D. Silver. Successor features for transfer in reinforcement learning. In NeurIPS, 2017.
+
+[4] Z. Cao, L. Yan, Y. Zhang, S. Chen, J. Ma, T. Zhan, S. Fu, Y. Jia, C. Lu, and Y. Gao. HiWET: Hierarchical worldframe end-effector tracking for long-horizon humanoid loco-manipulation. In RSS, 2026.
+
+[5] E. Cetin, A. Touati, and Y. Ollivier. Finer behavioral foundation models via auto-regressive features and advantage weighting. Reinforcement Learning Journal, 2025.
+
+[6] Z. Chen, M. Ji, X. Cheng, X. Peng, X. B. Peng, and X. Wang. GMT: General motion tracking for humanoid whole-body control. In IROS, pages 1881–1888, 2026. doi: 10.1109/IROS61738.2026.11777026.
+
+[7] X. Cheng, Y. Ji, J. Chen, R. Yang, G. Yang, and X. Wang. Expressive whole-body control for humanoid robots. In RSS, 2024.
+
+[8] P. Dayan. Improving generalization for temporal difference learning: The successor representation. Neural Computation, 5(4):613–624, 1993.
+
+[9] K. Frans, S. Park, P. Abbeel, and S. Levine. Unsupervised zero-shot reinforcement learning via functional reward encodings. In ICML, 2024.
+
+[10] Z. Han, Y. Li, J. Sun, F. Dong, Y. Shen, L. Ye, Z. Jing, Y. Zhang, Y. Zhang, X. Wang, and H. Zhao. I-BFM: Reward-conditioned robust humanoid interaction via unsupervised reinforcement learning. arXiv:2610.06129, 2026.
+
+[11] F. G. Harvey, M. Yurick, D. Nowrouzezahrai, and C. Pal. Robust motion in-betweening. ACM Trans. Graph., 39 (4):60:1–60:12, 2020.
+
+[12] J. Ho and S. Ermon. Generative adversarial imitation learning. In NeurIPS, 2016.
+
+[13] A. Karthikeyan, T. Ni, and P.-L. Bacon. Adaptive behavioral foundation models: Continual training from reward-free experience. arXiv:2612.13513, 2026.
+
+[14] Y. LeCun. A path towards autonomous machine intelligence. OpenReview Preprint, 2022.
+
+[15] J. Li, B. Tang, and F. Wu. TeleGate: Whole-body humanoid teleoperation via gated expert selection with motion prior. In RSS, 2026.
+
+[16] Y. Li, Z. Luo, T. Zhang, C. Dai, A. Kanervisto, A. Tirinzoni, H. Weng, K. Kitani, M. Guzek, A. Touati, A. Lazaric, M. Pirotta, and G. Shi. BFM-Zero: A promptable behavioral foundation model for humanoid control using unsupervised reinforcement learning. In ICLR, 2026.
+
+[17] Q. Liao, Y. Shao, J. Long, K. Zakka, R. Horowitz, P. Abbeel, and K. Sreenath. SuperMimic: Scaling humanoid whole-body control with one differentiable world model. In CoRL, 2026.
+
+[18] Q. Liao, T. E. Truong, X. Huang, Y. Gao, G. Tevet, K. Sreenath, and C. K. Liu. BeyondMimic: From motion tracking to versatile humanoid control via guided diffusion. Science Robotics, 11(117):eadx8924, 2026. doi: 10.1126/scirobotics.adx8924.
+
+[19] Z. Luo, J. Cao, A. Winkler, K. Kitani, and W. Xu. Perpetual humanoid control for real-time simulated avatars. In IEEE/CVF ICCV, 2023.
+
+[20] Z. Luo, Y. Yuan, T. Wang, C. Li, F. Castaneda, S. Chen,˜ Z.-A. Cao, J. Li, D. Minor, Q. Ben, J. Park, D. Sami, Z. Wang, X. Da, R. Ding, C. Hogg, L. Song, E. Lim, E. Jeong, T. He, H. Xue, W. Xiao, S. Yuen, J. Kautz, Y. Chang, U. Iqbal, L. Fan, and Y. Zhu. SONIC: Supersizing motion tracking for natural humanoid wholebody control. Science Robotics, 11(117):eaed4592, 2026. doi: 10.1126/scirobotics.aed4592.
+
+[21] D. Nakshbandi, Z. An, and W. Du. Sparse-TD-JEPA: Improving zero-shot reinforcement learning with sparse latent task representations. arXiv:2610.14400, 2026.
+
+[22] NVIDIA. Kimodo-G1-RP-v1: Kinematic motion diffusion model for Unitree G1. https://huggingface.co/nvidia/ Kimodo-G1-RP-v1, 2026.
+
+[23] S. Park, T. Kreiman, and S. Levine. Foundation policies with Hilbert representations. In ICML, 2024.
+
+[24] X. B. Peng, Z. Ma, P. Abbeel, S. Levine, and A. Kanazawa. AMP: Adversarial motion priors for stylized physics-based character control. ACM Trans. Graph., 40(4):1–20, 2021.
+
+[25] X. B. Peng, Y. Guo, L. Halper, S. Levine, and S. Fidler. ASE: Large-scale reusable adversarial skill embeddings for physically simulated characters. ACM Trans. Graph., 41(4):1–17, 2022.
+
+[26] RoboParty Lab Team. UFO: An unsupervised reinforcement learning framework for humanoid control. https://github.com/Roboparty/UFO, 2026.
+
+[27] T. Rupf, M. Bagatella, M. Vlastelica, and A. Krause. Optimistic task inference for behavior foundation models. In ICLR, 2026.
+
+[28] C. Tessler, Y. Kasten, Y. Guo, S. Mannor, G. Chechik, and X. B. Peng. CALM: Conditional adversarial latent models for directable virtual characters. In ACM SIG-GRAPH, 2023.
+
+[29] A. Tirinzoni, A. Touati, J. Farebrother, M. Guzek, A. Kanervisto, Y. Xu, A. Lazaric, and M. Pirotta. Zeroshot whole-body humanoid control via behavioral foundation models. In ICLR, 2025.
+
+[30] A. Touati and Y. Ollivier. Learning one representation to optimize all rewards. In NeurIPS, 2021.
+
+[31] A. Touati, J. Rapin, and Y. Ollivier. Does zero-shot reinforcement learning exist? In ICLR, 2023.
+
+[32] K.-H. Tu, C.-S. Chiang, H.-W. Chen, P.-C. Hsieh, and T.- W. Ke. Task inference beyond least squares in behavioral foundation models. arXiv:2610.05350, 2026.
+
+[33] X. Wang, Y. Li, Y. Zhang, S. Wang, J. Sun, Z. Liu, Y. Shen, J. Yuan, H. Zhao, and Q. Li. P-BFM: Perceptive behavioral foundation models for humanoid control via unsupervised reinforcement learning. arXiv:2610.15833, 2026.
+
+[34] Y. Wang, S. Zhu, P. Zhi, Y. Li, J. Li, Y.-L. Li, Y. Xiao, X. Wang, B. Jia, and S. Huang. OmniXtreme: Breaking the generality barrier in high-dynamic humanoid control. In RSS, 2026.
+
+[35] Y. Xue, W. Dong, M. Liu, W. Zhang, and J. Pang. A unified and general humanoid whole-body controller for fine-grained locomotion. In RSS, 2025.
+
+[36] xuewang. UFO G1 FB policy. https://huggingface.co/ xuewang/ufo-g1-policy, 2026.
+
+[37] L. Yan, H. Li, Y. Zhang, J. Zhu, Z. Cao, Z. Zhou, K. Zhu, Y. Chen, C. Huang, S. Fu, J. Zhong, Q. Sun, C. Zhang, and Y. Gao. BeJEPA: A goal-conditioned humanoid behavior world model via unsupervised RL. arXiv:2610.23127, 2026.
+
+[38] Y. Ze, Z. Chen, J. P. Araujo, Z.-a. Cao, X. B. Peng, J. Wu, and K. Liu. TWIST: Teleoperated whole-body imitation system. In CoRL, 2025.
+
+[39] W. Zeng, S. Lu, K. Yin, X. Niu, M. Dai, J. Wang, and J. Pang. Behavior foundation model for humanoid robots. arXiv:2509.13780, 2025.
+
+[40] W. Zeng, K. Yin, X. Niu, S. Lu, W. Zhong, J. Chen, F. Jia, X. Chen, Z. Wang, F. Xu, M. Zhou, K. Li, W. Zhang, H. Wang, L. Yi, D. Lin, J. Pang, and J. Wang. Scaling behavior foundation model for humanoid robots. arXiv:2607.15163, 2026.
