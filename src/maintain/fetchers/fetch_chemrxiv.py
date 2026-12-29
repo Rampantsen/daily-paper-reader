@@ -9,7 +9,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import requests
@@ -19,42 +19,13 @@ SRC_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-try:
-    from source_config import load_config_with_source_migration
-except Exception:  # pragma: no cover
-    from src.source_config import load_config_with_source_migration
+from maintain.fetchers.preprint_archive import PreprintArchive, log, parse_utc
 
-
-SCRIPT_DIR = os.path.dirname(__file__)
-ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
-CONFIG_FILE = os.path.join(ROOT_DIR, "config.yaml")
-CRAWL_STATE_FILE = os.path.join(ROOT_DIR, "archive", "chemrxiv_crawl_state.json")
-SEEN_IDS_FILE = os.path.join(ROOT_DIR, "archive", "chemrxiv_seen.json")
-DATE_TOKEN_RE = re.compile(r"^\d{8}$")
-RANGE_TOKEN_RE = re.compile(r"^\d{8}-\d{8}$")
+ARCHIVE = PreprintArchive("chemrxiv")
 CHEMRXIV_DASHBOARD_DATA_URL = (
     "https://raw.githubusercontent.com/chemrxiv-dashboard/"
     "chemrxiv-dashboard.github.io/master/data/allchemrxiv_data.json.bz2"
 )
-
-
-def log(message: str) -> None:
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        print(f"[{ts}] {message}", flush=True)
-    except BrokenPipeError:
-        try:
-            sys.stdout.close()
-        except Exception:
-            pass
-
-
-def group_start(title: str) -> None:
-    print(f"::group::{title}", flush=True)
-
-
-def group_end() -> None:
-    print("::endgroup::", flush=True)
 
 
 def _norm(value: Any) -> str:
@@ -68,111 +39,6 @@ def _strip_html(value: Any) -> str:
     if "<" not in text and ">" not in text:
         return text
     return BeautifulSoup(text, "html.parser").get_text(" ", strip=True)
-
-
-def load_config() -> dict:
-    try:
-        return load_config_with_source_migration(CONFIG_FILE, write_back=False)
-    except Exception as exc:
-        log(f"[WARN] 读取 config.yaml 失败：{exc}")
-        return {}
-
-
-def resolve_days_window(default_days: int) -> int:
-    config = load_config()
-    paper_setting = (config or {}).get("arxiv_paper_setting") or {}
-    try:
-        days = int(paper_setting.get("days_window") or default_days)
-    except Exception:
-        days = default_days
-    return max(days, 1)
-
-
-def get_run_date_token(end_date: datetime) -> str:
-    token = str(os.getenv("DPR_RUN_DATE") or "").strip()
-    if DATE_TOKEN_RE.match(token) or RANGE_TOKEN_RE.match(token):
-        return token
-    return end_date.strftime("%Y%m%d")
-
-
-def load_last_crawl_at() -> datetime | None:
-    if not os.path.exists(CRAWL_STATE_FILE):
-        return None
-    try:
-        with open(CRAWL_STATE_FILE, "r", encoding="utf-8") as f:
-            payload = json.load(f) or {}
-    except Exception:
-        return None
-    raw = _norm(payload.get("last_crawl_at"))
-    if not raw:
-        return None
-    try:
-        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except Exception:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def save_last_crawl_at(at_time: datetime) -> None:
-    os.makedirs(os.path.dirname(CRAWL_STATE_FILE), exist_ok=True)
-    payload = {"last_crawl_at": at_time.astimezone(timezone.utc).isoformat()}
-    with open(CRAWL_STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-
-def load_seen_state() -> tuple[set[str], datetime | None]:
-    if not os.path.exists(SEEN_IDS_FILE):
-        return set(), None
-    try:
-        with open(SEEN_IDS_FILE, "r", encoding="utf-8") as f:
-            payload = json.load(f) or {}
-    except Exception:
-        return set(), None
-    raw_ids = payload.get("ids") or []
-    if not isinstance(raw_ids, list):
-        raw_ids = []
-    seen_ids = {str(item).strip() for item in raw_ids if str(item).strip()}
-    raw_latest = _norm(payload.get("latest_published_at"))
-    latest_dt = None
-    if raw_latest:
-        try:
-            latest_dt = datetime.fromisoformat(raw_latest.replace("Z", "+00:00"))
-            if latest_dt.tzinfo is None:
-                latest_dt = latest_dt.replace(tzinfo=timezone.utc)
-            latest_dt = latest_dt.astimezone(timezone.utc)
-        except Exception:
-            latest_dt = None
-    return seen_ids, latest_dt
-
-
-def save_seen_state(seen_ids: set[str], latest_published_at: datetime | None) -> None:
-    os.makedirs(os.path.dirname(SEEN_IDS_FILE), exist_ok=True)
-    payload = {
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "latest_published_at": latest_published_at.astimezone(timezone.utc).isoformat()
-        if latest_published_at
-        else "",
-        "ids": sorted(seen_ids),
-    }
-    with open(SEEN_IDS_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-
-def _parse_iso_datetime(value: Any) -> datetime | None:
-    text = _norm(value)
-    if not text:
-        return None
-    for candidate in (text.replace("Z", "+00:00"), text):
-        try:
-            dt = datetime.fromisoformat(candidate)
-        except Exception:
-            continue
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    return None
 
 
 def parse_authors(raw_authors: Any) -> List[str]:
@@ -227,7 +93,7 @@ def normalize_chemrxiv_record(raw: Dict[str, Any]) -> Dict[str, Any] | None:
     if not title:
         return None
     categories = parse_categories(raw.get("categories"), raw.get("subject"))
-    published_dt = _parse_iso_datetime(raw.get("publishedDate")) or _parse_iso_datetime(raw.get("approvedDate"))
+    published_dt = parse_utc(raw.get("publishedDate")) or parse_utc(raw.get("approvedDate"))
     published = published_dt.isoformat() if published_dt else None
     version = _norm(raw.get("version"))
     article_url = f"https://chemrxiv.org/engage/chemrxiv/article-details/{item_id}"
@@ -284,33 +150,8 @@ def fetch_chemrxiv_metadata(
     ignore_seen: bool = False,
 ) -> None:
     end_date = datetime.now(timezone.utc)
-    if days is None:
-        days = resolve_days_window(1)
-    days = max(int(days or 1), 1)
-
-    if ignore_seen:
-        seen_ids, latest_published_at = set(), None
-        start_date = end_date - timedelta(days=days)
-        source_desc = f"days_window={days} (ignore_seen)"
-    else:
-        seen_ids, latest_published_at = load_seen_state()
-        if latest_published_at:
-            start_date = latest_published_at
-            source_desc = "latest_published_at"
-        else:
-            last_crawl_at = load_last_crawl_at()
-            if last_crawl_at:
-                start_date = last_crawl_at
-                source_desc = "last_crawl_at"
-            else:
-                start_date = end_date - timedelta(days=days)
-                source_desc = f"days_window={days}"
-
-    start_date = max(start_date, end_date - timedelta(days=days))
-    if start_date >= end_date:
-        start_date = end_date - timedelta(minutes=1)
-
-    group_start("Step 1 - fetch ChemRxiv")
+    start_date, seen_ids, latest_published_at, source_desc = ARCHIVE.window(end_date, days, ignore_seen)
+    print("::group::Step 1 - fetch ChemRxiv", flush=True)
     log(
         "🌍 [ChemRxiv Ingest] Window: "
         f"{start_date.strftime('%Y%m%d%H%M')} TO {end_date.strftime('%Y%m%d%H%M')} "
@@ -324,7 +165,7 @@ def fetch_chemrxiv_metadata(
         normalized = normalize_chemrxiv_record(raw)
         if not normalized:
             continue
-        published_dt = _parse_iso_datetime(normalized.get("published"))
+        published_dt = parse_utc(normalized.get("published"))
         if not published_dt:
             continue
         if published_dt < start_date or published_dt >= end_date:
@@ -333,34 +174,18 @@ def fetch_chemrxiv_metadata(
         if not pid or pid in seen_ids:
             continue
         seen_ids.add(pid)
-        if pid not in unique_papers:
-            unique_papers[pid] = normalized
+        unique_papers[pid] = normalized
         if max_published_new is None or published_dt > max_published_new:
             max_published_new = published_dt
 
     total_count = len(unique_papers)
     log(f"✅ All Done. Total unique ChemRxiv papers fetched: {total_count}")
 
-    # 抓取结果一律落盘（0 篇时写空数组）：下游 sync 走「空跑」分支即可，
-    # 不能因为缺文件而让整条维护流水线崩掉。
-    if not output_file:
-        run_token = get_run_date_token(end_date)
-        archive_dir = os.path.join(ROOT_DIR, "archive", run_token)
-        raw_dir = os.path.join(archive_dir, "raw")
-        output_file = os.path.join(raw_dir, f"chemrxiv_papers_{run_token}.json")
-    os.makedirs(os.path.dirname(output_file) if os.path.dirname(output_file) else ".", exist_ok=True)
-    with open(output_file, "w", encoding="utf-8") as f:
-        json.dump(list(unique_papers.values()), f, ensure_ascii=False, indent=2)
-    log(f"💾 File saved to: {output_file}")
+    ARCHIVE.write_results(list(unique_papers.values()), end_date, output_file)
     if total_count <= 0:
         log("⚠️ No ChemRxiv papers found. Check your date range or upstream dataset.")
-
-    if max_published_new:
-        save_seen_state(seen_ids, max_published_new)
-    else:
-        save_seen_state(seen_ids, latest_published_at)
-    save_last_crawl_at(end_date)
-    group_end()
+    ARCHIVE.save_progress(seen_ids, max_published_new or latest_published_at, end_date)
+    print("::endgroup::", flush=True)
 
 
 if __name__ == "__main__":

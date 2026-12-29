@@ -244,7 +244,7 @@ Zotero       ←── 浏览器 Connector 抓取 citation meta
 5. **LLMClient.tokens 并发竞态**：类属性 `+=` 非原子，多线程下 token 统计可能不准（不影响推荐正确性）
 6. **boolean_expr 死代码**：`subscription_plan` 产出的 `boolean_expr` 恒为空串，AND/NOT 解析逻辑未生效
 7. **测试盲区**：SQL 本体无 pgTAP 测试、RRF 融合逻辑未测、端到端编排全 mock
-8. **代码重复**：`init_*.py` / `fetch_*.py` 各自重实现了 `run_step/log/TODAY_STR/seen-state`，未复用 `common.py`
+8. **增量抓取**：bioRxiv 和 medRxiv 共用 `fetchers/rxiv.py`，与 ChemRxiv 共用 `fetchers/preprint_archive.py`。各来源分别保存已抓取 ID 和进度。
 9. **两个「4 分门槛」易混淆**：`llm-min-star`(4) 是 0-5 星制 rerank 门，`display-min-score`(4.0) 是 0-10 分制 DeepSeek 展示门
 
 ## 八、测试

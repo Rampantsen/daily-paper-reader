@@ -53,30 +53,50 @@ class PreprintFetcherEmptyResultTest(unittest.TestCase):
         """跑一次抓取，把窗口请求打桩，返回 (输出文件路径, 水位线是否推进, 抛出的异常)。"""
         mod = self.mods[name]
         out = os.path.join(tmpdir, f"{name}_out.json")
-        advanced = {"seen": False, "crawl": False}
-
-        orig_fetch = mod.fetch_window_records
-        orig_seen = mod.save_seen_state
-        orig_crawl = mod.save_last_crawl_at
-        orig_load_seen = mod.load_seen_state
-        mod.fetch_window_records = window_side_effect
-        mod.save_seen_state = lambda *a, **k: advanced.__setitem__("seen", True)
-        mod.save_last_crawl_at = lambda *a, **k: advanced.__setitem__("crawl", True)
-        mod.load_seen_state = lambda *a, **k: (set(), None)
-        try:
-            error = None
+        folder = pathlib.Path(tmpdir)
+        error = None
+        with (
+            patch.object(mod.ARCHIVE, "folder", folder),
+            patch.object(mod.fetcher, "fetch_window_records", side_effect=window_side_effect),
+        ):
             try:
                 getattr(mod, f"fetch_{name}_metadata")(
                     days=1, output_file=out, chunk_days=1, ignore_seen=True
                 )
             except SystemExit as exc:
                 error = exc
-            return out, advanced, error
-        finally:
-            mod.fetch_window_records = orig_fetch
-            mod.save_seen_state = orig_seen
-            mod.save_last_crawl_at = orig_crawl
-            mod.load_seen_state = orig_load_seen
+        advanced = {
+            "seen": (folder / f"{name}_seen.json").exists(),
+            "crawl": (folder / f"{name}_crawl_state.json").exists(),
+        }
+        return out, advanced, error
+
+    def test_partial_failure_preserves_progress_and_keeps_sources_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            for name in self.SOURCES:
+                mod = self.mods[name]
+                paper = {"id": f"{name}-test", "published": "2026-01-02T00:00:00Z"}
+                with patch.object(mod.ARCHIVE, "folder", folder):
+                    with patch.object(mod.fetcher, "fetch_window_records", return_value=[paper]):
+                        getattr(mod, f"fetch_{name}_metadata")(days=1, output_file=str(folder / "out.json"))
+                    seen = folder / f"{name}_seen.json"
+                    self.assertEqual(json.loads(seen.read_text())["ids"], [paper["id"]])
+
+            before = {f: f.read_bytes() for f in folder.glob("*_*.json")}
+            bio = self.mods["biorxiv"]
+            out = folder / "partial.json"
+            with (
+                patch.object(bio.ARCHIVE, "folder", folder),
+                patch.object(bio.fetcher, "fetch_window_records", side_effect=[
+                    [{"id": "another-paper"}], RuntimeError("unavailable")
+                ]) as fetch,
+            ):
+                bio.fetch_biorxiv_metadata(days=2, ignore_seen=True, chunk_days=1, output_file=str(out))
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(json.loads(out.read_text()), [{"id": "another-paper"}])
+            self.assertEqual(len(before), 4)
+            self.assertEqual(before, {f: f.read_bytes() for f in before})
 
     def test_zero_result_still_writes_empty_array(self):
         """契约 1：窗口请求成功但没有新论文时，必须写出 [] 而不是不写文件。"""
