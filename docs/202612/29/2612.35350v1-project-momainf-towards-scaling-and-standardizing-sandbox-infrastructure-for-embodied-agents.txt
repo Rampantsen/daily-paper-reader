@@ -1,0 +1,1254 @@
+# Project MoMaInf
+
+Towards Scaling and Standardizing Sandbox Infrastructure for Embodied Agents
+
+## MoMaInf Team
+
+![](images/f0bd401012bc51c3640bd4806d415129e34b5d744e3f2e458dc7e5e0d58b97cf.jpg)
+
+![](images/8164ae48fdd847bef075c07a194bc3262f39377a3ecb5f096b2b398b1c340b24.jpg)
+
+![](images/ce75be1415fda6634d6c737be4f7f791c44e31bf8372687c1c32034021890f3b.jpg)
+
+![](images/b7c883fafee7c9a033479444e0affde4a13b1706a073816dd617ddd20e31acd0.jpg)
+
+![](images/a7387a8a753ef95b6decfebd4bbf32f6dba8d1ef66f2dd1e033556c7cf52ee84.jpg)
+
+![](images/7f7054fd2a8cb4e012f8611c498fb960a852c8c0f8190e95f0488b4b5bf74e59.jpg)
+
+![](images/4776685500d2c57d12d2c22d434b6eca94dcdc46897aad9a747893df28457f65.jpg)
+
+## Abstract
+
+Advances in foundation models show that embodied agents can move beyond tabletop manipulation to reason and act as a scene-level intelligence. Realizing this potential requires infrastructure that supports large-scale interaction with diverse environments and consistent evaluation across them. We present MoMaInf, a platform for building and running standardized simulation sandboxes for embodied agents. MoMaInf generates interactive scenes, transfers demonstrated skills across layouts, and automatically builds benchmarks from the interactions each scene supports. To increase throughput, sandboxes run independent physics simulations in parallel while sharing rendering resources. Shared specifications define what agents can observe, how they can act, and which physical events mark progress and success. We use these same events to annotate demonstrations, assign rewards, and evaluate policies. Two nested feedback loops connect policy learning with environment design. The inner loop supports agent-level selfimprovement by alternating between autonomous interaction and reinforcement learning updates under fixed task definitions. For system-level self-improvement, we propose an outer loop that holds the policy fixed and uses a shared rubric to identify capability gaps during rollouts on different tasks and scenes. The system would generate scenes and tasks that target these gaps, then refine the agent and the system in the next round. Our goal with MoMaInf is to study how embodied agents and their training environments can evolve together through recursive self-improvement.
+
+## Contents
+
+System Overview 3   
+1 Environment-Ready Scene Generation 4   
+1.1 An Extensible Asset Library for Embodied Interaction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .   
+1.2 Multi-Pathway Agentic Scene Generation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 6   
+1.3 Interactive Environment Design and Structured Specifications 9   
+2 Data Collection, Augmentation and Annotation 11   
+2.1 Multi-source Data Collection 11   
+2.2 Skill Extraction, Transfer and Continual Evolution 11   
+2.3 Embodied Reasoning and Agentic Annotation 13   
+3 Benchmarking, Sandboxing and Agent-Level Self-Improvement 14   
+3.1 Automated Benchmark Construction 14   
+3.2 Parallel Sandboxes and Agent Interfaces 15   
+3.3 Agent-Level Self-Improvement 16   
+4 System-Level Recursive Self-Improvement 18   
+4.1 Building Cross-Task Rubrics 18   
+4.2 Guiding the Next Round of Scene and Task Generation 18   
+4.3 Recursive Self-Improvement Through Transfer 19   
+5 Conclusion 20   
+5.1 Future Work 20   
+6 Related Work 21   
+6.1 Scene Generation and Interactive Environments 21   
+6.2 Demonstrations, Skill Transfer and Reasoning Annotations 21   
+6.3 Benchmarking, Parallel Simulation and Policy Learning 22   
+6.4 Curricula and System-Level Self-Improvement 22   
+References 23   
+A Scene Generation and Asset Examples 26   
+B Specification Examples 29   
+C Task Transfer across Embodiments 34   
+D Benchmark Construction and Evaluation 37   
+Acknowledgments 43
+
+## System Overview
+
+MoMaInf is a closed-loop simulation and learning platform for studying manipulation, physical cognition, and recursive self-improvement in embodied agents. It integrates interactive scene generation, demonstration collection and annotation, and large-scale training and evaluation in parallel sandboxes. For each task, we specify the physical events that mark progress and success. We use the same events to annotate demonstrations, assign training rewards, and evaluate the agent’s behavior. This shared definition of progress lets us study how embodied agents and their learning environments evolve together.
+
+Two questions motivate this work. (1) How does the transition from tabletop to scene-level embodied intelligence change what an agent must understand about the physical world? Under fixed tabletop conditions, an agent can reproduce a successful action without learning why it worked. At scene scale, the physica conditions that determine whether an action will succeed vary and interact. Each action can also change what the agent can do next. Generalization therefore requires active perception, causal reasoning, and an intuitive understanding of physics. The agent must seek out relevant evidence, infer which conditions matter, and anticipate how alternative actions would change the scene. As new evidence emerges, it must revise its predictions. (2) What principles should govern the generation and evolution of benchmarks for recursively self-improving embodied agents? As coding agents make individual benchmarks easier to implement, a central challenge is to scale up benchmark generation while broadening the range of capabilities under evaluation. Table 1 shows how simulation platforms and benchmarks differ in their support for scene generation, data augmentation, and evaluation in isolated sandboxes. These differences shape which conditions a benchmark can vary and which behaviors it can measure. Even a large suite of tasks can repeatedly test familiar skills while leaving others unexamined. The deeper question is how a learning system can use successive evaluations to determine what an agent needs to learn next and revise the rules for generating tasks and environments accordingly.
+
+![](images/3337413128dda7b5c9251619ec7f7150ac6558fac88c89c92567bf4b8130f988.jpg)  
+Figure 1 Two nested learning loops in MoMaInf. We build interactive scenes from reusable assets (1) and transfer demonstrated skills across layouts (2). The agent learns an initial policy from annotated trajectories. In the inner loop (3), it updates this policy using rewards from parallel sandboxes. In the proposed outer loop (4), we use a five-dimensional rubric to identify gaps in the agent’s performance across tasks. These gaps guide th next round of task and scene generation.
+
+Figure 1 shows how four stages form two nested feedback loops that operate at different timescales. We build interactive scenes and derive tasks from physical relationships among objects (Section 1). We then extract skills from demonstrations, transfer them across layouts and embodiments, and annotate the observations that inform each decision (Section 2). In the inner loop, the agent alternates between gathering experience in parallel sandboxes and updating its policy through reinforcement learning. Automatically generated benchmarks keep task definitions and scoring rules fixed across policy updates (Section 3). In the proposed outer loop, we periodically freeze the policy and use a shared rubric to group tasks by the capabilities they require. For each capability, we examine how success rates vary across task families. Recurring gaps guide the choice of scenes and tasks for the next round of practice. To refine the selection rule itself, we compare candidate rules under equal training budgets and retain the one that yields the largest gain on a common set of validation tasks (Section 4). Section 5 summarizes the framework and outlines future work. Section 6 places each stage in the context of prior research.
+
+Table 1 Capabilities of simulation platforms and manipulation benchmarks. A check (✓) indicates native support, a circle (◦) partial support and a cross (×) a capability outside the reported setup.
+
+<table><tr><td>Platform</td><td>Scene generation and Real2Sim</td><td>Bimanual dexterity and touch</td><td>Augmentation and CoT</td><td>GPU physics and RTX</td><td>Isolated sandbox</td></tr><tr><td>Habitat 3.0 [1]</td><td>×</td><td>×</td><td>×</td><td>×</td><td>×</td></tr><tr><td>GRUtopia [2]</td><td>○</td><td>×</td><td>×</td><td>√</td><td>×</td></tr><tr><td>BEHAVIOR-1K [3]</td><td>×</td><td>○</td><td>×</td><td>√</td><td>×</td></tr><tr><td>MolmoSpaces [4]</td><td>○</td><td>×</td><td>○</td><td>○</td><td>×</td></tr><tr><td>RoboCasa / 365 [5, 6]</td><td>○</td><td>○</td><td>○</td><td>×</td><td>×</td></tr><tr><td>UniVTAC [7]</td><td>○</td><td>○</td><td>○</td><td>○</td><td>×</td></tr><tr><td>ManiSkill3 [8]</td><td>○</td><td>√</td><td>○</td><td>○</td><td>×</td></tr><tr><td>RoboRSIBench [9]</td><td>○</td><td>○</td><td>×</td><td>○</td><td>√</td></tr><tr><td>RoboVerse [10]</td><td>○</td><td>○</td><td>○</td><td>√</td><td>×</td></tr><tr><td>SimplerEnv [11]</td><td>○</td><td>×</td><td>×</td><td>×</td><td>○</td></tr><tr><td>DexMimicGen [12]</td><td>×</td><td>○</td><td>○</td><td>×</td><td>×</td></tr><tr><td>RoboTwin 2.0 [13]</td><td>○</td><td>○</td><td>○</td><td>×</td><td>×</td></tr><tr><td>MoMalnf</td><td>√</td><td>√</td><td>√</td><td>√</td><td>√</td></tr></table>
+
+## 1 Environment-Ready Scene Generation
+
+Generating environments for embodied intelligence requires a joint understanding of object properties, spatial relationships, and task requirements. We consider a scene ready for embodied learning when its objects exhibit physically plausible behaviors, their spatial arrangement supports meaningful interactions, and the intended tasks can be carried out within the environment. In MoMaInf, we organize these requirements into three complementary libraries of assets, scenes, and tasks. Together, they enable us to generate diverse environments while preserving the physical and functional constraints of each task.
+
+To learn which physical conditions a skill depends on, agents need to practice it across many combinations of objects and layouts. Each combination can change which interactions are feasible, so building and checking scenes by hand quickly becomes a bottleneck. We therefore automate scene generation and physical validation to support training and evaluation at scale.
+
+## 1.1 An Extensible Asset Library for Embodied Interaction
+
+A common asset specification. We use a common schema for the asset library so that we can select objects from different sources by the interactions they support. Each record describes an object’s geometry, physical properties, and any device functions. Scenes specify where objects are placed and how they are connected. Tasks define which changes count as progress.
+
+We expand the library with product models and scans [14–16] and objects from open repositories and simulated environments [4–6, 17, 18]. When existing assets lack a required capability, we generate new objects and mechanisms [19] or reconstruct them from reference images. For each model, we standardize scale and coordinate frames, record how we obtained its physical parameters, and check that its collision geometry preserves the surfaces needed for interaction. Figure 2 summarizes the library by source, category, and device function. Figure A5 shows 60 assets in use.
+
+a Asset sources
+
+31,818 packages
+
+![](images/5833b62c87f7f1cea384afae7c7e6d6ffecb4e9f99a57be25928f0772ea2b3d8.jpg)  
+b Functions  
+22 types · 148 declarations
+
+![](images/c303374433349885ed4440cd777f99c88ab6003f464451b4ce741648a74d2fc1.jpg)  
+c Categories  
+4,051 labels · 31,818 packages
+
+![](images/c6380fc974e794a1200cc28933bb6004b5ac5f03d5775dad81abe12b8837aa73.jpg)  
+Figure 2 Diversity of the MoMaInf asset library. (a) Asset sources. We combine assets from public datasets and simulation environments with objects we generate or reconstruct. (b) Functional capabilities. Percentages are based on 148 recorded functions across 22 types. An asset can contribute several functions. (c) Object categories. The 4,051 category labels follow a long-tailed distribution. We show the ten most frequent labels individually and group the rest by frequency.
+
+Physical properties and articulation. During scene generation, the geometry of support surfaces determines where objects can rest, and the dimensions of cavities constrain what fits inside. During interaction, collision geometry determines where contact occurs, while mass distribution and friction shape the object’s response to applied forces.
+
+An object can remain fixed in a scene while its parts move. For hinged and sliding parts, joint axes and travel limits define the space each part sweeps through. We reserve this space during placement. Joint friction, damping, and elastic forces govern the effort required to move a part and its motion after release. In coupled mechanisms, moving one part can unlock another, so we check the sequence of actions needed to operate and reset the mechanism.
+
+Device functions and feedback. For each device function, we specify what triggers it, how it changes the state of the environment, and what feedback the agent can observe. A switch registers a press when its travel exceeds a threshold. A dispenser can require a vessel beneath its outlet and stop dispensing when the agent removes the vessel.
+
+Each instance of a device maintains its own state. When assembling a scene, we can connect a sensor on one device to a control on another. The same devices can therefore participate in different interactions across scenes without changes to their individual functions.
+
+Materials that flow and deform. To simulate flow and deformation in Newton, we pair the geometry of an asset with a material model. A vessel’s cavity and outlet constrain the path of its contents. Viscosity affects liquid flow, while friction and cohesion govern how grains separate and settle. Tracking the material as it moves lets us measure how much reaches a destination, remains in the vessel, or spills.
+
+For deformable objects, we model compression and recovery in soft solids, stretching and folding in sheets, and bending and twisting in slender bodies. As the object changes shape, the agent gains or loses points of contact for its next action
+
+## 1.2 Multi-Pathway Agentic Scene Generation
+
+The interactions a scene supports depend on the physical properties of its objects and the spatial and functional relationships among them. To preserve these interactions, the agent selects and arranges assets, then uses rendered views and physical checks to revise the layout.
+
+The three pathways give the agent increasing freedom to shape the scene. Real2Sim reconstructs a physical space from measurements and observations. Reference2Sim infers a plausible 3D layout from a modelgenerated image. Prompt2Sim designs a space around the activities described in natural language.
+
+• Real2Sim. We reconstruct the layout and appearance of a physical environment at its measured scale (Figure 3). We align photographs with the floor plan using fixed landmarks and measured distances, then work from the room layout down to individual objects and their moving parts.
+
+In interaction-aware reconstruction, the intended actions determine which geometric details matter. We can represent distant scenery with images. For objects the agent manipulates, we identify where contact must occur and where space must remain clear. For a handle, we preserve the inner and outer gripping surfaces and check that the gap behind it accommodates the fingers. We model moving parts separately and specify their joint axes and travel limits. We use these criteria to select models from the asset library or reconstruct missing objects from multiple views.
+
+After assembly, we compare rendered views with the original photographs to assess alignment and appearance. We sample joint positions to detect interference with nearby objects. For devices, we test whether activating a control produces the expected response.
+
+![](images/4e69c7bd00daf09a999ea80739fbb0e9ec69acc1b40c4c36d54bbe210327da74.jpg)
+
+![](images/a757fb0f541a46c3782715ee269001fb5b66ffef6cdf2dcc10fa62b9a1fb079d.jpg)
+
+![](images/f364148005c4304a8dfb30928f11e1806bc8375ac99eeb80cb12514770404419.jpg)
+
+![](images/edc732c6f13a588beed8d482e419167b49f3196b3316fd7a5302413374187798.jpg)  
+Figure 3 Reconstructing a measured kitchen. The kitchen measures 3.08 m by 3.97 m. Hinges and slides govern the cabinet doors and drawers. Figure A3 compares the reconstruction with the photograph.
+
+• Reference2Sim. We first use a text-to-image model to generate a reference image from a description of the environment and the activities it should support (Figure 4). The image establishes the appearance and relative arrangement of visible objects. A single reference can guide several plausible 3D layouts because it leaves the depth of the room and the geometry behind occlusions only partially constrained.
+
+We infer the camera orientation and room geometry from perspective lines and the boundaries between walls and floors. Occlusions indicate which objects lie in front of others, while support relationships constrain their relative heights. We cross-check the estimated scale using independent cues, such as the typical heights of doors and work surfaces.
+
+We use generative scene completion to design the parts of the environment that the reference leaves unspecified. Starting from the same image, we generate a reverse view of the room and close-ups of the areas where interactions take place. The reverse view suggests how the space continues beyond the original field of view, while close-ups help distinguish individual objects and their working surfaces. We reconcile differences across views by preserving the visible relationships in the reference and checking that the proposed geometry leaves enough space for the intended actions.
+
+We build the room and its openings first, then use isolated views of individual objects to construct their 3D models. The placement of large furnishings establishes the surfaces that support smaller objects. We render the assembled scene from the original viewpoint and compare landmarks, silhouettes, and occlusions with the reference. If several objects appear displaced in the same direction, we revisit the camera pose and room geometry before adjusting individual objects.
+
+![](images/bb8e2c271191b9e96f93e2dc81e7f4429e016ce42590f783f5377b34e5a4c566.jpg)
+
+![](images/2e922e91e5071c92ef3016dc0eb47784f83c30c663bbb587c8158cfca248a56e.jpg)
+
+![](images/2786ed34d857323d3bd103726148aa1f00bd30245a915def1c6989df7ac24cc7.jpg)
+
+![](images/012ef6c1c066e57235c2dad4957d69836e678648e1ee58a84ce2cf4b9c2395d0.jpg)  
+Figure 4 Building an entryway from a model-generated reference image. The window provides a common landmark for placing the cabinet and bench. Figure A1 shows the same steps for a game room.
+
+• Prompt2Sim. We use activity-driven scene synthesis to translate a natural language description into an interactive 3D environment (Figure 5). A prompt can specify who will use the space, which activities it should support, and how it should look while leaving the floor plan open.
+
+The agent decomposes each activity into a sequence of actions, from retrieving materials to putting them away. For each action, it identifies the objects, equipment, work surfaces, and free space required. Tracing the movement of people and materials through these sequences reveals which areas need to be connected, which activities share resources, and where simultaneous use could create conflicts.
+
+These relationships guide the spatial design. The agent places work areas that share equipment near one another. Activities that occur in succession can share floor space, while concurrent activities need room for both sets of movements. To compare candidate layouts, the agent considers the space occupied by furniture during use, the approach to each work surface, and the narrowest point along each route. The chosen arrangement guides the placement of walls, doors, and windows.
+
+The agent retrieves furnishings by function and dimensions, then compares their proportions and finishes in rendered previews. Large pieces establish the heights and orientations of the surfaces available for smaller items. On each surface, the agent reserves space for the activity itself and places tools and supplies according to when they are needed. Each movable item remains an independent object that the embodied agent can pick up or reposition.
+
+The agent combines daylight with local lighting and renders views from the entrance and each activity area. Close-ups of work surfaces reveal whether the equipment obscures nearby tools or controls. An independent reviewer can use the same views to compare alternative layouts against the original prompt and identify which details to revise.
+
+Many layouts can satisfy the same functional requirements. We can therefore vary the architecture, furnishings, and visual appearance while preserving the intended activities.
+
+In the proposed outer loop (Section 4.2), we translate difficulties that recur across tasks into requirements for new environments. For example, if an embodied agent repeatedly misses cues outside its initial view, the prompt could specify that a relevant cue becomes visible only after the agent changes viewpoint. Varying the objects that obscure the cue and their placement would let the agent practice active perception across unfamiliar settings.
+
+b Scene graph  
+![](images/66660e7fbee8772466de662d54a704c2210ca3754d86ed358f667d506dce4856.jpg)  
+Figure 5 Designing a home from a language prompt. A central passage separates the reading and dining areas. The agent designed the walls, windows and lighting for this room and placed 27 instances of 24 library assets. Figure A2 pairs the original prompt with successive stages of the layout.
+
+Unified scene representation and verification. We store environments from all three pathways in the scene library using a common scene graph representation. Each object node records the identity and pose of an instance and links it to the physical and functional properties defined in the asset library. Edges describe which objects support, contain, or lie near one another. Together, these properties and relationships determine which interactions the layout permits.
+
+We distinguish the relationships intended during scene generation from those we measure in simulation. We check whether objects rest on their designated supports, whether doors and drawers can open without obstruction, and whether the intended activities have enough space. Rendered views from several viewpoints reveal occlusions that can make a physically accessible object difficult to see.
+
+When the agent revises a layout in response to these checks, it uses the graph to identify which objects depend on the one being moved. For example, when the agent moves a cabinet, it moves the contents with it and checks the clearance of the doors in the new location. Rendering the revised scene from the same viewpoints lets us compare visibility before and after the change.
+
+The verified relationships provide a starting point for task generation (Figure 6). By matching movable objects to accessible surfaces and cavities that can accommodate them, we identify possible changes to the scene. Section 3.1 describes how we select these changes to test specific capabilities.
+
+![](images/289f41f95e3ecc256d91d85fe128159945591576e76b0558f31439061d326c2c.jpg)  
+Figure 6 From object properties to task goals. The asset library describes the bowl’s mobility, the microwave’s door and cavity, and the counter’s support surface (a). The scene graph records that the bowl and microwave initially rest on the counter (b). The agent may open the door and lift the bowl in either order before placing it inside (c, shown before the door closes). To complete the task, the released bowl must remain at rest inside the closed microwave for one second.
+
+From scenes to controlled variations. To test whether an agent can adapt a learned behavior to new initial conditions, we vary the starting poses of the agent and the objects it interacts with while keeping the task goal and evaluation criteria fixed. The task library specifies which physical changes count as progress and which conditions define success. Each variation must preserve the interactions the task is designed to test.
+
+We keep the room and background objects fixed and identify where each task object can rest on its supporting surface. An elongated object may fit near an edge in one orientation but extend beyond it in another, so we consider position and orientation together. We also exclude placements that would obstruct a door or drawer the agent needs to open.
+
+To achieve broad coverage of the initial state space within a finite sampling budget, we use a lowdiscrepancy Halton sequence to jointly sample object positions, orientations, and agent starting poses (Appendix D).
+
+We validate each sampled configuration for both physical stability and task validity. After allowing objects to settle under gravity, we verify that they retain their intended support relationships and that no task stage is already satisfied by the initial configuration.
+
+We reserve disjoint sets of initial states for training and evaluation to assess generalization to unseen configurations. Across policies, we reuse the same evaluation states to enable controlled comparisons under identical initial conditions (Section 3.1).
+
+## 1.3 Interactive Environment Design and Structured Specifications
+
+As environment generation becomes increasingly automated, researchers need effective ways to inspect, refine, and guide the environments that agents create. MoMaInf integrates human intervention into the gen eration process through an interactive workbench and a shared set of structured specifications.
+
+The workbench allows researchers to examine an environment at multiple levels, from the physical behavior of individual assets to the spatial organization of a scene and the observations available to an embodied agent (Figure 7). Researchers can refine generated environments and express design preferences that guide subsequent generation.
+
+Underlying these interactions is a common representation shared by researchers and generative agents, allowing manually edited environments to be reused for automated generation, data collection, and evaluation.
+
+a Asset review  
+![](images/7a5b0770003b8349010a23924a72ccad90bf44fa2af7ade71680e248369d2175.jpg)
+
+b Scene layout  
+![](images/6421201519075a9eb303d4ac4178859a84d60bb2a508ce808c1d5e80eb6a8980.jpg)
+
+c Robot setup and camera  
+![](images/c8333e7bd3ab8536eea87b3dc1ffcd9d76e03b909c06a764b78b0d9d84bfb3ce.jpg)  
+Figure 7 Three views of the same kitchen. The workbench shows the microwave’s joint axes and contact regions (a), its placement in the kitchen (b) and the starting pose and head camera view of Sharpa D01 (c).
+
+• Inspect asset properties and behavior. Researchers examine visual and collision geometry, mass distribution, joint configurations, and functional contact regions. Interactive previews help assess whether an asset’s physical behavior is consistent with its geometry and intended use.
+
+• Refine scene layouts. Researchers adjust object placements and spatial relationships through coordinated 2D and 3D views, with geometric checks for collisions and boundary violations. They can record the rationale behind their revisions as reusable layout preferences, allowing subsequent scene generation to incorporate human design experience.
+
+• Configure the agent’s initial state. Researchers specify the agent’s starting position and orientation relative to the task and scene layout. First-person camera previews and geometric clearance checks reveal how the initial configuration affects the agent’s observations and the space available for movement.
+
+• Monitor and analyze agent behavior. Researchers track task progress and constraint violations across parallel trials. By reviewing camera recordings alongside model reasoning and time-stamped actions, they can examine how the agent interprets its observations, makes decisions, and responds to changes in the environment.
+
+## Structured specifications
+
+Nine specifications describe the environment, the agent, and the experiment (Appendix B).
+
+## The physical environment
+
+• Asset. An asset defines an object’s dimensions, collision geometry, mass distribution, contact properties, and joints. For each device function, it also specifies the physical trigger and the resulting change in the environment.
+
+• Continuum. A continuum model describes how a material flows or deforms given its initial distribution, physical properties, and surrounding geometry. For example, a liquid’s viscosity and the shape of the vessel’s outlet jointly influence how it pours.
+
+• Architecture. The floor plan defines the boundaries of functional areas and the openings that connect them. We use this layout to keep passages clear when placing furniture.
+
+• Scene. A scene assigns each object instance a distinct identity and pose within the floor plan and records its support and containment relationships. A task can therefore refer to a particular object even when several instances share the same asset.
+
+## The agent and its observations
+
+• Robot. The robot model defines body geometry, joint limits, and actuation. The control profile specifies the initial posture and how commands translate into movements of the base, arms, and hands.
+
+• Sensors. The sensor configuration specifies where each sensor is mounted, what it measures, and how often it samples. Camera placement and fields of view determine what the agent can see, while fingertip sensors report contact locations and forces.
+
+## The experiment
+
+• Task. A task ties a natural language instruction to specific objects and target regions in a scene. It sets the time budget and defines which aspects of the initial state may vary across trials.
+
+• Stages and goal. Each stage identifies an observable event and its prerequisites. Events that do not depend on one another can occur in either order (Figure 6). The goal specifies which conditions must hold together and for how long.
+
+• Episode. An episode records one attempt at a task, with sensor observations, robot states, and actions aligned in time. In Section 2, we use changes in contact and support relationships to identify reusable skills in these trajectories.
+
+5 Release tray
+
+1 Reach for handle
+
+# 2 Data Collection, Augmentation and Annotation
+
+MoMaInf collects trajectories from human operators and autonomous agents. Operators guide the robot through teleoperation, while agents write and compose control programs following the Code as Policies (CaP) paradigm [20]. We extract reusable skills from both sources to build the Skill Library. For behaviour augmentation, we recombine these skills to generate multiple strategies from a single demonstration. We then annotate the original and augmented trajectories to explain how observations guide each decision creating a training corpus for embodied agents.
+
+## 2.1 Multi-source Data Collection
+
+## 2.1.1 Human Demonstrations via Immersive Teleoperation
+
+Operators experience the simulated scene from the robot’s first-person perspective through a virtual reality (VR) headset (Figure 8a). The headset displays a live feed from the robot’s head camera. MoMaInf maps finger movements captured by exoskeleton gloves to the robot’s hands. For mobile manipulation, operators can drive the base and coordinate both arms and hands in one continuous demonstration. When the robot’s fingertips touch an object, the gloves relay the simulated contact forces to the operator as real-time haptic feedback.
+
+a Human teleoperation
+
+b Programmatic and agent-driven collection
+
+Goal Put the tray on the oven rack.
+
+![](images/499f4704ded30c0f8b779cbf018d14098db25341c1fc725818ee18c6ee981545.jpg)  
+4 Carry to rack
+
+Figure 8 Multi-source data collection. a The operator receives first-person visual and haptic feedback. b The agent divides the task into stages, writes a program for each and runs them in sequence.
+
+## 2.1.2 Agent-Driven Data Collection
+
+Given a task instruction and an initial view of the scene, the agent breaks the task into subgoals and identifies the physical conditions each stage requires (Figure 8b). For each stage, the agent writes a control program that uses observations to guide the robot toward the corresponding subgoal.
+
+The agent composes these programs into an executable plan. Before advancing, it checks whether the robot has achieved the current subgoal and established the conditions for the next stage. Executing the plan yields a continuous trajectory for the entire task.
+
+For both collection pathways, MoMaInf records camera views, robot states, actions and contact forces on a shared timeline. Each trajectory links what the operator or agent observed before an action to the physical changes that followed.
+
+## 2.2 Skill Extraction, Transfer and Continual Evolution
+
+## 2.2.1 Multi-source Skill Extraction and Composition
+
+A trajectory records one way to accomplish a task in a particular scene. To reuse that experience, we identify which physical relations must hold when an interaction begins, which ones it changes and how the motion can vary. The Skill Library pairs these conditions and effects with an executable strategy that the agent can adapt to new objects and scenes (Figures 9 and C1).
+
+Agent-generated programs. Each program the agent writes for a task stage (Section 2.1) is a candidate skill. We describe objects by their roles and compare executions across scenes to identify the conditions that recur before the action and the changes it produces.
+
+a Data sources  
+b Skill extraction  
+![](images/958ec9ff57f480e7c5c3aa8900b8e4564764a96c31879f2aeaa04a4bb5009664.jpg)
+
+![](images/2bba19ca0cca89f67be7d310bf7e7c97dce49509bd2c30becf800e3137d9c7a2.jpg)
+
+c Behaviour augmentation  
+![](images/418d912e3c8cdecdde736c17647939b28846f7c73ae27d0af2bbc325a970f901.jpg)
+
+d Cross-embodiment transfer  
+![](images/beaeb40cc6efc210d53a7b35cb4da91b121e0b83d816f424676433f28f24dd3a.jpg)  
+Figure 9 Skill extraction, refinement and transfer. a Teleoperation, grasp references and egocentric videos inform the same skill. b The agent refines the skill through repeated use. c Different grasps serve the same goal. d Each embodiment adapts the motion to its own geometry.
+
+Human demonstrations. We segment teleoperated trajectories at changes in contact and support. For each grasp family, we estimate approach speeds and the timing of finger closure and release [21]. We also retain coordinated hand motions that we can retarget to new object poses.
+
+Grasp references. For each reference grasp, we express the palm pose, fingertip contacts and force directions in the object’s coordinate frame [22, 23]. The agent can then choose a grasp that fits the target geometry and leaves the required surfaces accessible.
+
+Egocentric videos. A single video can yield both a control program and a motion prior. A vision-language model (VLM) infers the subgoals and the changes in object state that mark each transition. It then writes a program that guides the robot through these stages. In parallel, we reconstruct the human hand poses over time and retarget the motion to the robot’s hand to guide wrist movement and finger coordination.
+
+Skill composition. A single skill can combine the agent’s control logic, the timing of a human demonstration and the contact geometry of a reference grasp. To compose skills, the agent works backward from the goal, matching each skill’s starting conditions to the effects of a preceding skill.
+
+## 2.2.2 Task Transfer across Embodiments and Behaviours
+
+We separate task intent from the motion that realizes it, as in task-conditioned visuomotor control with CT-VAM [24]. From one demonstration, we recover the dependencies between physical events. Preserving them lets us change the strategy or embodiment while keeping the goal fixed.
+
+Behaviour augmentation. We retrieve skills with equivalent effects, vary hand assignments and reorder independent stages (Figure 9c). A change in grasp can occupy a hand needed later, so we check whether the remaining skills can still meet their starting conditions
+
+Cross-embodiment transfer. We adapt contact locations to the target hand while preserving the function of each contact (Figure 9d). We plan the approach, transport and release together so that the entire motion respects the robot’s reach, joint limits and collision constraints.
+
+Trajectory generation. We simulate each strategy from different initial states, score each new trajectory against the original task criteria and record observations and actions for training. Appendix C illustrates both forms of transfer.
+
+## 2.2.3 Continual Skill Evolution
+
+Each use of a skill adds to its execution history (Figure 9b). We compare the intended and observed effects of each phase across tasks, objects and scenes. When the two diverge repeatedly, we identify the earliest phase in which the discrepancy occurs and the conditions that tend to produce it.
+
+We revise the motion timing, contact strategy or control logic and compare both versions under identica initial conditions and scoring rules. When a revision improves task completion, we update the library. Agents can then reuse the improved strategy in other tasks.
+
+## 2.3 Embodied Reasoning and Agentic Annotation
+
+A trajectory shows how the scene changes as the robot acts. MoMaInf adds chain-of-thought (CoT) annotations to teach language-based agents which observations justify the next action.
+
+## 2.3.1 Grounding Reasoning in Physical Interaction
+
+At each decision, we align visual and tactile observations with the current subgoal and skill phase. The simulator records object motion, contact forces and changes in support. This alignment connects what the agent observed before acting to the physical consequences of its action.
+
+## 2.3.2 Multi-pathway Chain-of-Thought Annotation
+
+Expert CoT. The agent generates annotations as it plans and executes a task using CaP (Section 2.1). It explains how its observations inform the plan, states the assumptions and calculations behind its choice and specifies how to check the outcome (Figure 10, left).
+
+Rule-guided CoT. A VLM uses simulator ground truth and predefined rules to annotate recorded trajectories offline (Figure 10, right). We can annotate any trajectory this way, including teleoperated and augmented trajectories. Annotated trajectories from a strong foundation model can guide the style and level of detail. The VLM grounds each explanation in the observations and events of the target trajectory.
+
+![](images/a9b4c2864dffbe72fce0a3e014dc59df32fdcb3bb08f06a205dfcbf537c1f50a.jpg)  
+Figure 10 Two pathways for CoT annotation. The agent explains its plan and how to test it (left). The VLM relates a subgoal to spatial cues, reach, contact, memory, feedback and interruptions (right).
+
+## 2.3.3 Annotation Verification and Training Corpus Construction
+
+A VLM reviewer checks that each explanation justifies the recorded action using only cues available at decision time. The reviewer can consult later frames and hidden simulator states to verify outcomes.
+
+For continued pretraining, we pair actions with descriptions of their physical effects. For supervised finetuning, we construct two examples from the same observation history. One pairs an explanation with the next action. The other gives the same action alone (Section 3.3).
+
+## 3 Benchmarking, Sandboxing and Agent-Level Self-Improvement
+
+Learning from experience requires an embodied agent to explore the consequences of its own decisions and use the resulting feedback to improve its behavior. To support this process at scale, MoMaInf integrates automated benchmark construction, parallel sandbox execution, and policy learning into a continuous feedback loop. AutoBench translates scene interactions into tasks with measurable objectives. Parallel sandboxes provide physically grounded environments in which agents can independently explore and practice these tasks. The resulting experience guides policy updates, and each updated policy returns to the sandbox for further interaction and evaluation. Together, these components form the inner loop of agentlevel self-improvement.
+
+## 3.1 Automated Benchmark Construction
+
+A benchmark can grow rapidly while testing the same few skills. AutoBench guides coding agents to plan coverage, construct tasks and validate scoring rules. The scene and target capability determine task requirements independently of existing policies, skill libraries and demonstrations.
+
+Scene-grounded task generation. The coding agent uses the scene graph from Section 1.2 to identify which objects can support, contain or obstruct others. It matches these interactions to a catalogue of 40 specific demands across ten capability domains, including active perception, long-horizon planning and bimanual coordination. For each task, it writes an instruction and specifies which physical relations must change, which must persist and how earlier actions enable later ones (Figure 11). ManipScope [25] isolates instruction following by changing the requested target in a fixed scene. We hold the goal fixed and vary one initial condition to isolate a physical demand.
+
+![](images/95008e69879b8b553b2a4d708d72bbbb14a8266e144a90bc760ba834073a6bbd.jpg)  
+Figure 11 How AutoBench combines scene relations with a target capability. Grasping opposite sides of the rim tests bimanual coordination. Each stage earns 20% credit. Success also requires one second of stable placement after release and no violations throughout the task.
+
+Physically grounded evaluation. Different actions can produce the same final state. AutoBench scores physical events such as sustained contact or a change in support. A stage earns credit the first time its conditions and prerequisites hold. Independent stages can occur in either order. Success requires all stages, a stable final state and compliance with constraints throughout execution.
+
+![](images/1d401a699397b81b6d71ee0fc6bcdc19b6742115369bfb5e8875736f55059e72.jpg)
+
+Benchmark validation and coverage. We verify that instructions identify their targets and that the goal remains unmet after the scene settles. We test the scoring rules against examples and counterexamples of the required interactions. Across scenes, we compare the capabilities each task tests to identify gaps and reduce repetition. Appendix D presents an AutoBench case study at Linden Café (Figure D1).
+
+## 3.2 Parallel Sandboxes and Agent Interfaces
+
+As AutoBench expands the range of tasks and starting conditions, the number of trials needed to evaluate each policy grows. Comparing policies requires repeatable conditions, while learning requires fresh experience after each update. MoMaInf supports both through parallel sandboxes, each an isolated simulated world in which an agent can explore the physical consequences of its actions.
+
+## 3.2.1 Parallel Sandbox Execution
+
+Independent worlds and shared resources. Each sandbox maintains its own physical state, simulation clock and task evaluator. While one world waits for a decision, others can advance. Worlds with the same scene and camera layout share visual assets and render their views in batches. A policy server can share model weights across worlds while keeping each episode’s interaction history separate (Figure 12a).
+
+![](images/62b85436978966ab473a372412ca97d1ea1c80bf2e1cea58da1a706552cb7d9e.jpg)  
+b Scaling vs. one world (×)
+
+![](images/f2c752745a0fa066bc8562f231324d676a76c8ba5a0c8c884dc3cb70939a9a0e.jpg)
+
+c Shared renderer trials
+
+<table><tr><td>Worlds</td><td>64</td><td>96</td></tr><tr><td>Camera streams</td><td>192</td><td>288</td></tr><tr><td>RGB frames/s</td><td>296.0</td><td>327.8</td></tr><tr><td>Median wall time (s)</td><td>186.6</td><td>271.9</td></tr></table>
+
+Figure 12 Parallel sandboxes and policy servers. (a) Each world has a separate policy context. (b) Aggregate simulation throughput and peak GPU memory relative to one world. (c) Separate trials measure frames per second of active rendering and median wall time per episode. (d) Each component speedup uses its own baseline.
+
+A unified and trusted interaction protocol. Vision-language-action policies, tool-using agents and remotely hosted models receive permitted observations and return actions through a common interface. The sandbox verifies that each response belongs to the current episode and observation, then enforces action limits. Only the sandbox can reset the scene or award credit. We compare policies from the same initial states with identical sensor access and interaction budgets.
+
+Scaling physical interaction. We measure how much simulated time all worlds accumulate per second of wall time. To isolate the cost of simulation and rendering, we use a fixed-response policy on one RTX 4090 D. Each world runs CPU physics at 600 Hz, control at 60 Hz and three cameras at 30 Hz each. Among the configurations tested, throughput peaks at 64 worlds, reaching 10.16× the single-world rate with 3.14× the peak GPU memory (Figure 12b).
+
+In separate trials, increasing concurrency from 64 to 96 worlds raised the number of frames per second of active rendering but also increased the median wall time per episode (Figure 12c). To reduce the cost of each step, we optimize camera capture, let stationary bodies sleep and synchronize GPU physics once per control interval. Figure 12d reports the gains from each change in separate tests.
+
+## 3.2.2 An Agent Harness for Sandbox Interaction
+
+An embodied agent’s behavior depends on both the model and the way it interacts with the world. The agent harness selects which observations reach the model, determines when to query it and translates its responses into robot actions (Figure 13).
+
+![](images/f6c784d798675e60cf303f66820206f8108efbfb21e13d97594269ce21959943.jpg)  
+Figure 13 How a model and harness interact with MoMaInf. The highlighted pair uses the Model Context Protocol (MCP) to issue commands and receive feedback. Object poses and contacts are private to the evaluator. Shading marks the inference interval in each timing diagram.
+
+Decoupling models from interaction strategies. Holding the harness fixed lets us compare models under the same observation and action rules. With the same model, we can instead vary which frames the harness retains or how often it requests a decision. Both comparisons keep the task, initial state, robot and scoring rules fixed.
+
+Observation, action and feedback. The harness builds the model’s context from the instruction, camera images, joint measurements, previous actions and execution feedback. Tool-using agents can request observations and issue commands through MCP. The sandbox separately records object motion, contact and changes in support. Aligning these records reveals which cues reached the model before each decision and what changed when the robot acted.
+
+Synchronous and asynchronous interaction. In our synchronous benchmark, each world pauses after an action sequence until the remote policy responds. Inference takes wall time but leaves the scene unchanged, allowing us to compare decisions independently of response time.
+
+In the asynchronous design, physics continues during inference. The scene may change between observation and action, so the agent must anticipate how the world will evolve before its command takes effect. Response time also affects how many decisions fit within an episode.
+
+## 3.3 Agent-Level Self-Improvement
+
+The goal of the inner loop is to increase the agent’s success rate on a given task through repeated practice in the same environment. We initialize the policy from recorded interactions and refine it through online reinforcement learning. MoMaInf runs many attempts in parallel, scores their physical outcomes and returns the updated policy to the same scene for the next round of practice (Figure 14).
+
+From physical understanding to action. During continued pretraining, we teach a vision-language mode to relate actions to their physical consequences. Each sequence pairs observations before and after an action with a description of what the agent did and what changed in the scene. Across these sequences, the model learns how the effect of an action depends on the arrangement of objects and the contacts that support or constrain their motion.
+
+Supervised fine-tuning teaches the agent to choose actions that produce a desired change. We draw on the demonstrations, Skill Library and reasoning annotations from Section 2. Given an instruction and an observation history, the agent learns to identify the next subgoal. It can then select a skill and its parameters or predict robot commands directly. Paired examples teach the agent both to explain its choice using observable cues and to act directly on the same evidence.
+
+![](images/3716cae6ee02c277f47d5a4766dfa6faddf66a97b8e96637916dbcb3029c4ebe.jpg)  
+Figure 14 Online reinforcement learning on a fixed task. The images illustrate placing a bowl on a rack. MoMaInf runs parallel attempts and scores their physical outcomes (orange). After each policy update (blue), the agent repeats the task in the same kitchen. We track the fraction of attempts that meet all success criteria in each round.
+
+Learning from physically grounded feedback. Two attempts can fall short of the same goal at different stages. The criteria in Section 3.1 make this distinction measurable. The evaluator credits each stage once, when its physical conditions and prerequisites first hold. It judges task success separately, taking into account the stability of the final state and any violations of the task constraints. The episode reward can combine final success with the fraction of stages completed. The progress term gives the policy a learning signal when few attempts reach the goal.
+
+The parallel sandboxes in Section 3.2 let the agent explore alternative ways to complete the task. For each starting state, we sample a group of independent attempts from the current policy with the same interaction budget. Group Relative Policy Optimization (GRPO) [26] compares each attempt’s return with those of the other attempts in its group. The update favors decisions from trajectories with higher relative returns.
+
+Repeated practice in the same environment. After each update, MoMaInf resets the scene and runs a fresh batch of attempts with the new policy. The scene, task and scoring rules stay fixed, yet the policy changes which situations the agent encounters. As the agent becomes more reliable at meeting early requirements, it gains more opportunities to practice later stages of the same task.
+
+How the agent completes an early stage also shapes the decisions that follow. A grasp determines how an object sits in the hand, which in turn affects how the agent can move and release it. Repeated practice lets the agent refine these decisions together, guided by whether the entire sequence achieves the goal.
+
+Tracking task success across updates. Our primary measure is the task success rate, the fraction of attempts in a round that satisfy all completion criteria. We compare successive policies under matched starting conditions with the same observation interface and interaction budget. Tracking stage completion alongside task success lets us see whether more reliable execution of individual stages leads to more successful attempts overall. Section 4 describes how the proposed outer loop uses these records to choose the next set of scenes and tasks.
+
+## 4 System-Level Recursive Self-Improvement
+
+The inner loop updates the agent’s policy on a fixed set of tasks (Section 3). In the proposed outer loop, cross-task rubrics help us identify recurring difficulties and choose which scenes and tasks to generate next. We then evaluate how well the agent transfers its skills to unfamiliar tasks. This gives MoMaInf a way to improve the rules it uses to design future rounds of learning.
+
+## 4.1 Building Cross-Task Rubrics
+
+A cross-task rubric defines a capability through the interactions a scene supports. We identify what the agent must do to achieve several different goals, define a common criterion for grouping those tasks, and specify how to vary the difficulty through scene and task design (Table 2).
+
+The five rubrics in Figure 1 reflect the scenes studied here. As the range of interactions grows, we can add rubrics for new capabilities or distinguish finer levels of difficulty within an existing rubric.
+
+Table 2 Scene-specific rubrics. Each rubric links a task requirement to a design choice.
+
+<table><tr><td>Rubric</td><td>What the task requires</td><td>What the designer can vary</td></tr><tr><td>Whole-body coordination</td><td>Coordinate the torso and arms to reach a target</td><td>Target height, reach distance and clearance</td></tr><tr><td>Active perception</td><td>Seek a view that reveals information needed to act</td><td>Initial visibility and the viewpoints that reveal the cue</td></tr><tr><td>Long-horizon planning</td><td>Order actions so that earlier steps enable later ones</td><td>How many steps depend on earlier actions</td></tr><tr><td>Dexterous manipulation</td><td>Control an object precisely during placement</td><td>Tolerances on placement and orientation</td></tr><tr><td>Language following</td><td>Use the instruction to identify the intended object or action</td><td>Attributes and relations that distinguish the target</td></tr></table>
+
+Before evaluation, we record which capabilities each task requires in a binary matrix M. We set $M _ { d t } = 1$ for every rubric d that applies to task t and 0 otherwise.
+
+At the end of each round, we freeze policy m and measure its success rate $p _ { m , t }$ on each task across held-out starts. We give the tasks assigned to each rubric equal weight and compute their mean success rate
+
+$$
+S _ {m, d} = \frac {\sum_ {t} M _ {d t} p _ {m , t}}{\sum_ {t} M _ {d t}}.
+$$
+
+Together, these scores form the agent’s capability profile. We examine the distribution of success rates within each rubric to identify difficulties that recur across task families. Figures D7 and D8 in Appendix D illustrate the task assignments and the resulting profiles.
+
+## 4.2 Guiding the Next Round of Scene and Task Generation
+
+The outer loop uses the profile to decide what to practice and where to practice it (Figure 15). If success consistently falls across task families when we increase the same demand, we allocate more practice to that capability. If the evidence comes from only a few settings, we generate a wider range of scenes to see how far the pattern extends.
+
+![](images/d95dbf129d7b9289aad6d6d2d8d0f8e7cb1d156ded8957b4e23557d40da04e7f.jpg)  
+Figure 15 How one round informs the next. The rubric specifies which demand to preserve as the generato varies objects, layouts and goals.
+
+We translate these priorities into requirements for the three libraries in Section 1. The asset and scene libraries supply objects and layouts that support the target interactions. The task library supplies goals and constraints. We use AutoBench (Section 3.1) to build tasks from these combinations, reserving some for evaluation. After sandbox training, we update the capability profile using the reserved tasks.
+
+## 4.3 Recursive Self-Improvement Through Transfer
+
+The profile identifies recurring difficulties. Transfer to new tasks helps us decide which system changes to keep. We propose to use this feedback to revise the rules that govern how MoMaInf varies scenes, when it collects new demonstrations or reuses existing skills (Section 2), and which interactions it includes in future benchmarks (Figure 16).
+
+![](images/bce32e46f3b237b581648bc7ecb042d04a953c1490731ec5436dacea954a5731.jpg)  
+Figure 16 Improving the system across rounds. The agent carries forward what it learned. MoMaInf carries forward the decisions that helped the agent transfer its skills.
+
+To evaluate a revision, we would train two copies of the same policy under equal budgets, one with the current rule and one with the proposed change. A shared validation set measures gains on unfamiliar task and retention of other capabilities. The rule with the larger mean gain and its corresponding policy advance to the next round.
+
+The process is recursive because each round can change the rules that shape the next. To test whether these revisions improve transfer, we would evaluate two systems in unseen scenes after the final round. Both update their policies under equal budgets, and only one revises its design rules.
+
+## 5 Conclusion
+
+We built MoMaInf to study how embodied agents develop physical understanding through interaction. At scene scale, an agent must anticipate how its actions change what it can do next. MoMaInf connects environment design, learning, and evaluation through two nested loops. In the inner loop, the agent learns to act in a given set of environments. In the proposed outer loop, difficulties that recur across tasks guide the design of new environments.
+
+## 5.1 Future Work
+
+## Testing physical understanding across scenes
+
+An agent that has learned a skill faces two complementary challenges when it encounters a new scene. It must recognize familiar physical relationships in unfamiliar surroundings. It must also notice when a familiar setting calls for a different action.
+
+A change in appearance may leave the mechanics of an interaction intact, while a small change in friction or support can alter its outcome. We want to understand how agents learn which differences matter, how they anticipate the consequences of those differences, and how they revise their expectations when an interaction unfolds differently than predicted.
+
+## Acting while the world changes
+
+An agent can reason correctly about what it observed and still act too late. In a changing environment, the value of gathering more information depends on how long the opportunity to act will last. We plan to study how agents decide when to seek a fresh observation, when to commit to an action, and when to interrupt a plan already in progress.
+
+A central question for transfer from simulation to the physical world is whether agents can learn to anticipate how the scene will change while they are deciding what to do.
+
+## Learning which environments to generate
+
+As an agent develops, the experiences most useful to it also change. We plan to use the cross-task rubric to trace recurring difficulties to the capabilities that different tasks share.
+
+For instance, tasks with very different goals may all require the agent to seek information before it acts. If the agent consistently overlooks the need for a better view, the next set of environments should give it opportunities to decide when and where to look across a variety of settings.
+
+The longer-term question is whether the system can improve its own judgment about what makes an environment useful. A choice of practice that helps an agent master a particular task may do little for its ability to pursue a different goal. By examining which skills carry over to unfamiliar tasks, the system could revise the principles it uses to generate future scenes and benchmarks. This is the form of recursive self-improvement we aim to study in MoMaInf.
+
+## 6 Related Work
+
+## 6.1 Scene Generation and Interactive Environments
+
+Making room for an action. Research on articulated objects describes how parts move, identifies parts with similar functions across object categories and infers joint motion from interaction [27–29]. Procedural generators such as ProcTHOR and Infinigen Indoors vary the rooms and furniture around those objects [30, 31]. PhyScene guides placement with collision and reachability constraints. SceneSmith and SceneCode extend scene generation to detailed clutter and articulated furnishings [32–34]. Ajoint model specifies how a part can move in isolation. The surrounding room determines how much of that motion remains available. Two layouts can admit exactly the same closed configuration yet differ in whether the agent can maintain contact throughout the motion. MoMaInf evaluates placement over the full range of motion. We check the space that moving parts sweep through and the space the agent needs to operate them. This ties a geometric constraint on the room to the interaction that the task requires.
+
+Generating scenes and tasks together. Real-to-simulation reconstruction starts from an observed work space [35, 36]. Digital cousins preserve the intended activity while varying the objects and furnishings [37, 38]. Generative systems can also start from a proposed skill and construct a setting in which to practice it [39–41]. Each input constrains a different part of the problem. Measurements anchor the geometry of a particular room. A reference image constrains visible surfaces and occlusion but leaves the geometry behind them uncertain. A description of an activity allows many layouts that support the same interactions. MoMaInf represents object behavior, spatial relations and task goals separately across all three pathways. We can preserve the goal while varying the physical demands of the scene, or hold the room fixed and change which sequence of interactions the task requires (Section 1).
+
+## 6.2 Demonstrations, Skill Transfer and Reasoning Annotations
+
+Transferring a skill to a new layout. Teleoperation and wearable capture record how an operator approaches an object and positions the fingers [42, 43]. DROID broadens the range of settings in which people demonstrate manipulation, and Open X-Embodiment pools experience across robots [44, 45]. Reusing an individual demonstration raises a complementary question. Which properties of the interaction must survive a change in layout? MimicGen expresses segments of a demonstration relative to objects, so the motion can follow a change in object pose. SkillMimicGen plans the transitions between skills, and DexMimicGen coordinates both hands [12, 46, 47]. Work on contact prediction further separates the intended grasp from the joint motion that realizes it [48]. In MoMaInf, a skill specifies the physical effect that the next skill depends on. Different contact strategies can produce that effect. Each execution tests whether the new strategy leaves the conditions needed for the next interaction intact. This criterion lets us adapt motion across embodiments and change the sequence of skills within a task (Figure 9c–d)
+
+Grounding a decision in the trajectory. NILS segments recordings by changes in object state, while DeMiAn describes the motion and reasoning within each segment [49, 50]. Embodied chain-of-thought methods relate actions to scene geometry or predicted observations [51, 52]. Tactile policies use changes in contact forces to guide motion [53, 54]. TF2-Steering [55] combines tactile forecasts with live feedback to refine the actions of a pretrained visual policy. UniVTAC [7] trains a visuo-tactile encoder on simulated contacts and evaluates tactile policies on eight manipulation tasks. The timing of a signal determines how we can use it in an annotation. A later change in contact can confirm that a grasp held. An explanation of why the agent chose the grasp must draw on earlier evidence. Even a frame recorded before the action may have been absent from the model’s context. MoMaInf uses the full trajectory to verify the outcome and the history supplied by the harness to ground the decision (Section 2.3).
+
+## 6.3 Benchmarking, Parallel Simulation and Policy Learning
+
+Turning a scene into a test. Household benchmarks extend manipulation to activities that require navigation and several successive interactions [3, 6]. LIBERO separates changes in objects, spatial relations and goals, while CALVIN measures how many successive instructions a policy can carry out [56, 57]. Robo-Commons turns a requested behavior into an executable test [58]. Work on process evaluation asks which intermediate events establish that the agent used the intended skill [59, 60]. A final state can be consistent with several histories. A benchmark that requires a particular interaction must establish which prerequisites held when that interaction took place. Enforcing the entire order of a demonstration would also exclude strategies that reorder independent actions. AutoBench derives these dependencies from the physica relations in a scene and allows independent events to occur in either order. We can then compare alternative strategies under one scoring rule and vary the information available to the agent without changing the goa (Section 3.1).
+
+Parallel practice under fixed task rules. GPU simulators advance many worlds concurrently, and frameworks such as ManiSkill3 and Isaac Lab also render observations for camera-based policies [8, 61, 62]. Pretrained vision-language-action policies provide a starting point for learning across tasks [63, 64]. InternData-A1 [65] composes skills in simulation to generate trajectories for pretraining. Online reinforcement learning then draws on repeated trials with the current policy [66]. ROVE [67] uses value estimates to select which actions to reinforce when people intervene during these trials. IMPALA separates actors that collect experience from learners that update the policy. Sample Factory overlaps sampling and learning across many environments [68, 69]. Distributed systems for embodied learning schedule simulation, inference and updates across processors [70, 71]. These scheduling choices determine how many trials a system can collect. A separate question concerns the time available to act within a trial. An observation can become stale while a model computes its response. Real-Time EXPO-FT addresses this delay with a small policy that revises the proposed actions using the latest observation [72]. MoMaInf’s synchronous benchmark pauses each world independently at a decision boundary, isolating action choice from inference latency. The asynchronous design in Section 3.2.2 lets the same task probe how a policy responds when inference consumes part of the interaction budget.
+
+## 6.4 Curricula and System-Level Self-Improvement
+
+Diagnosing gaps and directing practice. Robustness benchmarks vary objects, layouts and instructions [73, 74]. Paired tests isolate individual changes and their interactions, while RoboCasa-Shift locates their effects within a task sequence [75–77]. Rubrics specify which events count as progress [78, 79]. A rubric can tell us which stage an agent reached. Deciding what to practice also requires knowing whether the same difficulty recurs when the surrounding task changes. Curriculum methods allocate practice according to learning progress [80, 81], replay or modify selected environments [82, 83] and generate new scenes from execution feedback [84, 85]. EmbodiRSI reconstructs deployment scenes for targeted practice, while RoboACE adapts challenge selection alongside the policy [86, 87]. In MoMaInf, we vary one demand within each task family, then compare the changes in success across families. A recurring drop identifies a demand to preserve as the generator creates new settings for practice.
+
+Recursive self-improvement. RoboRSIBench [9] asks whether an agent can transfer what it learns through autonomous practice. Its Playground–Exam protocol compares three versions of the same agent. One practices the target, one practices only its prerequisites in a predefined skill graph and one receives no practice. The protocol freezes each version’s accumulated experience before testing it on matched exam tasks. This comparison measures how much the agent benefits from each source of experience. MoMaInf asks a second question. Can experience from one round improve the rule that selects practice in the next? A rule that favors low-scoring tasks may allocate the entire budget to one family. A rule based on the crosstask rubric (Table 2) can spread practice across families that share a demand. We propose to train copies of the same checkpoint under both rules, with a common harness and equal simulation budgets. Validation gains determine which rule to carry forward. To measure the value of revising the rule itself, we compare the resulting sequence of curricula with one that applies the original rule every round. Both systems continue to update their policies. A separate set of unseen rooms measures transfer after the last round.
+
+## References
+
+[1] Xavier Puig, Eric Undersander, Andrew Szot, et al. Habitat 3.0: A co-habitat for humans, avatars and robots. In International Conference on Learning Representations (ICLR), 2024. arXiv:2310.13724.
+
+[2] Hanqing Wang, Jiahe Chen, Wensi Huang, et al. GRUtopia: Dream general robots in a city at scale. arXiv preprint arXiv:2407.10943, 2024.
+
+[3] Chengshu Li, Ruohan Zhang, Josiah Wong, et al. BEHAVIOR-1K: A human-centered, embodied AI benchmark with 1,000 everyday activities and realistic simulation. In Conference on Robot Learning (CoRL), 2022. Expanded version arXiv:2403.09227, 2024.
+
+[4] Yejin Kim, Wilbert Pumacay, Omar Rayyan, et al. MolmoSpaces: A large-scale open ecosystem for robot navigation and manipulation. arXiv preprint arXiv:2602.11337, 2026.
+
+[5] Soroush Nasiriany, Abhiram Maddukuri, Lance Zhang, et al. RoboCasa: Large-scale simulation of everyday tasks for generalist robots. In Robotics: Science and Systems (RSS), 2024. arXiv:2406.02523.
+
+[6] Soroush Nasiriany, Sepehr Nasiriany, Abhiram Maddukuri, and Yuke Zhu. RoboCasa365: A large-scale simulation framework for training and benchmarking generalist robots. arXiv preprint arXiv:2603.04356, 2026.
+
+[7] Baijun Chen, Weijie Wan, Tianxing Chen, et al. UniVTAC: A unified simulation platform for visuo-tactile manipulation data generation, learning, and benchmarking. In Conference on Robot Learning (CoRL), 2026. arXiv:2602.10093.
+
+[8] Stone Tao, Fanbo Xiang, Arth Shukla, et al. ManiSkill3: GPU parallelized robotics simulation and rendering for generalizable embodied AI. In Robotics: Science and Systems (RSS), 2025. arXiv:2410.00425.
+
+[9] Weiye Hu, Baijun Chen, Zhangzheng Tu, et al. RoboRSIBench: Benchmarking recursive self-improvement in embodied agents. arXiv preprint arXiv:2612.25122, 2026.
+
+[10] Haoran Geng, Feishi Wang, Songlin Wei, et al. RoboVerse: Towards a unified platform, dataset and benchmark for scalable and generalizable robot learning. In Robotics: Science and Systems (RSS), 2025. arXiv:2504.18904.
+
+[11] Xuanlin Li, Kyle Hsu, Jiayuan Gu, et al. Evaluating real-world robot manipulation policies in simulation. In Conference on Robot Learning (CoRL), 2024. arXiv:2405.05941.
+
+[12] Zhenyu Jiang, Yuqi Xie, Kevin Lin, et al. DexMimicGen: Automated data generation for bimanual dexterous manipulation via imitation learning. In IEEE International Conference on Robotics and Automation (ICRA), 2025. arXiv:2410.24185.
+
+[13] Tianxing Chen, Zanxin Chen, Baijun Chen, et al. RoboTwin 2.0: A scalable data generator and benchmark with strong domain randomization for robust bimanual robotic manipulation. arXiv preprint arXiv:2506.18088, 2025.
+
+[14] Jasmine Collins, Shubham Goel, Kenan Deng, et al. ABO: Dataset and Benchmarks for Real-World 3D Object Understanding. arXiv:2110.06199, 2021
+
+[15] Laura Downs, Anthony Francis, Nate Koenig, et al. Google Scanned Objects: A High-Quality Dataset of 3D Scanned Household Items. arXiv:2204.11918, 2022.
+
+[16] Berk Calli, Aaron Walsman, Arjun Singh, et al. Benchmarking in Manipulation Research: The YCB Object and Model Set and Benchmarking Protocols. arXiv:1502.03143, 2015.
+
+[17] Matt Deitke, Dustin Schwenk, Jordi Salvador, et al. Objaverse: A Universe of Annotated 3D Objects. In CVPR, 2023. arXiv:2212.08051.
+
+[18] Eric Kolve, Roozbeh Mottaghi, Winson Han, et al. AI2-THOR: An Interactive 3D Environment for Visual AI. arXiv:1712.05474, 2017.
+
+[19] Abhishek Joshi, Beining Han, Jack Nugent, et al. Procedural Generation of Articulated Simulation-Ready Assets. arXiv:2505.10755, 2025.
+
+[20] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code as Policies: Language Model Programs for Embodied Control. arXiv:2209.07753, 2022.
+
+[21] Zhenjie Yang, Yideng Zhang, Dongjie Zhang, et al. Bench2Dex: Benchmarking Visuo-Tactile Bimanua Dexterous Manipulation Across Dexterous Hands. arXiv:2609.15726, 2026.
+
+[22] Jiayi Chen, Yubin Ke, Lin Peng, and He Wang. Dexonomy: Synthesizing All Dexterous Grasp Types in a Grasp Taxonomy. In Robotics: Science and Systems (RSS), 2025. arXiv:2504.18829.
+
+[23] Ruoqu Chen, Feixiang Ruan, Liu Cao, et al. Dex-X: Learning Visual-Tactile Dexterous Manipulation From Human Videos with Simulated Interaction. arXiv:2609.07747, 2026.
+
+[24] Jiacheng Li, Yize Guo, Jiabin Guo, Qingchen Liu, and Jiahu Qin. CT-VAM: A Cerebello-Thalamic-Inspired Vision-Action Model for Efficient Visuomotor Control. arXiv preprint arXiv:2606.09572, 2026.
+
+[25] Jiacheng Li, Yaping Li, Congsheng Xu, Qingchen Liu, Haonan Wang, Zhijie Deng, and Jiahu Qin. ManipScope: A Diagnostic Benchmark for Instruction Following and Generalization in Robotic Manipulation. arXiv preprint arXiv:2611.27305, 2026.
+
+[26] Zhihong Shao, Peiyi Wang, Qihao Zhu, et al. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models. arXiv:2402.03300, 2024.
+
+[27] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, et al. SAPIEN: A SimulAted Part-based Interactive ENvironment. In CVPR, 2020. arXiv:2003.08515.
+
+[28] Haoran Geng, Helin Xu, Chengyang Zhao, et al. GAPartNet: Cross-Category Domain-Generalizable Object Perception and Manipulation via Generalizable and Actionable Parts. In CVPR, 2023. arXiv:2211.05272.
+
+[29] Zhenyu Jiang, Cheng-Chun Hsu, and Yuke Zhu. Ditto: Building Digital Twins of Articulated Objects from Interaction. In CVPR, 2022. arXiv:2202.08227.
+
+[30] Matt Deitke, Eli VanderBilt, Alvaro Herrasti, et al. ProcTHOR: Large-Scale Embodied AI Using Procedural Generation. In NeurIPS, 2022. arXiv:2206.06994.
+
+[31] Alexander Raistrick, Lingjie Mei, Karhan Kayan, et al. Infinigen Indoors: Photorealistic Indoor Scenes using Procedural Generation. arXiv:2406.11824, 2024.
+
+[32] Yandan Yang, Baoxiong Jia, Peiyuan Zhi, et al. PhyScene: Physically Interactable 3D Scene Synthesis for Embodied AI. In CVPR, 2024. arXiv:2404.09465.
+
+[33] Nicholas Pfaff, Thomas Cohn, Sergey Zakharov, et al. SceneSmith: Agentic Generation of Simulation-Ready Indoor Scenes. arXiv:2602.09153, 2026.
+
+[34] Puyi Wang, Yuhao Wang, Linjie Li, et al. SceneCode: Executable World Programs for Editable Indoor Scenes with Articulated Objects. arXiv:2605.19587, 2026.
+
+[35] Marcel Torne, Anthony Simeonov, Zechu Li, et al. Reconciling Reality through Simulation: A Real-to-Sim-to-Real Approach for Robust Manipulation. arXiv:2403.03949, 2024.
+
+[36] Xiaoshen Han, Junqiu Yu, Minghuan Liu, et al. Re3Sim: Generating High-Fidelity Simulation Data via 3D-Photorealistic Real-to-Sim for Robotic Manipulation. arXiv:2502.08645, 2025.
+
+[37] Tianyuan Dai, Josiah Wong, Yunfan Jiang, et al. Automated Creation of Digital Cousins for Robust Policy Learning. arXiv:2410.07408, 2024.
+
+[38] Jingxuan Zhu, Jingyi Li, LiangLiang Chen, et al. RoboCousin: Build Your Own Simulation Playground for Robust Bimanual Robotic Manipulation. arXiv:2609.08339, 2026.
+
+[39] Lirui Wang, Yiyang Ling, Zhecheng Yuan, et al. GenSim: Generating Robotic Simulation Tasks via Large Language Models. In ICLR, 2024. arXiv:2310.01361.
+
+[40] Yufei Wang, Zhou Xian, Feng Chen, et al. RoboGen: Towards Unleashing Infinite Data for Automated Robot Learning via Generative Simulation. arXiv:2311.01455, 2023.
+
+[41] Hongchi Xia, Xuan Li, Zhaoshuo Li, et al. SAGE: Scalable Agentic 3D Scene Generation for Embodied AI. arXiv:2602.10116, 2026.
+
+[42] Xuxin Cheng, Jialong Li, Shiqi Yang, et al. Open-TeleVision: Teleoperation with Immersive Active Visual Feedback. arXiv:2407.01512, 2024.
+
+[43] Mengda Xu, Han Zhang, Yifan Hou, et al. DexUMI: Using Human Hand as the Universal Manipulation Interface for Dexterous Manipulation. arXiv:2505.21864, 2025.
+
+[44] Alexander Khazatsky, Karl Pertsch, Suraj Nair, et al. DROID: A Large-Scale In-The-Wild Robot Manipulation Dataset. In RSS, 2024. arXiv:2403.12945.
+
+[45] Open X-Embodiment Collaboration. Open X-Embodiment: Robotic Learning Datasets and RT-X Models. In ICRA, 2024. arXiv:2310.08864.
+
+[46] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen, et al. MimicGen: A Data Generation System for Scalable Robot Learning using Human Demonstrations. In CoRL, 2023. arXiv:2310.17596.
+
+[47] Caelan Garrett, Ajay Mandlekar, Bowen Wen, et al. SkillMimicGen: Automated Demonstration Generation for Efficient Skill Learning and Deployment. arXiv:2410.18907, 2024.
+
+[48] Qianxu Wang, Shengmiao Samuel Jin, and Kuan Fang. KITE: Decoupling Kinematics and Interaction for Zero-Shot Cross-Embodiment Manipulation. arXiv:2606.22113, 2026.
+
+[49] Nils Blank, Moritz Reuss, Marcel Rühle, et al. Scaling Robot Policy Learning via Zero-Shot Labeling with Foundation Models. arXiv:2410.17772, 2024.
+
+[50] Bosung Kim, Ruiyi Wang, David Acuna, et al. How to Instruct Your Robot: Dense Language Annotations Power Robot Policy Learning. arXiv:2605.17077, 2026.
+
+[51] Michał Zawalski, William Chen, Karl Pertsch, et al. Robotic Control via Embodied Chain-of-Thought Reasoning. In CoRL, 2024. arXiv:2407.08693.
+
+[52] Qingqing Zhao, Yao Lu, Moo Jin Kim, et al. CoT-VLA: Visual Chain-of-Thought Reasoning for Vision-Language-Action Models. In CVPR, 2025. arXiv:2503.22020.
+
+[53] Han Xue, Jieji Ren, Wendi Chen, et al. Reactive Diffusion Policy: Slow-Fast Visual-Tactile Policy Learning for Contact-Rich Manipulation. In RSS, 2025. arXiv:2503.02881.
+
+[54] Yuzhe Huang, Pei Lin, Wanlin Li, et al. TaF-VLA: Tactile-Force Alignment in Vision-Language-Action Models for Force-aware Manipulation. arXiv:2601.20321, 2026.
+
+[55] Yiming Chen, Xiaofei Wei, Chun Gu, Wei Xiao, Peidong Liu, and Li Zhang. TF2-Steering: Action Refinement with Tactile Forecasts and Feedback via Velocity-Field Steering. arXiv preprint arXiv:2611.01483, 2026.
+
+[56] Bo Liu, Yifeng Zhu, Chongkai Gao, et al. LIBERO: Benchmarking Knowledge Transfer for Lifelong Robot Learning. In NeurIPS, 2023. arXiv:2306.03310.
+
+[57] Oier Mees, Lukas Hermann, Erick Rosete-Beas, et al. CALVIN: A Benchmark for Language-Conditioned Policy Learning for Long-Horizon Robot Manipulation Tasks. arXiv:2112.03227, 2021.
+
+[58] Yi Ru Wang, Carter Ung, Evan Gubarev, et al. RoboCommons: Open, Evolving Evaluation for Generalist Robot Policies. arXiv:2612.12064, 2026.
+
+[59] Pang-Chi Lo, Kashu Yamazaki, Yash Jangir, et al. RobotArena∞ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring. arXiv:2612.15479, 2026.
+
+[60] Dayu Xia, Yue Shi, Yao Mu, et al. Robo2Process: Benchmarking and Learning Process-Aware Understanding in Vision-Language Robotic Manipulation. arXiv:2606.13040, 2026.
+
+[61] Viktor Makoviychuk, Lukasz Wawrzyniak, Yunrong Guo, et al. Isaac Gym: High Performance GPU-Based Physics Simulation For Robot Learning. arXiv:2108.10470, 2021.
+
+[62] Mayank Mittal, Pascal Roth, James Tigue, et al. Isaac Lab: A GPU-accelerated simulation framework for multi-modal robot learning. arXiv preprint arXiv:2511.04831, 2025.
+
+[63] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, et al. OpenVLA: An open-source vision-language-action model. In Conference on Robot Learning (CoRL), 2024. arXiv:2406.09246.
+
+[64] Physical Intelligence. π : a vision-language-action model with open-world generalization. arXiv preprint arXiv:2504.16054, 2025.
+
+[65] Yang Tian, Yuyin Yang, Yiman Xie, Zetao Cai, Xu Shi, Ning Gao, Hangxu Liu, Xuekun Jiang, Zherui Qiu, Feng Yuan, Yaping Li, Ping Wang, Junhao Cai, Jia Zeng, Hao Dong, and Jiangmiao Pang. InternData-A1: Pioneering High-Fidelity Synthetic Data for Pre-training Generalist Policy. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 976–985, 2026.
+
+[66] Haozhan Li, Yuxin Zuo, Jiale Yu, et al. SimpleVLA-RL: Scaling VLA Training via Reinforcement Learning. arXiv:2509.09674, 2025.
+
+[67] Wei Xiao, Weiliang Tang, Yuying Ge, Hui Zhou, Yao Mu, Li Zhang, and Yixiao Ge. ROVE: Unlocking Human Interventions for Humanoid Manipulation via Reinforcement Learning. arXiv:2606.17011, 2026.
+
+[68] Lasse Espeholt, Hubert Soyer, Remi Munos, et al. IMPALA: Scalable Distributed Deep-RL with Importance Weighted Actor-Learner Architectures. In ICML, 2018. arXiv:1802.01561.
+
+[69] Aleksei Petrenko, Zhehui Huang, Tushar Kumar, et al. Sample Factory: Egocentric 3D Control from Pixels at 100000 FPS with Asynchronous Reinforcement Learning. In ICML, 2020. arXiv:2006.11751.
+
+[70] Chao Yu, Yuanqing Wang, Zhen Guo, et al. RLinf: Flexible and Efficient Large-scale Reinforcement Learning via Macro-to-Micro Flow Transformation. arXiv:2509.15965, 2025.
+
+[71] Liang Mi, Weijun Wang, Bowen Gao, et al. EBRL: Asynchronous Embodied RL by Multi-Grained Resource Management. arXiv:2609.27547, 2026.
+
+[72] Perry Dong, Kuo-Han Hung, Dorsa Sadigh, et al. Reinforcement Learning for Real-Time Vision-Language-Action Policies. arXiv:2609.18207, 2026.
+
+[73] Wilbert Pumacay, Ishika Singh, Jiafei Duan, et al. THE COLOSSEUM: A Benchmark for Evaluating Generalization for Robotic Manipulation. arXiv:2402.08191, 2024
+
+[74] Jun Xiao, Rui Ye, Dong Cao, et al. VLA-GAUGE: Systematically Evaluating Generalization and Robustness in Vision-Language-Action Models. arXiv:2610.16567, 2026.
+
+[75] Hiroki Sawada and Shunichi Kasahara. Beyond Single-Axis Testing: Paired Evaluation of Compound Robustness in Vision-Language-Action Policies. arXiv:2609.15940, 2026.
+
+[76] Kohsuke Ide, Hiroki Nishizawa, Ryousuke Yamada, et al. Success Rates Are Not Model Properties: Controlled Diagnostics for VLA Evaluation. arXiv:2611.38676, 2026.
+
+[77] Haocheng Wang, Youquan Liu, Weiyu Guo, et al. RoboCasa-Shift: Stage-Aware Robustness Evaluation of Vision-Language-Action Policies in Long-Horizon Household Manipulation. arXiv:2610.27861, 2026.
+
+[78] Marius Memmel, Shawn Yin, Urvi Rutia, et al. D&A: Decoupling Description and Assessment Enables VLMs as Zero-Shot Robotic Reward Models. arXiv:2611.03622, 2026.
+
+[79] Yang Zhao and Xubo Yang. EmbodiedStudio: A Task-Driven Simulation Generation Platform for Embodied Learning and Evaluation. arXiv:2611.32534, 2026.
+
+[80] Tambet Matiisen, Avital Oliver, Taco Cohen, et al. Teacher-Student Curriculum Learning. arXiv:1707.00183, 2017.
+
+[81] Rémy Portelas, Cédric Colas, Katja Hofmann, et al. Teacher algorithms for curriculum learning of Deep RL in continuously parameterized environments. arXiv:1910.07224, 2019.
+
+[82] Minqi Jiang, Edward Grefenstette, and Tim Rocktäschel. Prioritized Level Replay. In ICML, 2021. arXiv:2010.03934.
+
+[83] Jack Parker-Holder, Minqi Jiang, Michael Dennis, et al. Evolving Curricula with Regret-Based Environment Design. In ICML, 2022. arXiv:2203.01302.
+
+[84] Xiang Liu, Sen Cui, Guocai Yao, et al. Scene2Demo: Self-Evolving Embodied Data Generation via Object-Action Graph. arXiv:2602.12065, 2026.
+
+[85] Teresa Yeo, Dulaj Weerakoon, Dulanga Weerakoon, et al. Towards Adaptive Environment Generation for Training Embodied Agents. arXiv:2602.06366, 2026.
+
+[86] Haoran Lang, Haotao Lu, Shiyu Sang, et al. EmbodiRSI: Recursive Self-Improvement for Data-Efficient Robot Adaptation. arXiv:2609.38905, 2026.
+
+[87] Delin Zhao, Zhengrong Yue, Junlin He, et al. RoboACE: Adversarial Co-Evolution for Robot Self-Improvement. arXiv:2611.13034, 2026.
+
+# A Scene Generation and Asset Examples
+
+![](images/cb32df3933bac21c05a4baba042076d3d11489f7dd0db121f77e5a774d3a9949.jpg)  
+Figure A1 Reference2Sim. The reference image guides the placement of walls and openings in the game room. We then fit the furniture to the room and place smaller objects on the tables and shelves
+
+Prompt Create a sunlit open-plan home with a comfortable reading lounge, a dining table for four and a clear walkway between them.  
+![](images/6297be2dc881f13fe10043f06b47a403499d22bf826ddc7373f4b63f927e0e65.jpg)  
+Figure A2 Prompt2Sim. The top row follows the room from its initial layout to the furnished interior. The bottom row shows the reading area, the planned 1.10 m passage and the dining table for four.
+
+![](images/d506979c63ec66e9ececa47f5632a6eec2dfbbb41efcb5c32621abb24a07b123.jpg)  
+Figure A3 Real2Sim. We use the measured kitchen dimensions and the edges of the cabinets and counters to align the simulated view (left) with the photograph (right).
+
+## Scene Examples
+
+![](images/781c83a0fa4467ecd24fa7f3991bb2c083575499b326ee8eed86433df1cb4a70.jpg)  
+Figure A4 Eight scenes in MoMaInf. Each row pairs three perspective views of a scene with an orthographic view of its layout from above.
+
+## Asset Examples
+
+<table><tr><td colspan="4">HINGED OBJECTS</td><td colspan="4">ARTICULATED SYSTEMS</td><td colspan="4">FUNCTIONAL DEVICES</td></tr><tr><td colspan="2">Lids &amp; doors</td><td colspan="2">Folding tools</td><td colspan="2">Repositioning</td><td colspan="2">Linear travel</td><td colspan="2">Dispensing</td><td colspan="2">Control &amp; feedback</td></tr><tr><td><img src="images/572e4d94dfd924573961cc5c0aed492d616d87ebb0def7fa90a59a19cdab06ba.jpg"/></td><td></td><td><img src="images/26cc30d106f4abd8e11cf26b98a67ecbb76eac595e0ed345e7fccf90b25ce6a8.jpg"/></td><td></td><td><img src="images/610d5e26a62528b3d06e1bdc73abd3e0aeb6793296d08700d2062bec39ab8ed2.jpg"/></td><td></td><td></td><td></td><td><img src="images/c11137a89b9e4d20fc2d3913e5a5817b9513a427330740d6aadde844565ad077.jpg"/></td><td></td><td><img src="images/50f22fbc0dc71ea50ccad991b6ea3a9589416a1709ff01beda19f284ec822a47.jpg"/></td><td></td></tr><tr><td colspan="2">Open toolbox</td><td>ArtVIP</td><td>Open scissors</td><td>ArtVIP</td><td>Swivel trays</td><td>NeoWorld</td><td>Raise forks</td><td>ArtVIP</td><td>Pour from kettle</td><td>MoMalnf</td><td>Lower press</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td colspan="2">Unlatch door</td><td>MoMalnf</td><td><img src="images/e098793beeed0e015d700cbe2ea0e1ac41dc915e654df365e9b0910f094eb5ce.jpg"/></td><td></td><td></td><td></td><td></td><td></td><td><img src="images/5da1153220c8f430f1e3dd0205ee58d11126e9f5fe2705b932338c0baaccac5e.jpg"/></td><td></td><td><img src="images/d9a78be66817eb3e35cbff99f0fd5b8ba0541c56548bf3643fec77e120b3f8eb.jpg"/></td></tr><tr><td colspan="2">Lift cooker lid</td><td>ArtVIP</td><td>Lift stapler arm</td><td>ArtVIP</td><td>Aim lamp arms</td><td>ArtVIP</td><td>Pull out bins</td><td>ArtVIP</td><td>Brew espresso</td><td>MoMalnf</td><td>Open oven door</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td colspan="2">Open cooler</td><td>NeoWorld</td><td>Fold glasses</td><td>PhysX-Mobility</td><td></td><td></td><td></td><td></td><td><img src="images/e65c64ad5801d32feee0c648e07467d9496df73c8ed8bf95fae3b0cb925da01a.jpg"/></td><td></td><td></td></tr><tr><td colspan="2">Swing doors</td><td>ArtVIP</td><td>Open pliers</td><td>NeoWorld</td><td>Recline stroller</td><td>NeoWorld</td><td>Shift carriage</td><td>ArtVIP</td><td>Spray water</td><td>MoMalnf</td><td>Weigh bowl</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td colspan="2"><img src="images/e367d9cf22da50f23f7359744a6a390f3b1887d19e0417d5e6ad22e17311e83b.jpg"/></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td colspan="2">Open carton</td><td>ArtVIP</td><td>Fold hanger</td><td>NeoWorld</td><td>Tilt desk lamp</td><td>ArtVIP</td><td>Extend handle</td><td>ProjectSim</td><td>Pump syrup</td><td>MoMalnf</td><td>Swing guard</td></tr><tr><td colspan="2"><img src="images/e87af2b07ba0b9e7e26ece5ba52864d8f8e9b29944d9ece46d32abf9a5a3f18f.jpg"/></td><td><img src="images/02341385451681da2a06f705df549e56997630336c972c621c80f3e914aa5423.jpg"/></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td colspan="2">Open centrifuge</td><td>ArtVIP</td><td>Unfold blades</td><td>PhysX-Mobility</td><td>Swing gates</td><td>ArtVIP</td><td>Pull out racks</td><td>ArtVIP</td><td>Turn taps</td><td>MoMalnf</td><td>Pull out drawer</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td colspan="2"><img src="images/6a7075a8419a9b6c1a57346a3b9b007730a1543f1e422526acb0f1c412e59f19.jpg"/></td><td><img src="images/0fbdb984e5e0f3b8617b80fbf884b7325f817c7e50b06bc9a27dc2bd50b14bd9.jpg"/></td><td></td><td>[6KS2]</td><td></td><td></td><td></td><td></td><td>Release beans</td><td>MoMalnf</td><td>Wipe stain</td></tr><tr><td colspan="2">Open washer</td><td>ArtVIP</td><td>Lift press arm</td><td>NeoWorld</td><td><img src="images/ca2b7f71b564fef35593e265c20a9d5ba834338b5f116bb4c027d735524d4147.jpg"/></td><td><img src="images/cbcf9f2207cb19f356f8a7e912947fdb35039317520c84eb275049eb106c2fd4.jpg"/></td><td></td><td></td><td><img src="images/e152494610010d8ce13bd9911288f0d23438a23ff2c6e20604965e2f92a014ed.jpg"/></td><td></td><td><img src="images/7855b53e11beda94c8ffab0c26bac12478fb62ed7fc398cd875c26ea03a32434.jpg"/></td></tr><tr><td colspan="2"><img src="images/d104a1d9c95e0d0037405871874f285d04839d68e0fdc05a01756f413ba872ed.jpg"/></td><td></td><td><img src="images/0937d27e7adf8c13ee9620f5ed940bfcdfb43046ebd6b9c6304b10083045916f.jpg"/></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td colspan="2">Step on pedal</td><td>ArtVIP</td><td>Unfold saw</td><td>NeoWorld</td><td>Lift basket handle</td><td>MoMalnf</td><td>Extend slide</td><td>NeoWorld</td><td>Wet coffee bed</td><td>MoMalnf</td><td>Squeeze tongs</td></tr><tr><td colspan="2"><img src="images/32aacd626bb18888c9f1dc3554fe9ed2272585aec422172ffb5d411ac3d0b0fb.jpg"/></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td><img src="images/1917de8c0b3c26838213f4a360f95fdf2d8cf4dbdfe2cdf88b8cdbad28220397.jpg"/></td><td></td><td><img src="images/e4ec94837621cd1df6076eb36a6a87af3dfa1f8495d71d9dbbeed24262586915.jpg"/></td></tr><tr><td colspan="2">Open laptop</td><td>NeoWorld</td><td>Open loppers</td><td>NeoWorld</td><td>Fold tripod</td><td>NeoWorld</td><td>Slide drawers</td><td>ArtVIP</td><td>Mix iced coffee</td><td>MoMalnf</td><td>Cue record</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td><img src="images/087d0a21d1e72de46efacdf2277fbea2425f0ff184b63344e978a689dc9703a2.jpg"/></td><td><img src="images/cd773f8fd416143cecb8256397bdb38fad0f43c664cfa584cf4420dcda095790.jpg"/></td><td>[AZ 7G]</td><td></td><td><img src="images/184fb7df06d161963b1aef520d59478261b82360d7e241ce608abd89d0c3781a.jpg"/></td><td></td><td><img src="images/74b1c40d679598d97b619bfbee3a41e57605a581180d5348aee90ca7659cc226.jpg"/></td></tr><tr><td></td><td></td><td></td><td></td><td></td><td>Release latch</td><td>MoMalnf</td><td>Lift grill grate</td><td>NeoWorld</td><td>Tip watering can</td><td>MoMalnf</td><td>Adjust faders</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td><img src="images/64af13e6892c818625333a1c28cf2c65a4193b3101cfbe55df1b788823ccb8d2.jpg"/></td><td><img src="images/62deb70a3b93955078511eea6fc26f0148b567eedf04e33f565dfbdf9de47766.jpg"/></td><td><img src="images/2b918c524e5f8330edf1b04e6cc2f3440c9de93c6382e54a08bb26b2e0f2cfa0.jpg"/></td><td><img src="images/1a5f83ce15543ac57eab0ec01b4b453736bbe1ae4659f5dc58360bd52f92f9a7.jpg"/></td><td><img src="images/3a2e745427442c4990764e6dc590381537cc0623edb1bf5341fdf64fd54599e2.jpg"/></td><td><img src="images/385d02a5ea87c50911f8e6820eda2ae6e43215f40f35b0a42823b1d2ac3a12be.jpg"/></td><td><img src="images/d12e68678225f59202a5ec835d0668d4510c77d7f7058e2a76df928c1660aaa6.jpg"/></td></tr><tr><td></td><td></td><td></td><td></td><td></td><td>Tilt shoe bins</td><td>ArtVIP</td><td>Pull out trays</td><td>ArtVIP</td><td>Flush outlets</td><td>MoMalnf</td><td>Move cursors</td></tr></table>
+
+60 interactive assets  
+Insets show initial states. Main views show staged interactions with illustrative device effects
+
+Figure A5 Interactive assets in MoMaInf. In each of the 60 examples, the inset shows the initial state and the larger view illustrates the action or device response. Labels identify the action and asset source.
+
+## B Specification Examples
+
+The excerpts below illustrate the nine specifications in Section 1.3. File trees show where the relevant fields are stored.
+
+## B.1 Asset
+
+The espresso machine’s spring-loaded button travels 6 mm. Pressing it triggers a cup check. If a cup is present, the machine dispenses 35 mL of coffee at 14 mL/s.
+
+```ignorefile
+assets/linden_espresso-f139e0/
+asset.json
+model.xml
+resources/
+```
+
+asset.json
+
+```json
+{
+    "id": {"name": "linden_espresso-f139e0"},
+    "artifacts": {"mjcf": "model.xml"},
+    "physics": {"joints": [
+    {
+    "name": "espresso_short_start", "type": "slide",
+    "axis": [0, 1, 0], "range": {"value": [0, 0.006]}
+    }]\},
+    "ports": [{"id": "short_start", "type": "joint",
+    "direction": "in", "joint": "espresso_short_start"}],
+    "functions": [
+    {
+    "id": "brew_short", "type": "liquid_emitter",
+    "inputs": {"start": "short_start", "cup_zone": "short_zone"},
+    "outputs": {"coffee": "short_outlet", "cup_present": "short_ready"},
+    "parameters": {"requires_cup": true, "dose_ml": 35,
+    "flow_rate_ml_s": 14, "transport": "analytic"}
+    }
+    ]
+}
+```
+
+## B.2 Continuum
+
+The material template specifies density and viscosity. The watering can’s geometry defines the cavity and spout positions in local coordinates (meters) and the direction of flow.
+
+catalog/assets/continuum\_capabilities.yaml
+
+```yaml
+capability_templates:
+    newton.liquid.vessel/v1:
+    morphology: liquid
+    solver: implicit_mpm
+    material: {density_kg_m3: 1000.0, viscosity: 0.02}
+assets:
+    assets/dh26_balcony_watering_can-0e0fa5:
+    capability_id: newton.liquid.vessel/v1
+    geometry:
+    cavity_center_local: [0.0, 0.0, 0.09]
+    cavity_half_extents: [0.055, 0.042, 0.050]
+    spout_tip_local: [-0.132, 0.0, 0.162]
+    emit_dir: [-0.26, 0.0, -0.96]
+```
+
+## B.3 Architecture
+
+In the game room (Figure A1), a passage 1 m wide and 2.2 m high connects the lounge to the inner hall. The polygon defines its footprint, and the two height limits define the opening above the floor.
+
+```ignorefile
+s48/assembled/scene/
+scene.json
+scene.xml
+resources/
+scene_graph.json
+costmap.npz
+costmap.png
+preview.png
+```
+
+scene.json Room geometry
+
+```json
+{
+    "document": { "architecture": {
+    "ceiling_height": 2.9,
+    "openings": [{
+    "id": "entrance", "kind": "passage",
+    "region_ids": ["lounge", "inner_hall"],
+    "z_min": 0, "z_max": 2.2,
+    "geometry": { "type": "Polygon", "coordinates": [[[2.65, -0.13], [3.65, -0.13], [3.65, 0.02],
+    [2.65, 0.02], [2.65, -0.13]
+    ]]}
+    }]
+```
+
+## B.4 Scene
+
+The game room contains four copies of the same book. The placement record and scene graph refer to the same copy on the shelf through its unique instance name.
+
+scene.json Object placement and associated files
+
+```json
+{
+    "name": "s48_atelier",
+    "initial_state": {"keyframe": "home"},
+    "artifacts": {"mjcf": "scene.xml", "scene_graph": "scene_graph.json",
+    "costmap": "costmap.npz", "costmap_preview": "costmap.png",
+    "preview": "preview.png"},
+    "document": {"objects": [
+    {
+    "name": "reference_books_1", "model": "s48_engineering_book-11773e",
+    "on": "game_shelf", "pos": [3.477, 5.57, 0.93],
+    "size": [0.047, 0.2, 0.268], "yaw": 0.0
+    }]\    }
+}
+```
+
+scene\_graph.json Measured properties of the same copy
+
+```json
+{
+    "scene": "s48_atelier",
+    "nodes": {"reference_books_1": {
+    "asset": "assets/s48_engineering_book-11773e",
+    "attrs": {"height_m": 0.268, "pinch_width_m": 0.047, "mass_kg": 0.95}
+    }
+}
+```
+
+## B.5 Robot
+
+The Sharpa D01 control profile specifies the initial posture, wheel positions and steering joints. The excerpt shows the front left wheel in the coordinate frame of the base.
+
+```txt
+robots/d01_sharpa_wave/ bundle.json d01_sharpa_wave.xml meshes/ robot.yaml control.yaml
+```
+
+bundle.json
+
+```jsonl
+{"robot": "d01_sharpa_wave", "model": "d01_sharpa_wave.xml"}
+```
+
+```yaml
+control.yaml
+robot: d01_sharpa_wave
+initialization: {keyframe: home}
+base:
+    kind: swerve
+    frame: body
+    wheels:
+    - joint: wheel_front_left
+    steering_joint: steer_front_left
+    position: [0.195, 0.1785]
+    radius: 0.065
+```
+
+## B.6 Sensors
+
+The camera roles identify the head and wrist views. The left thumb sensor records a deformation image, contact force and torque, and the contact point at 30 Hz.
+
+robot.yaml Camera roles and one fingertip
+
+```yaml
+recording_cameras:
+    head: head_cam
+    left_wrist: left_wrist_cam
+    right_wrist: right_wrist_cam
+sensors:
+    - name: left_thumb_vbts
+    modality: tactile_vbts
+    mount_body: left_hand_thumb_5_link
+    rate_hz: 30.0
+    outputs: [deform_image, wrench, contact_point]
+    image_size: [240, 240]
+```
+
+## B.7 Task
+
+In task 07 (Figure C2), the robot places a bowl in a microwave. The target region uses a center and half extents in meters, equivalent to the full dimensions of 24 × 17 × 10 cm in Table D1.
+
+```txt
+benchmarks/momainf_bench/tasks/kitchen/
+L1_kt_bowl_to_microwave.yaml
+```
+
+```yaml
+id: L1_kt_bowl_to_microwave
+instruction: >-
+Press the button to open the microwave, put the bowl inside and close the door.
+scene:
+name: kitchen
+dynamic_objects: [small_bowl_2]
+robot_start: {xy: [-0.25, 0.91], yaw_deg: 90.0}
+regions:
+cavity: {center: [-0.53, 1.707, 0.868], half: [0.12, 0.085, 0.05]}
+budget_s: 90.0
+control_hz: 60.0
+```
+
+## B.8 Stages and goal
+
+Opening the door and lifting the bowl can occur in either order. Both must register before placement counts. The released bowl must then remain stable inside the closed microwave for 1 s
+
+L1\_kt\_bowl\_to\_microwave.yaml Selected stages and completion rule
+
+```yaml
+stages:
+- id: S1
+  predicate:
+    name: joint_angle
+    args: {joint: microwave_door_0_link_joint, min_rad: 0.9}
+- id: S2
+  predicate: {name: lifted, args: {object: small_bowl_2, height_m: 0.03}}
+- id: S3
+  depends: [S1, S2]
+  predicate: {name: in_region, args: {object: small_bowl_2, region: cavity}}
+success:
+window_s: 1.0
+predicate:
+  name: all_of
+  args:
+    predicates:
+    - name: in_region
+    args: {object: small_bowl_2, region: cavity}
+    - {name: released, args: {object: small_bowl_2}}
+    - name: settled
+    args: {object: small_bowl_2, max_speed: 0.05}
+    - name: joint_angle
+    args: {joint: microwave_door_0_link_joint, max_rad: 0.02}
+```
+
+## B.9 Episode
+
+Episode 6 links the state and action records to four video streams. This Sharpa D01 demonstration contains 1,224 frames recorded at 20 Hz while the controller runs at 60 Hz.
+
+```txt
+meta/
+    info.json
+    tasks.jsonl
+    episodes.jsonl
+data/chunk-000/episode_000006.parquet
+videos/chunk-000/
+observation.images.head_cam/episode_000006.mp4
+observation.images.left_wrist_cam/episode_000006.mp4
+observation.images.right_wrist_cam/episode_000006.mp4
+observation.images.tactile_deform/episode_000006.mp4
+```
+
+meta/info.json Recorded channels
+
+```json
+{
+    "robot_type": "d01_sharpa_wave", "fps": 20,
+    "features": {
+    "observation.state": {"dtype": "float32", "shape": [77]},
+    "action.reference": {"dtype": "float32", "shape": [74]},
+    "action": {"dtype": "float32", "shape": [74]}
+    }
+}
+```
+
+meta/episodes.jsonl One entry
+
+## Robot and Sensor Configurations
+
+The Sharpa D01 episode in B.9 records 74 action channels, including eight for the mobile base. The 11 policies in Figure D3 use only the 66 upper-body channels because the base stays fixed.
+
+Table B1 Robot configurations in MoMaInf. Each arm has seven degrees of freedom (DoF). The hand column counts independent controls. OmniHand and Inspire RH56E2 each have six additional coupled joints. Total action channels include locomotion.
+
+<table><tr><td>Embodiment</td><td>Locomotion</td><td>Torso / head DoF</td><td>End effector</td><td>Controls per hand</td><td>Action channels</td></tr><tr><td>Sharpa D01</td><td>4-wheel swerve</td><td>5 / 3</td><td>Sharpa Wave</td><td>22</td><td>74</td></tr><tr><td>AgiBot G2</td><td>4-wheel swerve</td><td>5 / 3</td><td>OmniPicker</td><td>1</td><td>32</td></tr><tr><td>Astribot S1</td><td>Planar</td><td>4 / 2</td><td>Tendon gripper</td><td>1</td><td>25</td></tr><tr><td>AgiBot A3 Ultra</td><td>Bipedal</td><td>3 / 2</td><td>OmniHand</td><td>10</td><td>51</td></tr><tr><td>Unitree G1</td><td>Bipedal</td><td>3 / 0</td><td>Inspire RH56E2</td><td>6</td><td>41</td></tr><tr><td>AgiBot G1</td><td>2-wheel differential</td><td>2 / 2</td><td>OmniPicker</td><td>1</td><td>22</td></tr><tr><td>ARX X7</td><td>3-wheel omni</td><td>1 / 2</td><td>Parallel jaw</td><td>2</td><td>24</td></tr><tr><td>Gento Luna</td><td>4-wheel swerve</td><td>6 / 2</td><td>Wuji Hand</td><td>20</td><td>70</td></tr><tr><td>North POC22</td><td>2-wheel differential</td><td>5 / 2</td><td>Sharpa Wave</td><td>22</td><td>67</td></tr></table>
+
+Table B2 Cameras and fingertip sensors in simulation. Camera entries give the resolution in pixels and the vertical field of view or lens type. All 31 cameras operate at a nominal 30 fps. Each wrist carries one camera. A dash indicates that no sensor is configured.
+
+<table><tr><td>Embodiment</td><td>Head views</td><td>Head camera</td><td>Each wrist camera</td><td>Chest camera</td><td>Tactile pads</td></tr><tr><td>Sharpa D01</td><td>1</td><td> $1920 \times 1440$   $68.5^{\circ}$ </td><td> $1636 \times 1636$  fisheye</td><td>—</td><td>10</td></tr><tr><td>AgiBot G2</td><td>1</td><td> $1280 \times 720$   $70^{\circ}$ </td><td> $1280 \times 720$   $75^{\circ}$ </td><td>—</td><td>—</td></tr><tr><td>Astribot S1</td><td>1</td><td> $1280 \times 720$   $51.4^{\circ}$ </td><td> $1280 \times 720$   $57^{\circ}$ </td><td>—</td><td>—</td></tr><tr><td>AgiBot A3 Ultra</td><td>1</td><td> $1280 \times 720$   $68^{\circ}$ </td><td> $640 \times 480$   $72^{\circ}$ </td><td>—</td><td>—</td></tr><tr><td>Unitree G1</td><td>1</td><td> $1280 \times 720$   $65^{\circ}$ </td><td> $640 \times 480$   $75^{\circ}$ </td><td>—</td><td>—</td></tr><tr><td>AgiBot G1</td><td>1</td><td> $1280 \times 720$   $75^{\circ}$ </td><td> $1280 \times 720$   $75^{\circ}$ </td><td> $1280 \times 720$   $70^{\circ}$ </td><td>—</td></tr><tr><td>ARX X7</td><td>1</td><td> $1280 \times 720$   $70^{\circ}$ </td><td> $1280 \times 720$   $75^{\circ}$ </td><td>—</td><td>—</td></tr><tr><td>Gento Luna</td><td>1</td><td> $1280 \times 720$   $65^{\circ}$ </td><td> $640 \times 480$   $72^{\circ}$ </td><td> $1280 \times 720$   $65^{\circ}$ </td><td>—</td></tr><tr><td>North POC22</td><td>3</td><td> $1920 \times 1536$   $77^{\circ}$ </td><td> $1920 \times 1536$  fisheye</td><td>—</td><td>10</td></tr></table>
+
+Camera views and recording. North POC22 combines a central head camera with a stereo pair. AgiBot G1 and Gento Luna also have a chest camera. The recording profile selects which streams to save and at what rate. For example, the default AgiBot G1 recording omits the chest view.
+
+Contact and motion. Each hand on Sharpa D01 and North POC22 has five tactile pads. Each pad reports a 240 × 240 deformation image, force, torque and contact position at 30 Hz. The inertial sensors on AgiBot A3 Ultra (pelvis and torso) and Gento Luna (base and wrists) sample at 600 Hz.
+
+# C Task Transfer across Embodiments
+
+## Skill Library
+
+a Grasp patterns  
+b Grasp strategies  
+c Pick and place  
+![](images/ae88d11efa4a5fb17609243dddfcdf8e685968f4169edbfd1f4abc9d0c169ca5.jpg)  
+Figure C1 The MoMaInf Skill Library. Panels a–h group skills by interaction. The central example combines two grasps with coordinated motion as one hand steadies the cup and the other tilts the container.
+
+## Cross-Embodiment Transfer
+
+![](images/280aed4b6bd8d4f540a685a548a1c62d1e751548ca9a6113924da9598389686e.jpg)  
+Figure C2 Task transfer across five embodiments. Each row shows one Kitchen10 task (Figure D2) with the same goal across robots. Columns follow the first five rows of Tables B1 and B2. Insets show the same pose from behind.
+
+## Behaviour Augmentation
+
+![](images/b1174d11ca67cd8d45e7bcc02e194f74cb43f3891c71b1d85979efb011d09fa5.jpg)  
+Figure C3 Behaviour augmentation across eight objects. The upper panel shows 23 grasp and handover examples across five objects. The lower panel shows four strategies each for turning a cap, lifting a cookbook and picking up a plate.
+
+![](images/be4620a9a50b819509b5b46e293df9cf640b176f55d13ce6520269139235ddf7.jpg)
+
+![](images/1efa701540b485105b4fb2efeb88bc5b6ef3f21a0a78e9682aaeeaf96cbc5748.jpg)
+
+![](images/691ab314811cdcc721a5970012768ebc308e1e5bb8debc387d75fb2a10a4a935.jpg)
+
+## D Benchmark Construction and Evaluation
+
+![](images/483e3ee8412477a9085b842f0c9a7b3a54f8df44415ff8fe5d3cdd22186e96aa.jpg)
+
+![](images/1b6a1abf50c00bc15540e90d5bbfad0fd9e61b21c26a7a08b9b8bcf57ae5212b.jpg)  
+Scene preset  
+Brew coffee  
+Serve an order
+
+Wipe the bar
+
+![](images/ce9c3457ed931bc33ffb72331313419d8406f5b80318ac481012c1e15a951efa.jpg)  
+Enriched scene
+
+![](images/e79ca2c4e2525894ea3f0dc99d69934c1bc2f0d461b7b513cff0e41792a7059a.jpg)
+
+![](images/f7a2b9c7c033693829741132943b93efd92c99a6db4118d4b2804f8165b203ca.jpg)  
+Asset generation
+
+AutoBench Cycle
+
+![](images/3918d9a3e67ee542fce8dac06395d81662155632cf5c78580b89f607b8ae8f3a.jpg)
+
+Benchmark
+
+Data augmentation
+
+![](images/47de3c12fa6878f1d2df277e81173d3c46f190b64e59812cedf203c812c38d2c.jpg)
+
+Espresso and croissant at pickup
+
+![](images/df4b0d1405753d950de6524f9de9061cee63e5b575b070d67f8dccd7608081eb.jpg)  
+Spilled espresso
+
+![](images/b5fdcc244558c8bb2afe3571cd6a0c00861512acd8d4c053f14187723fee0ba4.jpg)  
+Ready for pickup  
+Reposition
+
+![](images/9dfcd4d48a0c1cc58618a45182a827c4200ec97c52b91d7b9b694c9f28186bb0.jpg)  
+Reroute  
+Skill Library  
+Regrasp
+
+![](images/e33222bd42c2825fff8609982e509cb29e6b2f7628660b6e5ba898d43d684ec6.jpg)  
+Closed-loop execution
+
+Figure D1 AutoBench at Linden Café. AutoBench adds the assets needed to serve an espresso and a croissant. The robot can vary its grasp and path, but both items must reach the tray with the espresso still in the cup.
+
+01 Bowl to rack
+
+02 Shelve book
+
+03 Pan lid
+
+04 Bowl from cabine
+
+05 Stack bowls
+
+06 Tongs to drawer
+
+07 Bowl to microwave
+
+08 Tidy counter
+
+09 Mug to fridge
+
+10 Tray to oven
+
+![](images/895c5010347a980e451dd7802eca9b435246e373c4335ea825af763d0b404e77.jpg)  
+Figure D2 Kitchen10 task sequences. Each row shows seven frames from the Sharpa D01 head camera. The robot may use either hand and choose any approach that satisfies the criteria in Table D1.
+
+## Kitchen10 Evaluation Criteria
+
+Timing. Kitchen10 v4 uses a fixed-base Sharpa D01. Physics runs at 600 Hz. After settling, the evaluator checks events at 60 Hz and retains credit for each completed event. In tasks 04, 06, 07, 09 and 10, opening and object pickup can occur in either order. Both must register before or on the same step as placement.
+
+Final hold. All targets must remain released and meet the final conditions together for 1 s at linear speeds ≤ 0.05 m/s. Task 05 uses 0.5 s and 0.10 m/s. An interruption resets only the hold timer.
+
+Table D1 Kitchen10 task criteria. Time limits include the hold and use simulated seconds. Boxes give full dimensions in centimeters along the world X, Y and Z axes. The object’s body origin must lie inside the box or on its boundary.
+
+<table><tr><td>Task and limit</td><td>Required events</td><td>Conditions during the final hold</td></tr><tr><td>Bowl to rack01 · 60 s</td><td>Lift the bowl at least 4 cm and carry it over the upper basket rim.</td><td>The bowl stays in the 30×34×14 box. Total normal force from the rack is at least 0.10 N.</td></tr><tr><td>Shelve book02 · 60 s</td><td>Lift the cookbook at least 2 cm and slide it into the empty middle slot.</td><td>The book stays in the 6×11×12 slot with tilt ≤ 15°.</td></tr><tr><td>Pan lid03 · 120 s</td><td>Grasp the lid, release it in the 36×27.5×6 box to the right of the cooktop, then grasp it again and return it to the pan.</td><td>The lid is within 3 cm of the target on each horizontal axis and within 1.5 cm vertically, with tilt ≤ 12°.</td></tr><tr><td>Bowl from cabinet04 · 90 s</td><td>Open the right door at least 0.90 rad and grasp the bowl. Lower it from the shelf to the counter.</td><td>The bowl stays in the 82×52×22 counter box. The door is within 0.05 rad of closed.</td></tr><tr><td>Stack bowls05 · 70 s</td><td>Lift any bowl at least 4 cm. Release any two bowls with their origins at most 6.5 cm apart horizontally, then add the third.</td><td>All three pairs meet the 6.5 cm limit. Each bowl tilts at most 45°. Any nesting depth is allowed.</td></tr><tr><td>Tongs to drawer06 · 120 s</td><td>Open the top drawer by 20 cm or more. Grasp the tongs, release them in the 55×92×11 box and close the drawer.</td><td>The tongs stay in the 55×51×11 box in any orientation. The drawer is within 4 cm of closed.</td></tr><tr><td>Bowl to microwave07 · 90 s</td><td>Open the door at least 0.90 rad and lift the bowl at least 3 cm. Release it inside and close the door.</td><td>The bowl stays in the 24×17×10 cavity box. The door is within 0.02 rad of closed.</td></tr><tr><td>Tidy counter08 · 120 s</td><td>Move the bowl, mug and spice jar to the right in any order. No grasp or lift is required.</td><td>All three objects stay in the same 26×34×10 counter box, each with tilt ≤ 10°.</td></tr><tr><td>Mug to fridge09 · 120 s</td><td>Open the upper-right door at least 1.05 rad and grasp the mug. Place it on the shelf and close the door.</td><td>The mug stays in the 22×16×12 box with tilt ≤ 10°. The door is within 0.15 rad of closed.</td></tr><tr><td>Tray to oven10 · 90 s</td><td>Open the door at least 1.20 rad and grasp the tray. Guide it onto the rack with one or both hands.</td><td>The tray stays in the 18×20×10 rack box. The door may stay open. Tilt and rack force have no thresholds.</td></tr></table>
+
+Force and pose. A grasp requires at least 0.50 N of normal force at one hand contact. Release requires less than 0.05 N at every hand contact. Lift is the rise of the bottom of the object’s bounding box from rest. Tilt is measured from vertical, and door and drawer travel from fully closed.  
+Task 07. The button releases the latch at 1.8 mm. The evaluator scores only door motion and bowl handling.  
+Validity. A target touching the floor, a nonfinite state, a simulator warning, an execution error or a timeout ends the trial. Invalid base orientation, tilt ≥ 15◦ at any instant or tilt > 5◦ for at least 0.20 s also invalidates the trial
+
+## Kitchen10 Policy Comparison
+
+After 30,000 training steps, we evaluate each of 11 policies on the same 100 held-out starts per task. A Halton sequence varies object poses and the initial base pose. The base stays fixed during each trial. Each policy receives joint states and synchronized head and wrist views at 30 Hz and outputs a 66-dimensional upper-body action at 60 Hz.
+
+![](images/b905ea6f6211a7eee882024fa21c218cb71b57c8f5196abee0bbdaedf6a0e91c.jpg)  
+Figure D3 Overall success on Kitchen10. Each bar shows the success rate over 1,000 trials per policy (Table D1). Tasks 05, 07 and 10 use the Relaxed v1 criteria. The other seven use the original criteria.
+
+![](images/b78b9aaab789bb025f9e8386ee96778c212331860f0de0e3c64c3ef5856e3729.jpg)
+
+<table><tr><td>Bowl to rack</td><td>89</td><td>85</td><td>59</td><td>66</td><td>92</td><td>82</td><td>61</td><td>62</td><td>52</td><td>47</td><td>67</td></tr><tr><td>Shelve book</td><td>81</td><td>81</td><td>82</td><td>58</td><td>33</td><td>53</td><td>40</td><td>40</td><td>80</td><td>43</td><td>39</td></tr><tr><td>Pan lid</td><td>73</td><td>70</td><td>46</td><td>55</td><td>12</td><td>35</td><td>32</td><td>42</td><td>52</td><td>19</td><td>26</td></tr><tr><td>Bowl from cabinet</td><td>46</td><td>50</td><td>52</td><td>49</td><td>58</td><td>16</td><td>50</td><td>30</td><td>10</td><td>28</td><td>28</td></tr><tr><td>Stack bowls</td><td>56</td><td>67</td><td>11</td><td>13</td><td>11</td><td>6</td><td>2</td><td>19</td><td>1</td><td>16</td><td>4</td></tr><tr><td>Tongs to drawer</td><td>31</td><td>30</td><td>30</td><td>10</td><td>19</td><td>10</td><td>9</td><td>19</td><td>4</td><td>10</td><td>7</td></tr><tr><td>Bowl to microwave</td><td>68</td><td>2</td><td>35</td><td>27</td><td>6</td><td>1</td><td>18</td><td>0</td><td>0</td><td>17</td><td>0</td></tr><tr><td>Tidy counter</td><td>31</td><td>33</td><td>18</td><td>26</td><td>1</td><td>16</td><td>5</td><td>1</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Mug to fridge</td><td>37</td><td>23</td><td>12</td><td>14</td><td>0</td><td>5</td><td>5</td><td>5</td><td>3</td><td>5</td><td>0</td></tr><tr><td>Tray to oven</td><td>37</td><td>0</td><td>0</td><td>5</td><td>0</td><td>0</td><td>0</td><td>3</td><td>0</td><td>1</td><td>0</td></tr></table>
+
+Figure D4 Success rate by task and policy (%). Each cell summarizes 100 trials. Underlines mark the highest rate for each task. Rows follow Table D1, and columns follow the overall ranking in Figure D3.
+
+## Qwen3.8-27B in the Kitchen10 Sandbox
+
+Supervised warm-up. We evaluate the warm-up policy on all ten tasks under the Relaxed v1 protocol. Task success requires a sustained final state. The latched stage completion ratio (LSCR) is the fraction of required stages reached at least once during an episode.
+
+![](images/1adeda65a23f3eeab3014776eaff147d642234e4146b49251bb7fc1e70a5efae.jpg)
+
+<table><tr><td colspan="2">Task</td><td>Success</td><td>Mean LSCR</td></tr><tr><td>01</td><td>Bowl to rack</td><td>40%</td><td>43.33%</td></tr><tr><td>02</td><td>Shelve book</td><td>10%</td><td>39.97%</td></tr><tr><td>03</td><td>Pan lid</td><td>10%</td><td>47.5%</td></tr><tr><td>04</td><td>Bowl from cabinet</td><td>20%</td><td>40%</td></tr><tr><td>05</td><td>Stack bowls</td><td>0%</td><td>16.66%</td></tr><tr><td>06</td><td>Tongs to drawer</td><td>10%</td><td>37.5%</td></tr><tr><td>07</td><td>Bowl to microwave</td><td>0%</td><td>12.5%</td></tr><tr><td>08</td><td>Tidy counter</td><td>0%</td><td>6.66%</td></tr><tr><td>09</td><td>Mug to fridge</td><td>0%</td><td>27.5%</td></tr><tr><td>10</td><td>Tray to oven</td><td>0%</td><td>40%</td></tr></table>
+
+Figure D5 Task success and mean LSCR after warm-up. The axes follow the task IDs in Table D1. Equa weighting across tasks gives 9.0% success and 31.2% mean LSCR.
+
+Single-task training. We start from the supervised checkpoint at step 16,840 and run 20 GRPO updates on task 01, Bowl to rack. At each decision, the policy uses its two most recent observations. We sample groups of eight attempts from 256 training starts.
+
+a Training success on Bowl to rack
+
+![](images/4aa2cc43baab32b888ce77b6869bf886137b3c2233f4284c3e9c4da81e33ece1.jpg)
+
+b Greedy validation on 16 fixed starts  
+![](images/2b131aba90bf117698d3ac623c95a96c1ef1cc4059d3dc94bac0c86d6597ca84.jpg)  
+Figure D6 Training and validation on Bowl to rack. a Points show the mean success rate across groups before filtering. Dashed lines average updates 1–10 and 16–20. b We use greedy decoding on the same 16 validation starts at updates 0, 10 and 20.
+
+Mapping Kitchen10 Tasks to Capabilities  
+![](images/5cc4c9a7fc3e665b805ee9f5f963299483ebdd7db0d7234d0d7ec4a37015d7c8.jpg)  
+Figure D7 Task assignments across the five rubrics. Colored dots identify the two to four capabilities each task requires. The sectors show each rubric’s share of the 26 assignments across ten tasks.
+
+Table D2 Capability requirements by task. Task IDs follow Table D1. Fine manipulation corresponds to dexterous manipulation in Table 2.
+
+<table><tr><td>Rubric</td><td>Tasks</td><td>How the interaction varies</td></tr><tr><td>Whole-body coordination</td><td>04, 06, 09, 10</td><td>With the base fixed, the torso and arms coordinate a high reach into the cabinet (04) or a low reach into the oven (10).</td></tr><tr><td>Active perception</td><td>04, 06, 07, 09, 10</td><td>Opening the cabinet reveals the bowl (04). Pulling out the drawer reveals where to place the tongs (06).</td></tr><tr><td>Long-horizon planning</td><td>04, 05, 07, 08, 09, 10</td><td>The agent places two bowls before adding the third (05) and closes the microwave after inserting the bowl (07).</td></tr><tr><td>Fine manipulation</td><td>01, 02, 03, 05, 06, 07</td><td>The book must slide into a narrow slot (02). The lid must return to the pan within position and tilt limits (03).</td></tr><tr><td>Language following</td><td>01, 02, 03, 08, 09</td><td>The instruction specifies the upper basket for the bowl (01) or the direction in which to move three objects (08).</td></tr></table>
+
+# Kitchen10 Capability Profiles
+
+![](images/2ca9408992e62da9a063f8b421cbe24762dff36d8e6acd111937a04e6b87e6fa.jpg)  
+Figure D8 Capability profiles of the 11 baseline policies. Each axis averages a policy’s task success rates from Figure D4 over the tasks assigned to that rubric in Table D2. Rings mark 25, 50, 75 and 100% success.
+
+Table D3 Mean success by rubric (%). A task contributes to each of its assigned rubrics but counts only once in the overall mean across ten tasks.
+
+<table><tr><td>Policy</td><td>WB</td><td>AP</td><td>LH</td><td>FM</td><td>LF</td><td>Overall</td></tr><tr><td>SageVLA-A2</td><td>37.8</td><td>43.8</td><td>45.8</td><td>66.3</td><td>62.2</td><td>54.9</td></tr><tr><td>OpenWAM</td><td>25.8</td><td>21.0</td><td>29.2</td><td>55.8</td><td>58.4</td><td>44.1</td></tr><tr><td>LingBot-VLA2</td><td>23.5</td><td>25.8</td><td>21.3</td><td>43.8</td><td>43.4</td><td>34.5</td></tr><tr><td>GROOT N1.7</td><td>19.5</td><td>21.0</td><td>22.3</td><td>38.2</td><td>43.8</td><td>32.3</td></tr><tr><td> $\pi_{0.5}$  delta</td><td>19.3</td><td>16.6</td><td>12.7</td><td>28.8</td><td>27.6</td><td>23.2</td></tr><tr><td>X-VLA</td><td>7.8</td><td>6.4</td><td>7.3</td><td>31.2</td><td>38.2</td><td>22.4</td></tr><tr><td>Xiaomi-R1</td><td>16.0</td><td>16.4</td><td>13.3</td><td>27.0</td><td>28.6</td><td>22.2</td></tr><tr><td>FastWAM</td><td>14.3</td><td>11.4</td><td>9.7</td><td>30.3</td><td>30.0</td><td>22.1</td></tr><tr><td>InternWO-Delta</td><td>4.3</td><td>3.4</td><td>2.3</td><td>31.5</td><td>37.4</td><td>20.2</td></tr><tr><td>Spirit-1.8</td><td>11.0</td><td>12.2</td><td>11.2</td><td>25.3</td><td>22.8</td><td>18.6</td></tr><tr><td>Dexmal-DM05</td><td>8.8</td><td>7.0</td><td>5.3</td><td>23.8</td><td>26.4</td><td>17.1</td></tr></table>
+
+## Acknowledgments
+
+## Project Lead
+
+Congsheng Xu<sup>1,2</sup>
+
+## Core Members
+
+We thank the interns and full-time staff at Sharpa Robotics who built and tested MoMaInf.
+
+Infrastructure Engineering and Design Congsheng Xu<sup>1,2</sup>, Haonan Wang<sup>1</sup>, Qi Zhang<sup>1</sup>, Zhisheng Zheng<sup>1</sup>, Wenchao Yue<sup>1,6</sup>
+
+## Dataset & Benchmark
+
+Mingzhe Ye<sup>1,2</sup>, Xiangcheng Liu<sup>1,4</sup>, Yiqing Wang<sup>1,2</sup>, Haotian He<sup>1,7</sup>, Yi Yang<sup>1,2</sup>, Yiyang Chen<sup>1,2</sup>, Shuai Chen<sup>1,16</sup>, Ziheng Xi<sup>1,19</sup>, Zhongxi Chen<sup>1,2</sup>, Zhisheng Zheng<sup>1</sup>, Congsheng Xu<sup>1,2</sup>
+
+## Agent Harness & Self-Improvement
+
+Xiaoqian Wu<sup>1</sup>, Zhihong Liu<sup>1,2</sup>, Chengrui Wu<sup>1</sup>, Jianbo Zhou<sup>1,5</sup>, Yaping Li<sup>1,6</sup>, Jiacheng Li<sup>1,4</sup>, Wei Xiao<sup>1,8,9</sup>, Yiming Chen<sup>1,9,10,11</sup>, Jiachun Jin<sup>1,2</sup>, Zetong Zhou<sup>1,2</sup>, Congsheng Xu<sup>1,2</sup>
+
+## Paper Writing
+
+Congsheng Xu<sup>1,2</sup>, Xiaoqian Wu<sup>1</sup>, Mingzhe Ye<sup>1,2</sup>
+
+## Community Support
+
+Yifan Han<sup>2,12,19</sup>, Zhe Shuai<sup>2</sup>, Yitian Liu<sup>2</sup>, Zhaohui Yang<sup>2</sup>, Xinyan Le<sup>15</sup>, Yanming Shao<sup>13</sup>, Junting Chen<sup>14</sup>, Zhixuan Liang<sup>17</sup>, Yihong Dong<sup>2</sup>
+
+## Special Acknowledgment
+
+We thank Qixuan Zhang<sup>3</sup>, Jiawei Wang<sup>3,18</sup>, and the Hyper3D.AI team for helping us generate high-fidelity 3D assets.
+
+## Advisory Board
+
+Xiaokang Yang<sup>2</sup>, Zhijie Deng<sup>2</sup> and Yao Mu<sup>2</sup>
+
+## Institutions
+
+![](images/8919741dd107c30780e7f827fa1db64036f4cc9265e198f60a6bed8f62df915b.jpg)  
+1 Sharpa Robotics
+
+![](images/7e50f35d479da7a306e866b8292e2b4bfcae100b538c134404de1479efdd7624.jpg)  
+2 Shanghai Jiao Tong University
+
+![](images/5b4e024246bc164412afc3330258e8394ef540748eaaf9c0ff2cff052489a606.jpg)  
+3 Hyper3D.AI
+
+![](images/a6c40c407faf9e394df3004b52c272c4aa56eec55816a722bc14cce9d7820b3a.jpg)  
+4 University of Science and Technology of China
+
+![](images/8bcf9c5a6cd6249aedb4a72e16e438ac494cda21d8b92f3cc92862005c197235.jpg)  
+5 South China University of Technology
+
+![](images/f45fa29f9a680c40a7d57a8800972544a17b0b601c283c25d0807cf53ece2f2d.jpg)  
+6 The Chinese University of Hong Kong
+
+![](images/fcdd431b88a546108f40d9c441f98bd77b5152c6ff90611e1addcedab3743b03.jpg)  
+7 Peking University
+
+![](images/addfd7495217ca0cfae56ebec3c9fa36a9ea6fb192a4907de21514f10dd3777b.jpg)  
+8 Fudan University
+
+![](images/412efffa32e2eeb5dd668efbbf4d84e220fd8cbaf94b49b22c2182f3dfd4dc5e.jpg)  
+9 Shanghai Innovation Institute
+
+![](images/6d35ac235c4016156b08080a59831f6a322c49c70ac4f0efa7df9036a141c006.jpg)  
+10 Zhejiang University
+
+![](images/768c7e83548bd2265d6e7cedefd593b399baa2a7534d387b611c0a2d6cc81421.jpg)  
+11 Westlake University
+
+![](images/2be1c616bcee055cc7466be21bfc36dff6d60e97ccb5b972505f02dc7a4e505e.jpg)  
+12 Institute of Automation, Chinese Academy of Sciences
+
+![](images/d4da4b8c07375c6db267f65a8fb2ee9e00ad57ca0ca7101fc7f2d22ea4286b46.jpg)  
+13 The University of Hong Kong
+
+![](images/da9a31512284604b16a03632483c8a5d7fbb80f6d14b69686cbf66a672755db0.jpg)  
+14 National University of Singapore
+
+![](images/e181bce9881ac050871b32e1fddefc3c0cf27a042892d46b0a7837e6fd67a9d5.jpg)  
+15 Wuhan University
+
+![](images/6fc1f5f0cecf4353928994c5ed0076e4745d5cd4eb3d0122067bded9daa5bcd1.jpg)  
+16 ShanghaiTech University
+
+![](images/434a12cdb8efd1bdd02949b3766fd332557f9f6c255029201174d91b419d5134.jpg)  
+17 Princeton University
+
+![](images/596579ee6c5700a1ead77de5a70cc0fd0b0e828f070a7a22154dd23d091876a3.jpg)  
+18 University of Cambridge
+
+![](images/795860895a596ccc4e77efc394a62dba6365430fbeffe7563ce4c6a514d8263d.jpg)  
+19 Tsinghua University

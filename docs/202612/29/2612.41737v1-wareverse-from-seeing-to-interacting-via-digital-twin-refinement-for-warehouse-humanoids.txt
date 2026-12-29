@@ -1,0 +1,222 @@
+# WAREVERSE: From Seeing to Interacting via Digital Twin Refinement for Warehouse Humanoids
+
+Lingjun Zhao<sup>1</sup>, Yanwei Du<sup>1∗</sup>, Andrew Li<sup>1∗</sup>, Yanyu Zhang<sup>2</sup>, Patricio Vela<sup>1</sup>, James Hays<sup>1</sup>, Lu Gan<sup>1</sup>
+
+<sup>1</sup>Georgia Institute of Technology <sup>2</sup>University of California, Riverside
+
+<sup>∗</sup>Equal contribution
+
+Project page: https://lunarlab-gatech.github.io/WareVerse/
+
+Abstract—Deploying humanoids safely in warehouses requires digital twins with accurate appearance, geometry, and contact physics. However, existing real-to-sim pipelines primarily focus on visual fidelity, while metric geometry and contact dynamics remain insufficiently constrained by passive perception. We present WareVerse, a real2sim2real framework that progressively and actively constructs physically predictive warehouse digital twins at three levels. At the scene level, LiDAR-anchored bundle adjustment and geometry-grounded 3D Gaussian splatting establish photorealistic, metric reconstruction. At the object level, a geometry-guided agentic pipeline reconstructs simulationready assets and initializes their physical properties. At the interaction level, a differentiable contact world model jointly refines robot and object physics from sparse interactions. Experiments across two real-world warehouses and the public TorWIC dataset demonstrate accurate warehouse-scale reconstruction. Preliminary simulation results in a reconstructed warehouse show that refinement from three simulated interactions reduces unseen pushing and carrying prediction errors by 73% and 58%, respectively, approaching the accuracy achieved with groundtruth physics.
+
+## I. INTRODUCTION
+
+Humanoids are promising for warehouse automation through their ability to operate in human-designed environments and manipulate heavy loads. Since training and testing them directly in real warehouses is risky and costly, real2sim2real pipelines reconstruct real-world scenes as digital twins for policy learning and validation in simulation [24]. To support contact-rich whole-body skills, such digital twins require faithful appearance, accurate geometry, and realistic physics. Existing real2sim pipelines mainly build upon 3D Gaussian splatting (3DGS) [13] and differ primarily in how camera poses are obtained. Video-based pipelines [7, 27] estimate camera poses and scene geometry from visual observations alone, and therefore often suffer from accumulated pose errors and inaccurate geometry at large scales. LiDAR-based pipelines [18] recover metric poses and geometry through LiDAR-inertial-visual (LIV) SLAM [30], but adopting those SLAM poses without refinement limits photorealistic reconstruction, as pose and extrinsic errors tolerable for mapping cause blur and misalignment in rendering. These two modalities are complementary, as LiDAR provides metric structural constraints at scale, while visual cues provide fine-grained photometric constraints for pose and appearance refinement.
+
+Beyond scene-level reconstruction, objects involved in physical interactions must meet the same requirements. Existing object reconstruction methods, ranging from multi-view opti mization to generative models, primarily pursue visual fidelity but often require additional alignment to recover accurate metric scale. Since physical properties are typically estimated from visual priors [29], these geometric errors further propagate to estimates such as mass. Recent agentic approaches leverage VLMs to iteratively evaluate and refine 3D assets [5, 26], enabling automation of object-level real2sim. We argue that agentic refinement and metric geometry guidance are mutually beneficial, as metric measurements guide asset refinement, while accurate object geometry provides reliable size and volume estimates for physics estimation.
+
+![](images/b27fdd4c8fc8efd6f7342d6fe485fdd19a0f8d2817ecf46278d96ad0a298b9bf.jpg)
+
+![](images/e66a5e7e6c5feb06a6ba0c4fb1a2633882d70a70cdf285b3d76c3d5b0ee33eac.jpg)  
+Fig. 1: WAREVERSE: From seeing to interacting. (a) WareVerse reconstructs large-scale warehouses with photorealistic appearance, metric geometry, and sim-ready object assets. (b) Through a few interactions, a contact world model refines physical properties, bridging the gap between digital twins and real interaction dynamics.
+
+Even with metrically accurate geometry, visual reconstruction alone cannot fully determine the underlying physics of a digital twin, as density and friction depend on materials and contacting surfaces, and robot actuation dynamics are not directly observable from appearance. Most real2sim2real frameworks assign physical parameters once and keep them fixed, leaving discrepancies in motor strength, command latency, and object properties unresolved. Existing interactionbased system identification methods mainly identify either object properties via manipulation [8] or robot-only dynamics [10, 22]. However, humanoid actuation and object physics are inherently coupled in loco-manipulation and jointly govern the whole-body motion, raising the question of whether sparse interactions can resolve their coupled uncertainties.
+
+TABLE I: Comparison of real-to-sim(-to-real) frameworks at room scale and beyond. TABLE II: Comparison of recent object-level Physics refinement denotes physical parameter identification from robot-object interactions. real2sim methods.
+
+<table><tr><td rowspan="2">Method (Venue)</td><td colspan="3">Scene-Level Real2Sim</td><td colspan="2">Object-Level Real2Sim</td><td colspan="2">Physics Refinement</td><td rowspan="2">Robotic Task</td></tr><tr><td>Scene</td><td>Geometry Src.</td><td>Pose Est.</td><td>Assets</td><td>Physics Prior</td><td>Object</td><td>Robot</td></tr><tr><td>Vid2Sim [27] (CVPR&#x27;25)</td><td>Outdoor</td><td>Mono. Depth/Normal</td><td>GLOMAP</td><td>—</td><td>—</td><td>✕</td><td>✕</td><td>Nav.</td></tr><tr><td>VR-Robo [31] (RA-L&#x27;25)</td><td>Room</td><td>Mono. Depth/Normal</td><td>COLMAP</td><td>GS-Mesh</td><td>—</td><td>✕</td><td>✕</td><td>Nav./Loco.</td></tr><tr><td>GaussGym [7] (arXiv&#x27;25)</td><td>Mixed</td><td>Point Map</td><td>VGGT</td><td>—</td><td>—</td><td>✕</td><td>✕</td><td>Loco./Nav.</td></tr><tr><td>Wanderland [18] (CVPR&#x27;26)</td><td>Mixed</td><td>LiDAR</td><td>LIV-SLAM</td><td>—</td><td>—</td><td>✕</td><td>✕</td><td>Nav.</td></tr><tr><td>GS-Playground [12] (RSS&#x27;26)</td><td>Room</td><td>Pred. Depth</td><td>AnySplat</td><td>SAM-3D</td><td>User-defined</td><td>✕</td><td>✕</td><td>Nav./Loco./Manip.</td></tr><tr><td>VLK [24] (CoRL&#x27;26)</td><td>Room</td><td>iPhone LiDAR</td><td>Polycam</td><td>3D BBox</td><td>—</td><td>✕</td><td>✕</td><td>Loco-Manip.</td></tr><tr><td>WareVerse (Ours)</td><td>Warehouse</td><td>LiDAR</td><td>LIO+RigBA</td><td>Agentic</td><td>VLM+VoMP [4]</td><td>√</td><td>√</td><td>Loco-Manip.</td></tr></table>
+
+BA: Bundle adjustment; LIO: LiDAR-inertial odometry; Nav.: Navigation; Loco.: Locomotion; Manip.: Manipulation.
+
+<table><tr><td rowspan="2">Method</td><td colspan="5">Object Modeling</td></tr><tr><td>Metric</td><td>Scale</td><td>Agentic</td><td>Ref.</td><td>Mass/Mat.</td></tr><tr><td>MV-SAM3D [15] (arXiv&#x27;26)</td><td> $\times$ </td><td></td><td> $\times$ </td><td></td><td> $\times$ </td></tr><tr><td>PhysX-Omni [1] (arXiv&#x27;26)</td><td> $\times$ </td><td></td><td> $\times$ </td><td></td><td> $\checkmark$ </td></tr><tr><td>Articulate-Any. [14] (ICLR&#x27;25)</td><td> $\times$ </td><td></td><td> $\checkmark$ </td><td></td><td> $\times$ </td></tr><tr><td>GATOR [26] (arXiv&#x27;26)</td><td> $\times$ </td><td></td><td> $\checkmark$ </td><td></td><td> $\times$ </td></tr><tr><td>aDSL [23] (arXiv&#x27;26)</td><td> $\times$ </td><td></td><td> $\checkmark$ </td><td></td><td> $\times$ </td></tr><tr><td>PhysAg3D [5] (arXiv&#x27;26)</td><td> $\times$ </td><td></td><td> $\checkmark$ </td><td></td><td> $\times$ </td></tr><tr><td>WareVerse (Ours)</td><td> $\checkmark$ </td><td></td><td> $\checkmark$ </td><td></td><td> $\checkmark$ </td></tr></table>
+
+Ref.: Refinement; Mat.: Material; Artic.: Articulation.
+
+We hypothesize that metric geometric grounding provides more accurate physics priors for interaction-driven refinement, and that jointly refining robot and object physics from sparse interactions better predicts unseen loco-manipulation dynamics than independent identification. To investigate this, we propose WAREVERSE, an interaction-refined real2sim2real framework for warehouse humanoids. As illustrated in Fig. 1, WAREVERSE progressively reconstructs and refines the digital twin at three interconnected levels, where scene-level metric geometry guides object reconstruction, and object geometry and physics priors initialize interaction-driven physics refinement. Our main contributions are:
+
+• Geometry-Grounded Warehouse Real-to-Sim. We develop LiDAR-anchored rig bundle adjustment with geometry-grounded 3DGS to establish photorealistic, metrically consistent warehouse digital twins.
+
+• Geometry-Guided Agentic Object Reconstruction. We leverage metric geometry to guide agentic asset refinement and initialize physical properties for downstream robot-object interaction refinement.
+
+• Interaction-Driven Physics Refinement. We learn a differentiable contact world model to jointly refine robot and object physics from sparse interactions for accurate prediction of unseen loco-manipulation dynamics.
+
+## II. RELATED WORK
+
+Real-to-Sim Scene Reconstruction. As summarized in Tab. I, vision-based real2sim frameworks [7, 12, 27, 31] suffer from accumulated pose errors and geometric inaccuracies at large scales. LiDAR-assisted methods [18, 24] alleviate these issues through metric SLAM and depth regularization. However, SLAM-derived poses still lack explicit photometric refinement, and depth regularization cannot guarantee surface alignment. Object Reconstruction and Physical Property Estimation. In Tab. II, recent generative [15] and agentic [5, 23, 26] methods enable automated object reconstruction and refinement, while physics estimation methods [4, 29] infer material properties from appearance and geometry. However, geometric inaccuracies propagate into physics estimation, particularly for volume-dependent properties such as mass.
+
+System Identification and Dynamics Modeling. Existing methods refine object physics through tabletop manipulation [8, 16] or robot-only dynamics through residual action learning [10] and parameter identification [22]. However, their independent treatment of robot and object physics neglects the coupled dynamics of humanoid loco-manipulation.
+
+## III. METHODOLOGY
+
+Problem Formulation and Approach. Given multi-modal warehouse observations $\mathcal { D } _ { s }$ , including RGB images, LiDAR point clouds, IMU readings, and a small set of robot-object interaction trajectories $\mathcal { D } _ { r } ,$ our goal is to construct a geometricphysical digital twin $\mathcal { W } = ( \mathcal { G } , \mathcal { M } , \mathcal { O } , \pmb { \theta } _ { o } , \pmb { \theta } _ { r } )$ , where $\mathcal { G }$ and $\mathcal { M }$ denote the scene-level 3D Gaussians and geometric mesh. O denotes the set of simulation-ready object assets, and $\theta _ { o }$ and $\theta _ { r }$ represent object and robot physical parameters. The resulting digital twin should not only reproduce the appearance and geometry of the real warehouse, but also predict its dynamics under unseen robot-object interactions. To this end, we first reconstruct the warehouse scene with metric geometry and photorealistic appearance (Sec. III-A) and recover simulation-ready assets with physics priors (Sec. III-B), as shown in Fig. 2. We then jointly refine robot and object physics from sparse interactions (Sec. III-C and Fig. 3).
+
+## A. Geometry-Grounded Warehouse Real-to-Sim
+
+As illustrated in Fig. 2 (top), we exploit the complementary strengths of LiDAR and camera through staged reconstruction, in which LiDAR establishes metric geometry, camera images refine poses and calibration, and the recovered geometry grounds 3D Gaussian splatting.
+
+LiDAR-Anchored Rig Bundle Adjustment. Visual bundle adjustment is vulnerable to low-frequency trajectory deformation at large scales. Recent work [9] adds LiDAR-inertial pose priors but constrains the full 6-DoF pose and ignores calibration. Since LiDAR reliably anchors position while images best constrain orientation and calibration, we propose LiDARanchored rig bundle adjustment (LA-RBA), which anchors rig translations to the LiDAR while refining orientations and calibration from images. We consider a rig of $C \geq 1$ rigidly mounted cameras, with camera 0 defining the rig frame. We index frames by i, cameras by $c \in \{ 0 , 1 , \ldots , C - 1 \}$ , and 3D points by j. Let $\mathbf { T } _ { i } \in \mathrm { S E } ( 3 )$ denote the rig-to-world pose of frame $i , \ \mathbf { E } _ { c } \in \mathrm { S E } ( 3 )$ the camera-to-rig extrinsic $( { \bf E } _ { 0 } = { \bf I } )$ and $\mathbf { K } _ { c }$ the intrinsics of camera $c .$ Given the LiDAR-inertial odometry trajectory $\mathbf L ( t )$ and camera-to-LiDAR extrinsics $\mathbf { B } _ { c } ,$ we initialize $\mathbf { T } _ { i } ~ = ~ \mathbf { L } ( t _ { i } ) \mathbf { B } _ { 0 }$ and ${ \bf E } _ { c } = { \bf B } _ { 0 } ^ { - 1 } { \bf B } _ { c }$ . With 3D points $\mathbf { X } _ { j }$ triangulated from their observations $\mathbf { u } _ { i c j }$ , we jointly optimize $\{ \mathbf { T } _ { i } , \mathbf { E } _ { c } , \mathbf { K } _ { c } , \mathbf { X } _ { j } \}$ by minimizing $\mathcal { L } _ { \mathrm { B A } }$ via
+
+$$
+\sum_ {i, c, j} \| \pi_ {c} ((\mathbf {T} _ {i} \mathbf {E} _ {c}) ^ {- 1} \mathbf {X} _ {j}) - \mathbf {u} _ {i c j} \| _ {2} ^ {2} + \lambda_ {p} \sum_ {i} \| p (\mathbf {T} _ {i}) - \mathbf {p} _ {i} ^ {L} \| _ {2} ^ {2},\tag{1}
+$$
+
+![](images/f1a5b2d4afe8d3199d2f9cd6c81c26846404f3cea85b9cb7ee2375b5fba0ac92.jpg)  
+Fig. 2: Scene-Level and Object-Level Real2Sim. Both pipelines take recordings from a hand-held Pocket-2 device (left). Top: LiDAR anchored rig bundle adjustment refines the pose priors, and then 3DGS is grounded on LiDAR mesh. Bottom: a generated textured mesh is supervised with LiDAR returns, refined by a VLM agent, and assigned physical properties as priors for the downstream interaction refinement.
+
+where $\pi _ { c }$ is the projection with $\mathbf { K } _ { c } , p ( \cdot )$ extracts the translation, and $\mathbf { p } _ { i } ^ { L } = p ( \mathbf { L } ( t _ { i } ) \mathbf { B } _ { 0 } )$ is the position of camera 0 from LIO. We use a tight position prior $( \lambda _ { p } = \sigma ^ { - 2 } , \sigma = 5 \mathrm { m m } )$ and no rotation prior. After BA, we apply the refined camera poses and calibration back to the LiDAR trajectory, then fuse LiDAR scans along it, remove dynamic objects [6], and recover the static scene mesh M through surface reconstruction [11] and planar completion.
+
+Geometry-Grounded 3D Gaussian Splatting. 3DGS [13] represents a scene as anisotropic Gaussians parameterized by mean $\mu ,$ covariance Σ, opacity $\alpha ,$ and spherical harmonic coefficients c. Recent LiDAR-assisted methods [18] improve geometric fidelity through LiDAR point initialization and depth regularization. However, soft depth constraints cannot ensure surface alignment, while rigid constraints limit visual expressiveness. To balance geometric and visual fidelity, we introduce a hybrid representation $\mathcal { G } ~ = ~ \mathcal { G } _ { b } \cup \mathcal { G } _ { f }$ of meshbound and free Gaussians. Given a mesh triangle with vertices $\{ \mathbf { v } _ { k } \} _ { k = 1 } ^ { 3 }$ and unit normal n, a mesh-bound Gaussian center is parameterized as $\begin{array} { r } { \pmb { \mu _ { b } } = \sum _ { k = 1 } ^ { 3 } w _ { k } \mathbf { v } _ { k } + \delta \mathbf { n } } \end{array}$ , where $w _ { k } \geq 0$ and $\textstyle \sum _ { k = 1 } ^ { 3 } w _ { k } \ = \ 1$ define barycentric coordinates, and δ is a bounded normal offset. Mesh-bound Gaussians remain flat to preserve structural geometry, while LiDAR-initialized free Gaussians compensate for mesh incompleteness and capture fine-grained details. With refined camera poses and calibration fixed, we correct mesh-rendered depth using aligned LiDAR points and filter out unreliable pixels. We then optimize G via
+
+$$
+\mathcal {L} _ {\mathrm{GS}} = (1 - \lambda_ {s}) \mathcal {L} _ {1} + \lambda_ {s} \mathcal {L} _ {\mathrm{DSSIM}} + \frac {\lambda_ {d}}{| \Omega_ {d} |} \sum_ {p \in \Omega_ {d}} | \hat {d} _ {p} - d _ {p} ^ {*} |,\tag{2}
+$$
+
+where $\mathcal { L } _ { 1 }$ and $ { \mathcal { L } } _ { \mathrm { D S S I M } }$ are color and structural dissimilarity losses over static pixels, and $\lambda _ { s } , \lambda _ { d }$ are loss weights. For valid pixel $\boldsymbol { p } \in \Omega _ { d } , \hat { d } _ { p }$ and $d _ { p } ^ { * }$ denote Gaussian-rendered and LiDAR-corrected mesh depth, respectively. We further prune free Gaussians occupying observed free space, improving consistency between visual rendering and collision geometry.
+
+## B. Geometry-Guided Agentic Object Reconstruction
+
+In Fig. 2 (bottom), we propose an agentic object reconstruction pipeline guided by metrically accurate LiDAR geometry. Geometry-Supervised Agentic Object Reconstruction. Inspired by GATOR [26], we combine generative reconstruction with agentic refinement, introducing LiDAR supervision for metric scale recovery and local geometry refinement. We initialize textured meshes from segmented multi-view images using MV-SAM3D [15]. To recover metric scale, we project temporally aligned LiDAR points onto each image and estimate a per-view scale factor $s _ { i } = \mathrm { m e d i a n } _ { p \in \Omega _ { i } } ( d _ { i p } ^ { L } / d _ { i p } ^ { V } )$ , where $d _ { i p } ^ { L }$ and $d _ { i p } ^ { V }$ denote LiDAR-measured and DA3-predicted depths, and $\bar { \Omega _ { i } }$ contains reliable depth correspondences within the object mask. We further refine these estimates through LiDAR ray tracing to account for camera-LiDAR viewpoint differences, and robustly aggregate them as
+
+$$
+s ^ {*} = \arg \min _ {s > 0} \sum_ {i \in \mathcal {I}} w _ {i} | \log s - \log s _ {i} |,\tag{3}
+$$
+
+where I contains inlier views and $w _ { i }$ weights each view by its valid LiDAR measurement count. We rescale predicted depths and camera translations by $s ^ { * }$ , then refine the mesh scale and pose by maximizing the mean silhouette-mask intersectionover-union (IoU) across views. To correct local geometric defects introduced by generative reconstruction, a VLM agent iteratively edits, renders, and evaluates the reconstructed mesh using visual feedback and quantitative LiDAR constraints. For a LiDAR ray with origin o, measured endpoint p, and mesh intersection q, we compute the signed range residual $e \ = \ \| { \bf q } - { \bf o } \| _ { 2 } \ - \ \| { \bf p } - { \bf o } \| _ { 2 }$ . The sign and magnitude of e indicate the direction and extent of surface misalignment. Guided by e and multi-view renderings, the agent edits meshes in Blender, with candidates checked against held-out LiDAR data and silhouette consistency. Failed checks trigger further refinement, grounding reconstruction in measured geometry rather than visual plausibility alone. For articulated objects, SAM 3 segments parts, and VLM agents configure joint kinematics and verify them in simulation.
+
+![](images/a03046d315dbdc218ac6704d260008bf2c151d6af0d6e2c2b9662fb01b04a359.jpg)  
+Fig. 3: Interaction-Refined Digital Twin. We train a differentiable contact world model on simulated interactions across multiple objects with randomized physics, and jointly refine object and robot physics by minimizing multi-step prediction errors on a few real trajectories.
+
+Object-Level Physical Property Estimation. Since mass scales cubically with object size, metric geometry is critical for physics estimation. We use VoMP [4] to predict volumetric density, Young’s modulus, and Poisson’s ratio, and transfer them to the refined metric mesh by nearest-neighbor voxel correspondence. For occupied voxels V with edge length h and density $\rho _ { v }$ , the object mass is $\begin{array} { r } { { \begin{array} { r } { m } \end{array} } = \sum _ { v \in \mathcal { V } } \rho _ { v } h ^ { 3 } } \end{array}$ from which we also derive the center of mass and inertia tensor. A VLM estimates the friction coefficient $\mu$ from the object’s appearance, semantics, and dimensions. This yields simulation-ready assets O with initial physics parameters $\pmb { \theta } _ { o } ^ { ( 0 ) }$
+
+## C. Interaction-Driven Physics Refinement
+
+Despite accurate geometry and physics priors, contact and actuation dynamics cannot be reliably determined through passive observations alone. As shown in Fig. 3, we learn a differentiable contact world model to resolve these remaining physical ambiguity through sparse while active interactions.
+
+Contact World Model. We collect simulated interaction trajectories across reconstructed objects using whole-body policies with physical parameters $\theta ~ = ~ \left( \theta _ { o } , \theta _ { r } \right)$ sampled uniformly from fixed ranges. $\theta _ { o } = ( m , \mu )$ denotes object mass and contact friction coefficient, while ${ \pmb \theta } _ { r } ~ = ~ ( \kappa , d )$ denotes motor strength and command delay. Here, µ characterizes object-ground friction for pushing and robot-object friction for carrying, κ scales the joint PD gains, and d denotes the control command delay. Let $\mathbf { x } _ { t }$ denote the robot-object state at step t, including root height and velocities, gravity direction, joint positions and velocities, and pelvis-relative object pose and velocity. Let $\mathbf { a } _ { t }$ denote the commanded joint position targets and $\tau _ { t }$ the joint torques. Inspired by SuperMimic [17], we extend differentiable dynamics modeling to robot-object interactions, learning a physics-conditioned contact world model $f _ { \phi }$ that predicts one-step state change and joint torques:
+
+$$
+(\Delta \hat {\mathbf {x}} _ {t}, \hat {\boldsymbol {\tau}} _ {t + 1}) = f _ {\phi} (\hat {\mathbf {x}} _ {t}, \mathbf {u} _ {t}, m, \mu , \kappa , \mathbf {g}),\tag{4}
+$$
+
+where $\phi$ denotes learnable network parameters and $\begin{array} { r l } { \mathbf { u } _ { t } } & { { } = } \end{array}$ $\mathbf { a } _ { t - d } - \hat { \mathbf { q } } _ { t }$ is the joint tracking error under delayed commands, with $\hat { \mathbf { q } } _ { t }$ extracted from the predicted state $\hat { \mathbf { x } } _ { t } .$ The geometry descriptor g encodes the object mesh through its directional support function and center of mass. Starting from an observed state $\hat { \mathbf { x } } _ { t } ~ = \mathbf { x } _ { t }$ , we autoregressively predict future states via $\hat { \mathbf { x } } _ { t + 1 } = \hat { \mathbf { x } } _ { t } + \Delta \hat { \mathbf { x } } _ { t }$ . To capture temporally coupled contact dynamics, we optimize $\phi$ through multi-step prediction:
+
+$$
+\mathcal {L} _ {\mathrm{WM}} (\phi) = \mathbb {E} _ {\mathcal {D} _ {\mathrm{sim}}} \left[ \sum_ {k = 1} ^ {H} \ell_ {t + k} \right],\tag{5}
+$$
+
+where $\mathcal { D } _ { \mathrm { s i m } }$ denotes simulated trajectory windows with known physical parameters, $H \ = \ 8$ is the rollout horizon, and k indexes prediction steps. We compute per-step prediction loss
+
+$$
+\ell_ {j} = \left\| \hat {\mathbf {x}} _ {j} - \mathbf {x} _ {j} \right\| _ {\pmb {\sigma} _ {x}} ^ {2} + \lambda_ {\tau} \left\| \hat {\pmb {\tau}} _ {j} - \pmb {\tau} _ {j} \right\| _ {\pmb {\sigma} _ {\tau}} ^ {2},\tag{6}
+$$
+
+where $\| \mathbf { z } \| _ { \pmb { \sigma } } ^ { 2 } = \| \mathbf { z } \oslash \pmb { \sigma } \| _ { 2 } ^ { 2 } .$ , with $\oslash$ denoting element-wise division. The normalization factors $\sigma _ { x }$ and $\pmb { \sigma } _ { \tau }$ are the training-set standard deviations of state residuals and joint torques, respectively, and λ balances torque supervision. We further simulate proprioceptive noise and imperfect object pose tracking during training to accommodate realistic sensing conditions.
+
+Refining the Digital Twin with a Few Real Interactions. Given one to three recorded robot-object interaction trajectories $\mathcal { D } _ { r }$ including states, commands, and joint torques, we freeze the trained world model and jointly refine object and robot physics by minimizing multi-step prediction errors:
+
+$$
+\boldsymbol {\theta} ^ {*} = \arg \min _ {\boldsymbol {\theta} \in \Theta} \mathbb {E} _ {\mathcal {D} _ {r}} \left[ \sum_ {k = 1} ^ {H} \ell_ {t + k} (\boldsymbol {\theta}) \right],\tag{7}
+$$
+
+where the expectation is evaluated over trajectory windows sampled from $\mathcal { D } _ { r } .$ and Θ denotes the feasible physical parameter space. We optimize the physical parameters $\pmb { \theta } = ( \theta _ { o } , \theta _ { r } )$
+
+TABLE III: Quantitative Results and Ablation of Scene Reconstruction. Results reported as TorWIC/Warehouse-A. Best is bolded.
+
+<table><tr><td rowspan="2">Type</td><td rowspan="2">Method</td><td colspan="3">Appearance</td><td colspan="2">Geometry</td></tr><tr><td>PSNR↑ (dB)</td><td>SSIM↑</td><td>LPIPS↓</td><td>Cov.↑ (%)</td><td>Phantom↓ (%)</td></tr><tr><td rowspan="2">Feed-forward</td><td>LingBot-Map [2]</td><td>17.47/15.99</td><td>0.667/0.484</td><td>0.484/0.436</td><td>60.4</td><td>44.54/39.50</td></tr><tr><td>LingBot-Map 2.0 [3]</td><td>18.48/17.03</td><td>0.685/0.521</td><td>0.387/0.411</td><td>55.6</td><td>25.57/37.77</td></tr><tr><td rowspan="2">Vision-based</td><td>Vid2Sim [27]</td><td>24.58/20.03</td><td>0.863/0.669</td><td>0.315/0.461</td><td>n/c</td><td>n/c</td></tr><tr><td>GaussGym [7]</td><td>21.15/18.25</td><td>0.747/0.532</td><td>0.244/0.316</td><td>16.9</td><td>31.32/35.96</td></tr><tr><td rowspan="3">LiDAR-assisted</td><td>Wanderland [18]</td><td>20.89/20.88</td><td>0.724/0.642</td><td>0.337/0.311</td><td>84.1</td><td>4.36/4.61</td></tr><tr><td>PINGS [19]</td><td>16.26/18.67</td><td>0.643/0.586</td><td>0.545/0.448</td><td>89.0</td><td>24.59/7.61</td></tr><tr><td>Ours</td><td>26.27/25.62</td><td>0.885/0.828</td><td>0.234/0.236</td><td>91.2</td><td>0.36/0.71</td></tr><tr><td rowspan="5">Ablation</td><td>w/o LA-RBA</td><td>23.68/22.62</td><td>0.814/0.711</td><td>0.309/0.277</td><td>91.3</td><td>0.17/0.32</td></tr><tr><td>w/o LiDAR anchor</td><td>26.07/25.70</td><td>0.886/0.828</td><td>0.232/0.237</td><td>85.0</td><td>2.16/1.44</td></tr><tr><td>w/o calib. refinement</td><td>25.05/25.12</td><td>0.856/0.808</td><td>0.260/0.243</td><td>91.0</td><td>0.70/0.65</td></tr><tr><td>w/o intrinsic ref.</td><td>25.85/25.58</td><td>0.878/0.824</td><td>0.242/0.238</td><td>91.1</td><td>0.61/0.74</td></tr><tr><td>w/o rig extrinsic ref.</td><td>26.19/25.52</td><td>0.879/0.824</td><td>0.245/0.238</td><td>90.4</td><td>0.84/0.70</td></tr></table>
+
+Cov.: coverage at 10 cm (TorWIC only). Phantom: mesh area ratio in LiDAR-observed free space beyond 10 cm from the LiDAR map. n/c: not comparable due to scale drift.
+
+![](images/bf2da0805d00fffab1f8c53734a619195f1e69ff5c272a17d1dd3e18a9aaf51f.jpg)  
+Fig. 4: Qualitative Comparison on TorWIC and Self-Collected Warehouse. Across training (TV) and novel (NV) views, WAREVERSE achieves superior appearance and geometry fidelity over existing real2sim [7, 18, 27], feed-forward [2, 3], and SLAM-based [19] methods.
+
+![](images/4c69c4df97d77f3a1001eddaaa6f5e1beddc559dbcb1f493a179fc9fe4b33bc9.jpg)  
+Fig. 5: Qualitative Results and Ablation of Object Reconstruction.
+
+by backpropagating prediction errors through world model rollouts. The refined parameters θ are then incorporated into the digital twin to improve its physical fidelity.
+
+## IV. EXPERIMENTS
+
+Experimental Setup. For scene-level real2sim, we evaluate WAREVERSE on two warehouses (A, B) in real world and the TorWIC dataset [20] with metrics in 3DGS [13]. For object-level real2sim, we manually scanned a set of common objects in warehouses with Pocket-2 device. For interactionlevel real2sim, we leverage trained pushing policy in VisualMimic [28] and carrying policy in PRISM [25].
+
+Warehouse Scene Reconstruction. As shown in Fig. 4 and Tab. III, ours outperforms the best baselines on TorWIC/Warehouse-A, improving PSNR by 1.69/4.74 dB and reducing phantom surfaces by 4.00/3.90 percentages. Qualitatively, our renderings are sharper and meshes have fewer floaters. Removing LA-RBA lowers PSNR by 2.59/3.01 dB, and refining poses alone, with calibration fixed, still loses 1.21/0.50 dB. Removing LiDAR anchoring barely changes PSNR but adds 1.80/0.73 percentages of phantom surfaces. These results highlight the importance of joint pose and calibration refinement with explicit geometric constraints.
+
+Simulation-Ready Object Reconstruction. As shown in Fig. 5, LiDAR supervision corrects metric scale errors, while agentic refinement recovers fine-grained geometry and functional articulations. The ladder’s scale correction from 0.68 m to 0.59 m implies a 35% reduction in estimated mass under fixed density and uniform scaling, highlighting the importance of metric geometry for accurate physics estimation. Interaction-Driven Physics Refinement. As shown in Fig. 6, with only three simulated interactions, our contact world model outperforms simulator-based search [8, 22] and neural estimation [21], reducing mass and friction errors by over 33% and 44% against the strongest baseline. Joint physics refinement reduces prediction errors on unseen pushing and carrying interactions by 73% and 58%, respectively, approaching the twin with ground-truth physics.
+
+![](images/e2e9dab8bf83b778d1ffcec86137765931aac915d22d913e4221fb0d8b959f9b.jpg)  
+Fig. 6: Simulation Results of Interaction-Refined Digital Twin on Warehouse B. From 3 interactions, ours recovers the most accurate physics and predicts unseen interactions close to hidden true physics.
+
+![](images/7d6e25cc37d9bcc7fa973fb794c0021be14597e2ed0c8b8d535acaf3fa9df3e5.jpg)  
+Fig. 7: Real-world experimental platform. The Unitree G1 humanoid platform equipped with Livox MID-360 and ZED X sensors for evaluation of interaction-driven physics refinement in real world.
+
+## V. CONCLUSION AND FUTURE WORK
+
+We presented WAREVERSE, a real2sim2real framework for progressively constructing and refining warehouse digital twins for humanoid loco-manipulation. By integrating LiDARgrounded scene reconstruction, geometry-guided agentic object reconstruction, and interaction-driven physics refinement, the proposed framework connects passive perception with active physical interaction. Experiments across real-world warehouses and TorWIC demonstrate improved reconstruction fidelity and geometric consistency. In simulation, refinement from only three interactions reduces prediction errors on unseen pushing and carrying tasks by 73% and 58%, respectively.
+
+While these results demonstrate the potential of interactiondriven refinement, its effectiveness on physical humanoids remains to be validated. Future work will quantify object reconstruction and physics estimation accuracy, investigate the impact of metric grounding on downstream physics refinement, and evaluate sparse real-world humanoid interactions using the setup in Fig. 7. We will further investigate how progressively refined digital twins improve sim-to-real policy transfer for warehouse loco-manipulation.
+
+## REFERENCES
+
+[1] Z. Cao, Y. Liu, H. Li, R. Yao, F. Hong, Z. Chen, L. Pan, and Z. Liu. Physx-omni: Unified simulationready physical 3d generation for rigid, deformable, and articulated objects. arXiv:2605.21572, 2026.
+
+[2] L.-Z. Chen, J. Gao, S. Zhang, Y. Chen, K. L. Cheng, Y. Sun, L. Hu, N. Xue, X. Zhu, Y. Shen, et al. Geometric context transformer for streaming 3d reconstruction. In ECCV, 2026.
+
+[3] Y. Chen, L.-Z. Chen, J. Gao, J. Dong, Y. Yao, N. Xue, X. Zhu, Y. Shen, and Y. Xu. Reconsolidatable streaming 3d reconstruction. arXiv:2611.36099, 2026.
+
+[4] R. Dagli, D. Xiang, V. Modi, C. Loop, C. F. Tsang, A. H. Chen, A. Hu, G. State, D. I. Levin, and M. Shugrina. Vomp: Predicting volumetric mechanical property fields. In ICLR, 2026.
+
+[5] B. Du, F. Meng, J. Fang, C. Yang, P. Li, D. Liu, Q. Tian, and W. Hu. Physag3d: Bridging 3d generative and agentic models for high-fidelity and physically-interactive assets. arXiv:2610.39924, 2026.
+
+[6] D. Duberg, Q. Zhang, M. Jia, and P. Jensfelt. Dufomap: Efficient dynamic awareness mapping. IEEE RAL, 2024.
+
+[7] A. Escontrela, J. Kerr, A. Allshire, J. Frey, R. Duan, C. Sferrazza, and P. Abbeel. Gaussgym: An opensource real-to-sim framework for learning locomotion from pixels. arXiv:2510.15352, 2025.
+
+[8] H. Fan, H. Dai, J. Zhang, J. Li, Q. Yan, Y. Zhao, M. Gao, J. Wu, H. Tang, and H. Dong. Twinaligner: Visual-dynamic alignment empowers physicsaware real2sim2real for robotic manipulation. arXiv:2512.19390, 2025.
+
+[9] M. Guo, Y. Shi, C. Liu, Y. Feng, M. Ma, T. Yan, W. Lu, and B. Liang. Robust and high-fidelity 3d gaussian splatting: Fusing pose priors and geometry constraints for texture-deficient outdoor scenes. In IROS, 2025.
+
+[10] T. He, J. Gao, W. Xiao, Y. Zhang, Z. Wang, J. Wang, Z. Luo, G. He, N. Sobanbabu, C. Pan, et al. Asap: Aligning simulation and real-world physics for learning agile humanoid whole-body skills. In RSS, 2025.
+
+[11] J. Huang, Z. Gojcic, M. Atzmon, O. Litany, S. Fidler, and F. Williams. Neural kernel surface reconstruction. In CVPR, 2023.
+
+[12] Y. Jia, H. Zhang, Z. Zhang, L. Han, J. Wu, M. Yu, Z. Wang, D. Jiang, Z. Li, C. Cao, et al. Gs-playground: A high-throughput photorealistic simulator for visioninformed robot learning. In RSS, 2026.
+
+[13] B. Kerbl, G. Kopanas, T. Leimkuhler, and G. Drettakis.¨ 3d gaussian splatting for real-time radiance field rendering. ACM Trans. Graph., 2023.
+
+[14] L. Le, J. Xie, W. Liang, H.-J. Wang, Y. Yang, Y. J. Ma, K. Vedder, A. Krishna, D. Jayaraman, et al. Articulateanything: Automatic modeling of articulated objects via a vision-language foundation model. In ICLR, 2025.
+
+[15] B. Li, D. Wu, J. Li, S. Zhou, Z. Zeng, L. Li, and H. Zha. Mv-sam3d: Adaptive multi-view fusion for layout-aware 3d generation. arXiv:2603.11633, 2026.
+
+[16] W. Li, H. Zhao, Z. Yu, Y. Du, Q. Zou, R. Hu, and K. Xu. Pin-wm: Learning physics-informed world models for non-prehensile manipulation. In RSS, 2025.
+
+[17] Q. Liao, Y. Shao, J. Long, K. Zakka, R. Horowitz, P. Abbeel, and K. Sreenath. Supermimic: Scaling humanoid whole-body control with one differentiable world model. In CoRL, 2026.
+
+[18] X. Liu, J. Li, Y. Deng, R. Chen, Y. Zhang, Y. Ma, L. Guo, Y. Li, J. Zhang, and C. Feng. Wanderland: Geometrically grounded simulation for open-world embodied ai. In CVPR, 2026.
+
+[19] Y. Pan, X. Zhong, L. Jin, L. Wiesmann, M. Popovic, J. Behley, and C. Stachniss. Pings: Gaussian splatting meets distance fields within a point-based implicit neural map. In RSS, 2025.
+
+[20] J. Qian, V. Chatrath, J. Servos, A. Mavrinac, W. Burgard, S. L. Waslander, and A. Schoellig. Pov-slam: Probabilistic object-level variational slam. In RSS, 2023.
+
+[21] F. Ramos, R. C. Possas, and D. Fox. BayesSim: Adaptive domain randomization via probabilistic inference for robotics simulators. In RSS, 2019.
+
+[22] N. Sobanbabu, G. He, T. He, Y. Yang, and G. Shi. Sampling-based system identification with active exploration for legged sim2real learning. In CoRL, 2025.
+
+[23] R.-H. Wang, S.-T. Wei, J.-Q. He, H.-Y. Wei, B. Chen, and P.-S. Wang. adsl: Agentic 3d creation via joint agentprogram design. arXiv:2608.17975, 2026.
+
+[24] Y.-J. Wang, J. Li, S. Chen, T. E. Truong, P. Xu, P. Abbeel, R. Duan, K. Sreenath, A. Kanazawa, C. Sferrazza, et al. Vlk: Learning humanoid loco-manipulation from synthetic interactions in reconstructed scenes. In CoRL,
+
+2026.
+
+[25] Z. Wang, Z. Wu, P. Abbeel, R. Duan, J. Malik, C. Sferrazza, C. K. Liu, G. Shi, and A. Kanazawa. Counterfactual video generation enables scalable humanoid locomanipulation. In CoRL, 2026.
+
+[26] Q. Wu, S. Birchfield, H. Rabeti, A. X. Chang, and B. Wen. Gator: Generative and agentic 3d object reconstruction from casual images. arXiv:2610.11215, 2026.
+
+[27] Z. Xie, Z. Liu, Z. Peng, W. Wu, and B. Zhou. Vid2sim: Realistic and interactive simulation from video for urban navigation. In CVPR, 2025.
+
+[28] S. Yin, Y. Ze, H.-X. Yu, C. K. Liu, and J. Wu. Visualmimic: Visual humanoid loco-manipulation via motion tracking and generation. arXiv:2509.20322, 2025.
+
+[29] A. J. Zhai, Y. Shen, E. Y. Chen, G. X. Wang, X. Wang, S. Wang, K. Guan, and S. Wang. Physical property understanding from language-embedded feature fields. In CVPR, 2024.
+
+[30] C. Zheng, W. Xu, Z. Zou, T. Hua, C. Yuan, D. He, B. Zhou, Z. Liu, J. Lin, F. Zhu, et al. Fast-livo2: Fast, direct lidar–inertial–visual odometry. IEEE TRO, 2024.
+
+[31] S. Zhu, L. Mou, D. Li, B. Ye, R. Huang, and H. Zhao. Vr-robo: A real-to-sim-to-real framework for visual robot navigation and locomotion. IEEE RAL, 2025.

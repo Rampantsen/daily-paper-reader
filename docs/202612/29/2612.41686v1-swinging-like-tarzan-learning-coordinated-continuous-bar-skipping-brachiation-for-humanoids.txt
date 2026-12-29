@@ -1,0 +1,234 @@
+# Swinging Like Tarzan: Learning Coordinated Continuous Bar-Skipping Brachiation for Humanoids
+
+Yuebo Tan, Chuang Cheng, Yanze Yuan, Mingjie Sun, Yunfeng Mao, Chenghao Shi, Zhiwen Zeng, Jianjun Ma, and Huimin Lu
+
+![](images/56a04e9035d978f32d19830cce19b6900c51ea923806acc5840836ae98973956.jpg)  
+Fig. 1. The humanoid robot performing one bar-skipping step on the monkey bars.
+
+Abstract— Brachiation complements legged locomotion by letting humanoid robots cross obstructed ground using overhead supports. With limited arm strength and short contactswitching windows, however, coordinated long-span continuous brachiation and autonomous recovery from missed grasps remain challenging. We present a learning and control framework that lets a humanoid skip from bar to bar like Tarzan. Guided by dynamic and kinematic analyses of a human demonstration, phase-selective imitation keeps the torso twist and swing rhythm and relaxes the arm motion that exceeds the robot’s capability. Phase-wise task rewards for release, reach, and capture train a whole-body residual teacher, which is distilled into a proprioceptive student. A grasp-outcome detector, decoupled from the motion policies, triggers a re-grasp policy after a miss so that the traversal continues. On hardware, all 20 trials completed seven consecutive transfers; 92.1% of 140 transfers captured the bar at the first attempt, all 11 misses were detected and re-grasped, and each reach spanned 0.7 m. To our knowledge, this is the first continuous bar-skipping brachiation with autonomous miss recovery on a humanoid.
+
+Index Terms— Humanoid Robot Systems, Imitation Learning, Reinforcement Learning, Failure Detection and Recovery, Brachiation.
+
+## I. INTRODUCTION
+
+Brachiation is a suspended mode of locomotion: the body hangs below overhead supports, and the hands release and grasp them in turn to carry it forward. Primates excel at it. Apes swing through forest canopies, parkour borrows from it, and the film Tarzan made its agility iconic. For humanoid robots, it opens a path independent of the ground, for example across obstructed terrain in disaster response.
+
+Humanoid legged locomotion has advanced rapidly, but brachiation poses three challenges of its own. (1) Coordinated, continuous bar-skipping. Swinging on a single support hand requires the waist, legs, and arms to regulate momentum together, and consecutive transfers must connect smoothly. (2) Limited arm capability. The arms carry the whole body weight, and their limited torque and range of motion put parts of a human demonstration beyond the robot. (3) Precise capture and recovery. The capture window of a fast swing is short and demands accurate timing and placement, while a robot that relies on proprioception alone can hardly estimate its own state while hanging.
+
+Reinforcement learning (RL) has recently extended brachiation from simplified platforms to high-degree-of-freedom (DoF) and human-sized robots. Ongan et al. combine Li-DAR perception with multi-teacher distillation and achieve a complete humanoid traversal, from jumping onto the bars to landing [1]; SwingBot learns continuous brachiation with coordinated arms and legs from sparse keyframes and latentstate estimation [2]; and Iwata et al. realize bar-skipping and autonomous retries after a miss on a human-sized dual-arm platform with waypoint-guided RL [3].
+
+These studies advance perception, whole-body motion learning, and failure recovery, but these capabilities have not yet been demonstrated together in continuous bar-skipping on a full humanoid. The gait of [1], [2] is bar-pairing: the trailing hand first joins the leading hand on its bar, and the leading hand then reaches for the next one, so each transfer advances only half a bar spacing, as shown in Fig. 2a, and the swing is interrupted whenever both hands share a bar. In bar-skipping, shown in Fig. 2b, the trailing hand passes the leading hand directly to the next bar: each transfer advances farther, and the more continuous swing better exploits the exchange of kinetic and potential energy and reduces the active effort of the arms. The platform of the study in [3] has no legs and weighs half as much as the humanoid used here. Two questions also remain open: (1) how to exploit a whole-body human demonstration that partly exceeds the robot’s capability; (2) how to detect the outcome of each grasp explicitly so that the robot switches autonomously between normal motion and recovery.
+
+Therefore, we aim to address these problems with a wholebody learning and control framework that lets a humanoid swing continuously from bar to bar like Tarzan, as shown in Fig. 1. Dynamic and kinematic analyses of one human motion-capture clip identify what the robot can execute and what helps the reach, and phase-selective tracking keeps the transferable coordination and relaxes the infeasible phase. We decompose continuous bar-skipping into a release–reach– capture cycle, in which phase-wise task rewards guide wholebody residual RL to a swing that suits the robot, and distillation yields a policy that needs proprioception alone. A graspoutcome detector and a re-grasp policy, both independent of the forward policy, detect a miss quickly and recover from it autonomously. To our knowledge, this framework is the first to achieve continuous bar-skipping brachiation on a humanoid with legs (Unitree G1), and it relies on proprioception alone. Our main contributions are as follows.
+
+![](images/31eed76a1c5f31b8630d0eb4a956f0567c2d2c2c086ec7a3ee603a8a91422b7a.jpg)  
+Fig. 2. Bar-pairing versus bar-skipping. (a) In bar-pairing, each transfer advances half a bar spacing and passes through a state with both hands on one bar (red). (b) In bar-skipping, the trailing hand passes the leading hand and captures the next bar directly, advancing one bar spacing.
+
+• A whole-body framework for continuous barskipping. The framework covers the whole pipeline, from capturing and analyzing a human demonstration to teacher–student learning and onboard deployment, and exploits the motion of the waist and legs so that the whole body coordinates the swing. With it, a 29-DoF humanoid bar-skips continuously from proprioception alone. On hardware, all 20 trials completed seven consecutive transfers.
+
+• Phase-selective imitation and phase-wise task rewards for a demonstration beyond the robot’s capability. Dynamic and kinematic analyses decide what to imitate: the torso twist and swing rhythm are kept, and tracking is relaxed only in the infeasible phase, which transfers human movement experience to a robot with limited arm strength. Phase-wise task rewards over a release–reach–capture cycle then guide RL to a swing that suits the robot. Together, they make learning faster and more reliable and the policy more robust to pushes.
+
+• Proprioceptive grasp-outcome detection and miss recovery. The detector and the re-grasp policy are independent of the forward policy, and the detected outcome decides whether to continue, wait, or recover. On hardware, all 11 misses in 140 transfers were detected and re-grasped, and the traversal continued.
+
+## II. RELATED WORK
+
+Robot brachiation. Early studies on two- and threelink robots explored swinging, energy regulation, and bar capture, and revealed how swing dynamics can be turned into locomotion [4]–[7]. Learning-based control has since brought brachiation to high-DoF platforms. Ongan et al. jump onto the bars, traverse them, and land by distilling several teachers into one LiDAR-based policy [1]. SwingBot anneals sparse keyframe guidance, estimates the latent state with a recurrent network, and is validated under payloads and disturbances [2]. Iwata et al. train bar-skipping and retries after a miss with waypoint guidance on a dual-arm platform without legs [3]. Table I compares these works in platform, gait, guidance, and observation. We study continuous barskipping in which the waist, legs, and arms act together, on a humanoid without external vision or remote control.
+
+Imitation under capability constraints. DeepMimic, AMP, and recent humanoid motion learning show that human demonstrations provide motion priors that ease the exploration of complex skills [8]–[11]. Humans and robots differ in morphology, joint range, and actuation, however, so a retargeted motion is not necessarily dynamically feasible. ExBody relaxes lower-body imitation to balance expressiveness and stability [12]; ExBody2 uses a teacher policy to generate and screen data that suit the robot better [13]; body role division assigns imitation and adjustment to different body parts according to the task [14]; and bi-level optimization alternates between updating the reference and the policy to improve physical consistency [15]. We address a capability gap that depends on the phase of the motion. In single-hand support, the human bent-arm motion exceeds the torque limits, whereas the coordination of torso, waist, and legs stays valuable. We therefore relax tracking selectively, as the feasibility analysis indicates, and generate executable motion with residual RL [16].
+
+Failure detection and recovery. Research on robot failures covers prediction, protective control, and task recovery. Learned predictors anticipate humanoid falls [17]. SafeFall couples a fall predictor with a protective policy that takes over once a fall is unavoidable [18]. A unified policy learned from demonstrations and RL covers fall prevention, impact mitigation, and standing up [19], and StableMimic gates a tracking and a recovery expert by proprioception, so that motion tracking resumes after a fall [20]. In brachiation, Iwata et al. induce re-grasping through reward design [3], without a separate detector or recovery policy. For the contact switching of a hanging robot, we decouple graspoutcome detection and re-grasping from the forward policy: the robot keeps its support while contact on the target bar is unconfirmed and resumes the transfers after a re-grasp.
+
+## III. PLATFORM AND TASK
+
+Monkey bars and robot. The monkey bars are a welded tubular metal frame with nine parallel bars, 33 mm in diameter and 0.66 m long, spaced 0.35 m apart with their axes 1.82 m above the floor. The robot is a Unitree G1, about 1.3 m tall and 39.1 kg, with 29 DoF (12 in the legs, 3 in the waist, and 7 in each arm). Its arms are weak for its weight: the shoulder joints, the elbow, and the wrist roll are limited to 25 N·m, and the wrist pitch and yaw to 13.4 N·m. Custom passive aluminum hooks replace the hands. We call the geometric center of a stably hanging hook, which coincides with the bar axis, the hook center.
+
+Simulation. It replicates the real task and runs the same onboard stack. We use MuJoCo [21] at 1200 Hz for evaluation (300 Hz early in training) with a compliant frame and randomization calibrated to the hardware. A transfer succeeds when the new hook stays on the target bar for 0.3 s (1.0 s on the last bar) with the old bar unloaded. It fails on loss of support, a root height below 0.7 m, or a duration above 7 s. In training and single-transfer evaluation, a nonhook contact force above 5 N also counts as a failure, which keeps the policy away from the frame; in full traversals, as on hardware, touching the frame is not a failure.
+
+TABLE I  
+COMPARISON WITH RECENT HUMANOID BRACHIATION WORKS
+
+<table><tr><td></td><td>Ongan et al. [1]</td><td>SwingBot [2]</td><td>Iwata et al. [3]</td><td>Ours</td></tr><tr><td>Platform</td><td>PM-01, ~1.4 m, ~40 kg, 23–24 DoF</td><td>Mini Pi Plus, ~0.65–0.75 m, 10.15 kg, 20 DoF</td><td>Dual-arm torso, no legs, 1.09 m, 19.6 kg, 10 DoF</td><td>Unitree G1, ~1.3 m, 39.1 kg, 29 DoF</td></tr><tr><td>Gait</td><td>Bar-pairing</td><td>Bar-pairing</td><td>Bar-skipping</td><td>Bar-skipping</td></tr><tr><td>Guidance</td><td>None</td><td>Sparse keyframes, annealed</td><td>Sagittal hook waypoints</td><td>One human clip, phase-selective</td></tr><tr><td>Observation</td><td>LiDAR + proprioception</td><td>Proprioception + hand command</td><td>Proprioception + phase</td><td>Proprioception + internal clock</td></tr><tr><td>Transfer trigger</td><td>Autonomous</td><td>Remote command</td><td>Controller phase command</td><td>Internal clock + onboard detector</td></tr></table>
+
+![](images/15a2a58cc5cacdc2490ece9b8f512b18f8a9ea2dd491c94aeb205801b4023909.jpg)  
+Fig. 3. Method overview. (a) Analysis and phase-selective imitation of one human demonstration. (b) Teacher–student learning of the forward policy with phase-wise task rewards. (c) Failure cases, which train the grasp-outcome detector and the re-grasp policy. (d) Deployment: the detector drives a state machine that switches between the two students. Solid arrows: training; dashed arrows: information flow at deployment.
+
+Hardware. A hoist suspends G1 from bars 1 and 2, one hook on each, so that it starts from a two-hand hang. After a start command, the robot runs autonomously from proprioception alone, without external vision or remote control. As shown in Fig. 2b, in bar-skipping the trailing hand releases, passes the leading hand, and captures the bar ahead, so each transfer advances the body by one bar spacing and the moving hand by two (0.7 m). The hands alternate, and the robot detects the outcome of every grasp itself and re-grasps after a miss. After seven transfers, the hooks hang on bars 8 and 9.
+
+## IV. METHOD
+
+Our framework for continuous bar-skipping covers demonstration processing, policy learning, failure recovery, and deployment, as shown in Fig. 3. (a) A human bar-skipping clip is analyzed and imitated phase-selectively. (b) A wholebody residual teacher learns the transfer from privileged information and phase-wise task rewards and is distilled into a forward student that uses proprioception alone. (c) Misses produced by failure injection train a grasp-outcome detector and a re-grasp policy. (d) On hardware, a state machine driven by the detector switches between the two students.
+
+## A. Motion Analysis and Phase-Selective Imitation
+
+To teach the robot the whole-body swing of human brachiation, we use one motion-capture clip of a single bar-skipping step, retargeted to G1 and adapted to the bar spacing. The robot’s arms are far weaker than a human’s, so not every part of the demonstration can be copied. We first analyze its dynamic feasibility and kinematics and then imitate it selectively.
+
+Dynamic feasibility. The clip has a two-hand support phase and a single-hand swing phase. In two-hand support the load is shared, and G1 can track the clip in full. After release, one arm alone carries the body, while the human pulls the body toward the target bar with this arm bent. Frame by frame, we compute the torque that each arm joint needs to hold the body and compare it with the limits of G1: the bent-arm posture requires 1.9–5.9 times the limits.
+
+Kinematic analysis. We then ask how much each motion contributes to the reach, and the torso twist proves decisive. Measured by the pelvis rotation, nearly all of the large twist occurs in the single-hand swing. We freeze this rotation at its initial value in an otherwise unchanged reference and compare the shortest distance from the shoulder to the target bar. With the twist, the shoulder comes about 10 cm closer, and the bar lies within the arm’s reach; without it, the bar stays about 3 cm out of reach even for a straight arm. The twist thus makes the reach possible. Produced jointly by the torso, waist, and legs, it does not depend on arm strength and is the part of the demonstration most worth imitating.
+
+Selective tracking. The motion of the support arm exceeds the robot’s arm strength and cannot be copied, whereas the twist and the coordination of waist and legs can. We therefore relax the infeasible arm motion, let RL find a motion that suits $\mathrm { G 1 }$ , and keep the twist and swing rhythm. The tracking reward $r _ { \mathrm { t r k } }$ rewards the robot for staying close to the reference motion. It sums four terms, for the joint angles, the body positions, the torso and pelvis orientation, and the center of mass (CoM):
+
+$$
+r _ {\mathrm{trk}} = \sum_ {i = 1} ^ {4} w _ {i} e ^ {- \varepsilon_ {i} / \sigma_ {i}},\tag{1}
+$$
+
+where $\varepsilon _ { i }$ is the squared error of term i between the robot and the reference, $w _ { i }$ its weight, and $\sigma _ { i }$ its scale, with the values listed in Table II. Each term equals w<sub>i</sub> when the motion matches the reference and decays toward zero as the error grows, and $\sigma _ { i }$ sets how much error is tolerated. During the transfer, the tracking reward is scaled by phase:
+
+$$
+r _ {\mathrm{trk}} ^ {\mathrm{sel}} = \rho_ {t}   r _ {\mathrm{trk}}, \qquad \rho_ {t} = \left\{ \begin{array}{l l} 1, & \text { before   release }, \\ 0. 2, & \text { after   release }, \end{array} \right.\tag{2}
+$$
+
+where $\rho _ { t }$ is the phase weight and $r _ { \mathrm { t r k } } ^ { \mathrm { s e l } }$ the selective tracking reward used in training. From 1.55 s on, the terminal-pose reward in Table II takes its place. After release, tracking is thus only a weak bias, and RL can replace the bent-arm pull with a straight-arm swing, while a separate leg-style term keeps tracking the waist and legs until capture. This relaxation makes learning faster and more reliable, as shown in Sec. V-C.
+
+## B. Whole-Body Residual Teacher and Phase-Wise Rewards
+
+Forward teacher policy. To learn the transfer with full knowledge of the robot and the bars, we first train a teacher in simulation with proximal policy optimization (PPO) [22] and privileged information (exact bar positions, hook contact loads, root height and velocity), which is then distilled into a deployable student that uses proprioception alone. The teacher outputs a bounded residual around the reference pose $q ^ { \mathrm { r e f } }$ , which narrows exploration and keeps the motion close to the demonstration:
+
+$$
+\begin{array}{c} q _ {t} ^ {\text { des }} = q ^ {\text { ref }} (s _ {t}) + b + \kappa \odot \text { clip } (a _ {t}, - 1. 5, 1. 5), \\ \tau_ {t} = \text { clip } \big (K _ {p} (q _ {t} ^ {\text { des }} - q _ {t}) - K _ {d} \dot {q} _ {t}, \pm \tau_ {\max} \big), \end{array}\tag{3}
+$$
+
+where $s _ { t }$ is the time within the transfer, b a bias that compensates for the steady-state joint error of the two-hand hang, $a _ { t }$ the policy output, $q _ { t } ^ { \mathrm { d e s } }$ the desired joint angles, τ<sub>t</sub> the commanded joint torques, $q _ { t }$ and $\dot { q } _ { t }$ the joint angles and velocities, ⊙ the element-wise product, and $\kappa \in [ 0 . 2 , 1 . 2 ]$ rad a per-joint scale that is largest at the shoulders. A penalty (coefficient 0.5) keeps the action mean within the clipping range. The proportional–derivative (PD) gains $K _ { p }$ and $K _ { d }$ are 10 N·m/rad and 1 N·m·s/rad for the arms and 20 and 2 for the legs and waist (320 and 8 for hip and waist pitch, 160 and 5.7 for the knee). Besides the arm limits of Sec. III, the torque limit $\tau _ { \mathrm { m a x } }$ is 88 N·m at the waist yaw, 50 at the waist roll and pitch, 139 at the hip pitch and knee, 88 at the hip roll and yaw, and 50 at the ankle. The residual spans all 29 DoF at 30 Hz, and the PD loop runs at the simulation rate.
+
+TABLE II  
+REWARD TERMS OF THE TEACHER
+
+<table><tr><td>Term</td><td>Definition</td><td>Weight</td></tr><tr><td colspan="3">Phase-wise task rewards</td></tr><tr><td>Release</td><td>Eq. (4), from 0.4 s; one-time release event</td><td>3; 5</td></tr><tr><td>Reach: approach</td><td>after release,  $e^{-d_{\text{hook}}/0.15} \cdot c_{\text{align}}^2$ </td><td>3</td></tr><tr><td>Reach: reachability</td><td> $e^{-\max(d_{\text{sh}} - 0.55,0)/0.1}$ </td><td>4</td></tr><tr><td>Reach: clearance</td><td>near and aligned: hook tip above bar</td><td>6</td></tr><tr><td>Capture: grasp</td><td>target-bar load/0.5BW, support held</td><td>6</td></tr><tr><td>Capture: success</td><td>one-time; plus 15 × remaining time</td><td>50</td></tr><tr><td colspan="3">Reference tracking (scaled by  $ρ_t$ )</td></tr><tr><td>Joint / body / orientation / CoM</td><td>ε: weighted mean squared joint error (0.5 for the moving arm); link position relative to CoM; torso and pelvis orientation; CoM position. σ: 0.15 rad2, 0.082 m2, 0.352 rad2, 0.122 m2</td><td>1 / 1.5 / 1 / 1.5</td></tr><tr><td>Leg style</td><td>leg and waist tracking until capture</td><td>3</td></tr><tr><td colspan="3">Regularization and safety</td></tr><tr><td>Terminal pose</td><td>from 1.55 s, replaces tracking: legs, waist, torso heading near mirrored start pose</td><td>8</td></tr><tr><td>Impact</td><td>bar load above 2BW</td><td>-200</td></tr><tr><td>Torque saturation; rate</td><td>torque above 0.8 of the limit; its change</td><td>-1500; -60</td></tr><tr><td>Joint limit</td><td>within 0.05 rad of the limit; beyond it</td><td>-20; -5</td></tr><tr><td>Contact; action rate; joint accel.</td><td>non-target contact time;  $||\Delta a||^2$ ;  $||\ddot{q}||^2$ </td><td>-5; -0.5; -10-6</td></tr><tr><td>Failure</td><td>one-time, on physical failure</td><td>-20</td></tr></table>
+
+$d _ { \mathrm { h o o k } } \colon$ distance from hook center to target bar (m); $c _ { \mathrm { a l i g n } } \mathrm { . }$ cosine between hook width axis and bar axis; $d _ { \mathrm { s h } } \colon$ shoulder-to-target-bar distance of the moving arm (m). Weights per second (torque rate: per 30 Hz step); one-time terms are paid once per transfer. BW: body weight, 39.11kg × 9.81m/s<sup>2</sup>.
+
+With sparse success rewards alone, learning stalls in every phase, so each phase receives its own reward, as listed in Table II. (1) Release: hanging still on both hooks is a local optimum. We therefore shape release as a gradual process, in which the moving hook first unloads and then leaves the old bar, and add a one-time event, active from the reference release time (0.4 s):
+
+$$
+r _ {\text { rel }} = 3 \left[ \frac {1}{2} e ^ {- F / 6 0} + \frac {1}{2} \operatorname{clip} \left(\frac {d}{0 . 1 2}, 0, 1\right) \right] + 5 \mathbf {1} _ {\text { rel }},\tag{4}
+$$
+
+where F (N) is the load of the moving hook on the old bar and d (m) its distance from that bar. The event $\mathbf { 1 } _ { \mathrm { r e l } }$ fires once when $d > 0 . 1 2 \mathrm { m }$ and the old bar has carried at most 1 N for 0.03 s; an episode without release ends at 1.3 s. (2) Reach: hooks tend to strike the target bar from below, so once near and aligned (within 0.10 m and 30<sup>◦</sup>) the policy is rewarded for lifting the hook tip over the bar (clearance). (3) Capture: a grasp counts only after the hook stays on the bar for 0.3 s with the support hand held and the posture near the mirrored start pose, and the success reward of $5 0 + 1 5 \times$ the time remaining within the 7.0 s limit favors prompt transfers; a bar not captured within the fixed period counts as a failure. Impact and torque-saturation penalties soften the hook impacts and keep the joints off their torque limits. Only a right-hand policy is trained; mirroring its observations and actions alternates the hands.
+
+Forward student policy. The student reads the last 8 frames (about 0.27 s) of proprioception, namely joint angles and velocities, pelvis angular velocity, the deviations of the torso and pelvis orientation and of the joint angles from the reference, the previous action, and clock features, and outputs the same 29-dimensional residual without privileged information. It is distilled by DAgger [23] and fine-tuned by PPO under randomization of the mass (±10%), torso CoM (±3 cm), PD gains (±15%), torque limits (0.85–1 times), rotor inertia (±20%), joint friction (±50%), encoder bias (±0.01 rad), action latency (0–20 ms), and torso pushes (±40 N); the last stage randomizes the damping and stiffness of the hook–bar contact at 1200 Hz to cover the rebound of the hooks on hardware. At a fixed bar spacing every transfer takes nearly the same time, so transfers follow a fixed period $T = 1 . 9 \ : \mathrm { s }$ kept by an internal clock. For transfer k at time t since the start, $s _ { t } = t - k T$ , and the clock features are the progress through the 3.2 s clip and the 7.0 s limit, min $\left( s _ { t } / 3 . 2 , 1 \right)$ and min $\left( { { s _ { t } } / 7 . 0 , 1 } \right)$ , with the sine and cosine of the former.
+
+## C. Failure Detection and Recovery
+
+As shown in Fig. 3c, two modules detect the outcome of every grasp and recover from a miss without changing the forward policy. Both are trained on failure injection: the forward student runs in closed loop under deployment conditions while disturbances cause misses.
+
+Grasp-outcome detector. A hook settling on the bar changes the joint torques too little to stand out from the noise and bias of torque estimates, so we learn a detector that combines several signals over time. Its 124-D input at each 30 Hz step is proprioception only: joint angles, velocities, and estimated torques, projected gravity and angular velocity of the torso, the previous action, the moving hand, and the elapsed time of the transfer. A causal 1-D convolution (kernel 5, 64 channels) and a gated recurrent unit (GRU) [24] with 80 hidden units output the probabilities of swinging, grasped, missed, and re-grasped. About 55% of the training episodes are disturbed, either by a 0.30–0.45 s push on the pelvis (75–125 N lateral and 70–115 N backward, with 16–30 N·m of yaw torque) or by a shift of the target bar. Labels come from simulated contact: grasped when the target bar carries at least max(35N,0.1BW) with the hook center within 0.04 m of its axis for 0.10 s, and missed when the distance exceeds 0.06 m without load. As long as the hook has not touched the target bar, miss labels start only 1.10 s into the transfer, so that the normal backswing is not mislabeled.
+
+Re-grasp policy. It starts from misses of the complete onboard stack in simulation, half of them with velocities scaled by a random factor in [0.4,1] to emulate the energy lost when the hook strikes the bar. Its reference time follows the swing of the body: the fore–aft CoM position relative to the support bar is mapped to 0.80–1.60 s of the clip, giving the reaching pose in the forward swing and the pumping pose in the backswing. In addition to the teacher rewards, it is rewarded for pumping while the CoM energy relative to the support hook is below 45 J and for lifting the hook tip over the target bar, and penalized for lateral sway. Like the forward policy, it is first trained as a teacher with privileged information and then distilled into a student that uses proprioception and the detector output.
+
+## D. Deployment
+
+On hardware, the robot must detect every grasp outcome without external vision, and contact that differs from simulation makes occasional misses inevitable. As shown in Fig. 3d, the onboard system therefore has two layers: the forward and re-grasp students execute the dynamic swing and transfers, and above them the detector and a state machine decide which student is in control. The detector output passes through an asymmetric hysteresis that favors keeping the support hand on its bar. A grasp is confirmed when its probability stays at or above 0.85 for 2 steps with the miss probability below 0.2, and revoked when it drops below 0.55; a miss is declared when its probability stays at or above 0.65 for 2 steps. At the end of each period $( s _ { t } = T )$ , a confirmed grasp starts the next transfer. Otherwise the support hand stays on its bar for up to 0.5 s; after that, or as soon as a miss is declared, the re-grasp student takes over. A re-grasp is confirmed when its probability stays at or above 0.9 for 4 steps, and control returns to the forward student once the posture has stayed near the mirrored start pose for 0.3 s. If re-grasping does not succeed within 10 s, the robot holds its posture.
+
+## V. EXPERIMENTS
+
+Four experiments address the three challenges of humanoid brachiation. Sec. V-A tests continuous bar-skipping on hardware and compares its arm load with that of barpairing, Sec. V-B compares the dense demonstration with other forms of guidance, Sec. V-C ablates the phase-wise task rewards and phase-selective imitation, and Sec. V-D evaluates grasp-outcome detection and recovery.
+
+## A. Continuous Bar-Skipping and Arm Load
+
+To test whether the robot can bar-skip continuously on hardware and how heavily this gait loads the arms, we report 20 hardware trials, each with the same hand moving first, logged at 30 Hz, and filmed from the side. For comparison, we trained a policy for bar-pairing, the common gait in prior work [1], [2], with the same framework on the same nine bars. On hardware, this policy completed only the first cycle (2 of 16 transfers), so its full-length data come from 24 simulated episodes. Lifting the trailing hand from its bar onto the one held by the leading hand requires an arm stiffness $K _ { p }$ of 25 N·m/rad (10 for bar-skipping), which also raises the torque rate.
+
+The results show that all 20 trials completed seven consecutive transfers. Of the 140 transfers, 129 captured the bar at the first attempt; the other 11 were detected and re-grasped, and the traversal continued, as detailed in Sec. V-D. Fig. 4a shows one trial without a miss. Only the shoulder pitch and roll torques are plotted, since the shoulders are the most heavily loaded joints. In four such trials, the pelvis advanced 2.4–2.6 m in 13.3–13.8 s, that is, about one transfer and one bar spacing every 1.9 s. The shoulder torque peaked at 0.85– 0.92 of its ±25 N·m limit, and every other joint stayed within 0.75 of its own. Bar-pairing advances only half a bar spacing per transfer and needs 16 transfers for 2.8 m, against 7 for 2.45 m, so each meter takes 7.4 s instead of 5.4–5.6 s. As shown in Fig. 4b, its shoulder torques reach the limit in almost every transfer. Over the 24 episodes, the shoulder pitch and roll torques spend 8–12% of the time above 0.9 of the limit, against at most 0.25% for bar-skipping; the time integral of arm torque per meter is 1.75 times that of barskipping, and the torque rates of the joint groups are 2.1–3.3 times as high. Bar-pairing on hardware shows the same trend: the shoulder torque peaked at 1.16 times the limit in the first cycle, and the ±60–90<sup>◦</sup> pelvis yaw of each cycle did not return to neutral in the second, after which the roll diverged.
+
+![](images/26a473ad8df5e28f567184a7ee88ddf9a6bda510d926e556a8fc1ba8d259ecdc.jpg)
+
+![](images/86885c0c709379c868823f08af5701df4f0cf72faa8f4bcbaaaedd1e2c35e120.jpg)
+
+Fig. 4. Seven consecutive transfers (T1–T7) in one hardware trial without a miss. Vertical lines mark the contacts (onboard grasp probability first above 0.5); the video frames show the start and each contact. (a) Shoulder pitch and roll torques estimated onboard; dashed horizontal lines are the ±25 N·m limits. (b) Shoulder torques of the bar-pairing policy over one complete simulated episode of 16 transfers; samples at the limit are black; 15–18 s omitted.  
+![](images/482f7e71e50dc6991cbae238e81b6ac698aa42cdfb114215f78b5b73255d73a2.jpg)  
+Fig. 5. Guidance comparison on a single transfer in simulation. Left: success rate during training, mean of 5 seeds (a stopped seed keeps its last value; curves smoothed; dashed line: 95%). Right: success rate under a 0.2 s torso push after training, mean of the converged seeds.
+
+The robot thus bar-skips continuously and stably on hard ware within the capability of its arms. Bar-skipping covers twice the distance per transfer of bar-pairing, yet the shoulder torques do not stay near their limits and vary more smoothly. We attribute this to the uninterrupted swing, which keeps exchanging kinetic and potential energy, whereas bar-pairing interrupts it at every transfer and needs more active effort.
+
+## B. Guidance Comparison
+
+To evaluate the role of the dense demonstration, we learn a single transfer in simulation, keep the task rewards fixed, and vary only how the reference is used: the full clip (dense demonstration, ours), 5 spline keyframes (sparse keyframes, used in [2]), hook waypoints (used in [3]), or no reference (used in [1]), all tuned within our framework. Each group has 5 seeds, and a seed has converged once its success rate over 128 deterministic episodes reaches 95% in two consecutive evaluations, held every 125 iterations. We then test robustness by pushing the torso of the converged policies for 0.2 s with 150 or 200 N. This and the next subsection use the single-transfer training configuration, which differs in part from Table II (e.g., approach weight 10, no impact or torque regularizers).
+
+The results show that most seeds of every group learn the transfer (4 of 5 with sparse keyframes or no guidance, 3 of 5 with hook waypoints), but only the dense demonstration brings all 5 seeds to converge, and, as shown in Fig. 5, its success rate rises earliest. Its seeds typically converge after 1375 iterations, 24–31% fewer than the 1813–2000 of the converged baseline seeds. Without a push, every group nearly always succeeds; under 150 and 200 N, the dense demonstration still succeeds in 85% and 61%, the baselines in 39–57% and 18–37%.
+
+The phase-wise task rewards alone thus let most seeds learn the transfer, and the dense demonstration makes learning faster and more reliable and the policy more robust. The full clip supplies the coordination of waist, legs, and arms throughout the transfer, as analyzed in Sec. IV-A, so the policy acquires a whole-body swing rather than an arm motion.
+
+## C. Reward Ablation and Phase-Selective Imitation
+
+Our method rests on two designs: phase-wise task rewards, which locate the stalls of sparse rewards in release, reach, and capture and remove them one by one, as described in Sec. IV-B, and phase-selective imitation, which relaxes tracking only after release, as described in Sec. IV-A. To verify them, we ablate the full method with dense demonstration in the setting of Sec. V-B, with 5 seeds per group and a cap of 2500 iterations. The reward ablation removes one of the six phase-wise rewards of Table II at a time, while the release and capture deadlines stay in place, so that the groups differ only in their rewards. The imitation ablation tracks the reference throughout, keeping the phase weight $\rho _ { t }$ of Eq. (2) at 1. For unconverged seeds, the way their last evaluation episodes end shows the phase in which learning stalls.
+
+![](images/cb68b219d380f9116ea9058a1d0608e6cc5e7a6d807205635d802760affd00fa.jpg)  
+Fig. 6. Ablations on a single transfer in simulation, mean of 5 seeds, processed as in Fig. 5. Yellow, green, and red curves each remove one release, reach, or capture reward of Table II; the gray curve tracks the reference throughout $( \rho _ { t } \equiv 1 )$ instead of relaxing it after release.
+
+As shown in Fig. 6, all 5 seeds of the full method converge, whereas removing any phase-wise reward except reachability leaves some seeds unconverged after 2500 iterations. In the release phase, only 3 seeds converge without the release reward; the 1.3 s deadline still forces the release, but the remaining seeds do not learn the reach and capture that follow. The reach phase is affected most. Without the approach reward no seed converges: every evaluation episode releases on time, and none captures the target bar. Without the clearance reward only 2 seeds converge, no earlier than the slowest seed of the full method, and the others again release but never capture. Without the reachability reward all 5 seeds still converge. In the capture phase, 2 seeds converge without the grasp reward and 3 without the success reward; in the latter group, the other 2 also learn the transfer at times, but their success rate fluctuates.
+
+Each phase-wise reward except reachability thus resolves a stall of its phase. The approach reward makes the reach explorable and is a prerequisite for learning the transfer. The release, clearance, grasp, and success rewards speed up the steps after release; without any of the first three, the unconverged seeds stop between release and capture. The reachability reward overlaps with the approach reward and the demonstration, which already bring the shoulder within range, so removing it alone changes little.
+
+In the ablation of phase-selective imitation, shown as the gray curve in Fig. 6, the full method converges within 875–1875 iterations, typically after 1375, whereas tracking throughout typically takes 2250, 64% more, and leaves one seed unconverged. Unlike those of the reward ablation, this seed does not fail at capture: 126 of its 128 evaluation episodes end by touching something other than the target bar, so tracking throughout drives the policy toward motions that conflict with the task. Tracking throughout is even slower than no reference at all in Sec. V-B, whereas relaxing it after release lets all 5 seeds converge.
+
+![](images/c983e011e9bdea8e09de030eff2d691c24a8e4c041df30d372d561f1710636d1.jpg)  
+Fig. 7. A miss on hardware and its recovery: video frames at 0, +0.8, and +2.8 s and onboard detector probabilities. The moving hook strikes the target bar without hanging on (dashed ring). Shading marks the recovery, which ends 2.9 s after detection; brief spikes at the switches come from detector resets.
+
+More imitation is therefore not always better, and tracking should not be enforced after release. The bent-arm pull in this phase exceeds the arms of G1, as analyzed in Sec. IV-A, and enforcing it conflicts with the reach and capture rewards. Once tracking is relaxed, the demonstration still guides the twist and swing rhythm through the reference pose, and the policy finds a feasible straight-arm swing faster and more reliably.
+
+## D. Grasp-Outcome Detection and Recovery
+
+To test whether misses are detected in time and recovered from, we inject failures into the complete onboard stack in simulation and examine the natural misses of the 20 hardware trials. In simulation, 200 episodes without injection measure false alarms. We then inject one failure into each of 364 episodes and evaluate the 312 in which it caused a miss; the failures are a 100–170 N push on the pelvis (±40 N in the training of the forward policy), a shift of the target bar, or a forced detachment of a hook. An episode is complete when support is never lost, no recovery times out, and both hooks finally hang stably on bars 8 and 9. Misses include the injected ones and those they provoke.
+
+The results show that without injection, 197 of 200 episodes completed all seven transfers, and both false alarms of the detector were resolved by re-grasping. With injection, the detector caught 483 of 494 misses (97.8%), usually within 0.13 s, and 418 of them (86.5%) were re-grasped. As a result, 217 of the 312 episodes (70%) completed all seven transfers despite the forced failure.
+
+On hardware, the detector caught all 11 misses and raised no false alarm in the 129 first-attempt captures; 9 of the 11 followed contact between the moving hand and the side rail. Three captures were not yet confirmed at the end of the period; the robot waited on its support hand, and each was confirmed within 0.4 s. When a miss was declared, the moving hook was 2–13 cm below the support hook; the arm swung down to regain energy and reached again, and all 11 re-grasps succeeded in 2.8–7.6 s, typically about 4.7 s.
+
+In the re-grasp of Fig. 7, the hook strikes the target bar at 0 s and bounces off. Without the load transfer of a hanging hook, the miss probability $p _ { f }$ crosses the threshold, and the miss is declared 0.1 s later. The re-grasp student takes over, the detector is reset, and both probabilities stay low while the arm swings down (+0.8 s). At about 2 s the hook reaches the bar again; the impact lifts $p _ { f }$ to about 0.5, below the threshold, and once the hook takes load, the grasp probability $p _ { g }$ climbs toward 1. The forward policy resumes at +3.0 s.
+
+A miss thus becomes recoverable: waiting while a grasp is unconfirmed keeps the support hand from releasing too early, and a false alarm costs one re-grasp but rarely ends the traversal. All 9 hardware trials with a miss were completed.
+
+## VI. CONCLUSION
+
+Our framework for continuous bar-skipping brachiation of humanoids rests on three ideas. First, a human demonstration that partly exceeds the robot’s capability can still guide learning: dynamic and kinematic analyses separate the bentarm pull, which the arms cannot carry, from the torso twist and swing rhythm, which do not depend on arm strength, so that relaxing the former lets RL find a feasible straightarm swing. Second, phase-wise task rewards locate the stalls of sparse rewards in release, reach, and capture and remove them one by one. Third, decoupling grasp-outcome detection from the motion policies makes a miss recoverable: the robot waits while contact is uncertain and re-grasps after a miss, from proprioception alone. A 29-DoF G1 thus bar-skips like Tarzan and recovers from every miss on hardware. We expect these three ideas to carry over to other contact-rich skills in which a robot is weaker than its demonstrator.
+
+Limitations and outlook. The policy is driven by a fixed transfer clock and suits one bar spacing of 0.35 m; perceiving the bars will let it adapt to varying spacings and heights. The straight-arm swing loads the shoulders, whose torque peaks at 0.85–0.92 of the limit; load-aware planning or stronger shoulder actuation can extend continuous operation.
+
+## REFERENCES
+
+[1] E. Ongan, C. Zhang, B. Sun, A. Cramariuc, C. Cadena, and M. Hutter, “Learning agile perceptive traversal of sparse 3D structures for humanoids,” arXiv:2608.29769, 2026.
+
+[2] Y. Xiong et al., “SwingBot: Learning whole-body brachiation for humanoid robots,” in Proc. Conf. Robot Learn., 2026.
+
+[3] A. Iwata, K. Kawaharazuka, K. Yoneda, T. Hattori, and K. Okada, “Robust brachiation on a life-sized dual-arm robot using waypointguided reinforcement learning,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst., 2026.
+
+[4] F. Saito, T. Fukuda, and F. Arai, “Swing and locomotion control for a two-link brachiation robot,” IEEE Control Syst. Mag., vol. 14, no. 1, pp. 5–12, Feb. 1994.
+
+[5] J. Nakanishi, T. Fukuda, and D. E. Koditschek, “A brachiating robot controller,” IEEE Trans. Robot. Autom., vol. 16, no. 2, pp. 109–123, Apr. 2000.
+
+[6] M. Javadi et al., “AcroMonk: A minimalist underactuated brachiating robot,” IEEE Robot. Autom. Lett., vol. 8, no. 6, pp. 3637–3644, Jun. 2023.
+
+[7] S. S. Grama, M. Javadi, S. Kumar, H. Zamani Boroujeni, and F. Kirchner, “RicMonk: A three-link brachiation robot with passive grippers for energy-efficient brachiation,” in Proc. IEEE Int. Conf. Robot. Autom., 2024, pp. 8920–8926.
+
+[8] X. B. Peng, P. Abbeel, S. Levine, and M. van de Panne, “DeepMimic: Example-guided deep reinforcement learning of physics-based character skills,” ACM Trans. Graph., vol. 37, no. 4, Art. no. 143, Aug. 2018.
+
+[9] X. B. Peng, Z. Ma, P. Abbeel, S. Levine, and A. Kanazawa, “AMP: Adversarial motion priors for stylized physics-based character control,” ACM Trans. Graph., vol. 40, no. 4, Art. no. 144, Aug. 2021.
+
+[10] Q. Liao et al., “BeyondMimic: From motion tracking to versatile humanoid control via guided diffusion,” arXiv:2508.08241, 2025.
+
+[11] T. He et al., “OmniH2O: Universal and dexterous human-to-humanoid whole-body teleoperation and learning,” in Proc. Conf. Robot Learn., PMLR vol. 270, 2024, pp. 1516–1540.
+
+[12] X. Cheng, Y. Ji, J. Chen, R. Yang, G. Yang, and X. Wang, “Expressive whole-body control for humanoid robots,” in Proc. Robot.: Sci. Syst., 2024.
+
+[13] M. Ji et al., “ExBody2: Advanced expressive humanoid whole-body control,” arXiv:2412.13196, 2024.
+
+[14] K. Sasabuchi, N. Wake, and K. Ikeuchi, “Task-oriented motion mapping on robots of various configuration using body role division,” IEEE Robot. Autom. Lett., vol. 6, no. 2, pp. 413–420, Apr. 2021.
+
+[15] W. Zhao, Y. Zhao, J. Pajarinen, and M. Muehlebach, “Bi-level motion imitation for humanoid robots,” in Proc. Conf. Robot Learn., PMLR vol. 270, 2024, pp. 963–981.
+
+[16] T. Johannink et al., “Residual reinforcement learning for robot control,” in Proc. IEEE Int. Conf. Robot. Autom., 2019, pp. 6023–6029.
+
+[17] S. Kalyanakrishnan and A. Goswami, “Learning to predict humanoid fall,” Int. J. Humanoid Robot., vol. 8, no. 2, pp. 245–273, Jun. 2011.
+
+[18] Z. Meng et al., “SafeFall: Learning protective control for humanoid robots,” arXiv:2511.18509, 2025.
+
+[19] Z. Xu, Y. Li, K.-Y. Lin, and S. X. Yu, “Unified humanoid fall-safety policy from a few demonstrations,” in Proc. IEEE Int. Conf. Robot. Autom., 2026.
+
+[20] W. Wu, M. Huang, R. Liu, J. Nie, S. Guo, and C. Li, “StableMimic: Smooth human-like recovery for humanoid motion tracking—Learning beyond the tracking distribution for structured post-fall behavior,” arXiv:2608.02385, 2026.
+
+[21] E. Todorov, T. Erez, and Y. Tassa, “MuJoCo: A physics engine for model-based control,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst., 2012, pp. 5026–5033.
+
+[22] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal policy optimization algorithms,” arXiv:1707.06347, 2017.
+
+[23] S. Ross, G. Gordon, and D. Bagnell, “A reduction of imitation learning and structured prediction to no-regret online learning,” in Proc. Int Conf. Artif. Intell. Statist., 2011, pp. 627–635.
+
+[24] K. Cho et al., “Learning phrase representations using RNN encoder– decoder for statistical machine translation,” in Proc. Conf. Empirical Methods Natural Lang. Process., 2014, pp. 1724–1734.

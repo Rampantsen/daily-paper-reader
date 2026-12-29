@@ -1,0 +1,414 @@
+# SemMimic: Language as the Reference for Humanoid Control
+
+Zejian Kang<sup>1,2</sup> Kai Zheng<sup>2</sup> Xiangru Huang<sup>2,\*</sup>
+
+<sup>1</sup>Zhejiang University <sup>2</sup>Westlake University <sup>\*</sup>Corresponding author huangxiangru@westlake.edu.cn
+
+![](images/2df4c658bbc803878b215551fc1b2c53ef56c494871f53350f91896281c34f27.jpg)  
+Figure 1. Motion tracking and direct text control. Blue poses show generated references and solid poses show G1 executions at four matched times per row. We offset poses horizontally for visibility. Dashed boxes mark negligible lift-off and falls. With ECHO, tracking reduces the turn from 358<sup>◦</sup> to 267<sup>◦</sup>. SemMimic jumps and lands in the first example and turns 355<sup>◦</sup> in the second.
+
+## Abstract
+
+Natural language lets people direct a humanoid without having to demonstrate how each movement should be performed. Many systems first generate a reference motion from text, yet even an accurate reference can lose a requested detail when the robot tracks it. Since different movements can satisfy the same request, we use the instruction itself as the reference for learning control. We introduce SemMimic, a policy that maps language directly to continuous control codes. During training, we execute candidate codes from a tracking teacher in simulation and use the agreement between each resulting motion and the instruction to select targets for imitation. At inference, a feedback decoder combines the predicted codes with body observations to produce joint targets without generating or tracking a reference motion. We evaluate nine systems on the motions they execute with a simulated G1 humanoid on the combined official BONES-SEED test set. SemMimic achieves the highest retrieval accuracy at all three ranks and the lowest mean matching distance, with top-one accuracy reaching 72.02% compared with 65.96% for ECHO.
+
+## 1 Introduction
+
+Natural language lets people direct a humanoid without demonstrating a movement or programming a controller. A coach can ask a robot to jump in place or turn in a circle while swinging an imaginary lasso. These instructions specify what the movement should accomplish while leaving the robot free to choose how deeply to crouch, when to push off, and how to regain its balance.
+
+A common approach translates the instruction into a motion that a controller can follow. TextOp [1] and ECHO [2] generate reference trajectories from text. To help the robot reproduce these motions, RLPF [3] uses physical feedback to improve generation, while TEXEDO [4] ranks candidate motions for tracking. In each case, the reference trajectory determines what the controller tries to reproduce.
+
+A robot can follow much of a reference motion and still miss the requested action. In Figure 1, G1 bends its knees and swings its arms as it tracks MotionGPT3’s jump, yet its feet barely leave the ground. When tracking ECHO’s full turn, G1 finishes about a quarter turn short. A pose tracking objective gives no special priority to the details that matter most for a particular request.
+
+To examine this gap across BONES-SEED [5], we use the same frozen scorer to retrieve the instruction from each generated reference and its execution. Tracking lowers topone retrieval for five of the six generators. ECHO shows the largest drop, from 87.23% to 65.96%.
+
+Our insight is that the instruction itself can serve as the referencefor learning control. Two jumps can differ in timing and arm swing yet both achieve lift-off. We can therefore select training targets by how well the robot’s executed movements match the request.
+
+We introduce SemMimic, a policy for direct language control of humanoids (Figure 2). At inference, a text policy reads the full instruction once and predicts a sequence of continuous control codes. At every control step, a feedback decoder combines the current code with recent body observations to produce joint targets. The robot responds to its own state throughout the motion without generating a reference trajectory or running a motion tracker.
+
+During training, we use the instruction to decide which executions to imitate. A tracking teacher encodes demonstrations of the same request into candidate control sequences. We execute each sequence from the same initial stance and score the resulting motion against the instruction [6, 7]. This score helps select the target codes for both initial distillation and subsequent refinement. Once the student learns to predict these codes from language, the teacher’s motion encoder and the scorer are no longer needed for control.
+
+On the combined official BONES-SEED test set, we compare the simulated G1 motions produced by SemMimic, six systems that track generated motions and two other direct control policies. SemMimic achieves the highest R@1, R@2 and R@3 and the lowest mean matching distance (Table 1). Its R@1 reaches 72.02%, compared with 65.96% for ECHO, the strongest baseline on this metric. Across three paired training seeds, including text agreement in both rounds of target selection raises mean R@1 from 68.02% to 70.97%. Contributions.
+
+1. We develop a policy that maps language directly to continuous control codes. A feedback decoder turns these codes and proprioception into joint targets without a reference motion at inference.
+
+2. We use the instruction to supervise imitation by selecting teacher codes according to the motions they produce on the robot. Paired ablations isolate the contribution of this signal at two stages of training.
+
+3. We quantify how tracking changes instruction fidelity by scoring reference motions and their executions under identical retrieval conditions. We then compare all nine systems on executed motion.
+
+## 2 Related Work
+
+From language to a motion reference. An instruction such as jogforward and stop specifies a sequence of events but leaves the stride length, foot placement and braking pattern open. Text-to-motion models resolve these choices by generating one possible performance. MDM denoises a sequence of poses [8], MoMask fills in masked motion tokens [9], and MotionGPT3 models language alongside continuous motion features [10]. A robot can use the generated sequence as a tracking target. ECHO sends motion references from a cloud generator to an onboard tracker [2]. TextOp gen erates shorter segments online so that a user can revise the instruction during execution [1]. In either case, the tracker receives a much more specific request than the user gave. It must reproduce the generator’s chosen steps, even when a different stride would make stopping easier.
+
+Where physical feedback enters generation. Several methods let the behavior of a controller influence the motion it is asked to track. PhysDiff projects intermediate denoised motions through simulated imitation [11]. CLoSD feeds the outcome of tracking back to a diffusion planner so that the next segment starts from the character’s actual motion [12]. RLPF uses tracking feedback to fine-tune the generator while checking text alignment [3]. TEXEDO addresses the choice among plausible motions at inference. It filters candidates with a learned feasibility model and ranks feasible motions by text agreement [4]. SemMimic also faces a choice among plausible performances. We make that choice during training by executing teacher codes, scoring the resulting motions against the instruction and using the selected codes as targets. The deployed policy generates codes directly, without sampling candidate motions.
+
+Language as a control input. Motion imitation provides a way to acquire physical skills from examples [13]. Reusable skill embeddings let another policy invoke these skills through a continuous interface [14]. We use a tracking teacher trained through a differentiable world model [15] and retain its feedback decoder. This leaves an important supervision question. When several demonstrations share a caption, which control sequence should a language policy imitate?
+
+Direct controllers differ in how they connect language to action. SENTINEL uses flow matching to predict action chunks from language and proprioception [16]. SCRIPT couples text, action and state tokens through joint attention and uses reinforcement learning after imitation [17]. ADAPT learns a text-conditioned diffusion action prior and a residual policy for online corrections [18]. Concurrent work, DI-RECT, combines motion denoising with a proprioceptive action head and learns through a differentiable world model [19]. In SemMimic the instruction serves two roles. It determines which teacher executions provide supervision and predicts a continuous code sequence at inference. Only the feedback decoder needs fresh body observations at every control tick.
+
+What survives execution? Retrieval measures whether a motion distinguishes its caption from alternatives in a shared embedding space [6, 7]. Results depend on the range of motions and instructions in the evaluation set [20, 21]. Paraphrase tests ask whether the action persists when the wording changes [22], while STRIDE tests whether evaluators detect changes in temporal order, reflection and action identity [23]. MotionCritic learns human preferences for motion quality [24], and VeMo evaluates rendered motion with video language models [25]. We ask a complementary question. With the instruction, scorer and competing captions held fixed, how often does a correct match disappear after tracking? For actions such as jumping and stopping, we also measure the physical event itself through foot clearance or terminal speed.
+
+![](images/480f1c26f06f815ef00c92cce6421b425015ffa60be3c8d70211ee9680cdeae2.jpg)  
+Figure 2. SemMimic uses the instruction as the reference. (a) The text gate blends the steady and active branches to produce a sequence of continuous control codes. The feedback decoder combines each code with recent body observations to produce joint targets. (b) During training, the decoder executes three teacher sequences for the same instruction. Candidate B scores highest under $Q ,$ so its codes supervise the active branch. Curves show horizontal pelvis speed. Snowflakes mark frozen modules and flames mark modules trained in at least one stage of student learning.
+
+## 3 Method
+
+SemMimic uses the instruction c twice. During training it tells us which teacher execution to imitate. At inference it specifies the control sequence itself. The policy and feedback decoder in Figure 2a operate on different time scales.
+
+$$
+\begin{array}{c} Z = \pi_ {\theta} (c) = (z _ {0}, \ldots , z _ {T - 1}), \\ a _ {t} = D (z _ {t}, \mathcal {O} _ {t}). \end{array}\tag{1}
+$$
+
+The text policy $\pi _ { \theta }$ maps each instruction to a sequence of T continuous codes. At every control tick, the frozen decoder D combines the current code $z _ { t }$ with the recent observation history ${ \mathcal { O } } _ { t }$ to produce a joint target $a _ { t }$ . The history includes joint positions and velocities, base angular velocity, projected gravity and previous actions. The code sequence stays fixed while the decoder responds to changes in the robot’s state. Section 4.1 gives the implementation settings.
+
+## 3.1 Selecting Demonstrations by Execution
+
+A recording can show a clear turn even when its execution falls short of the requested angle. To choose a target for imitation, we need to see what the decoder does with each candidate. We train a tracking teacher on motion recordings through a differentiable world model [15] and freeze its motion encoder E and feedback decoder D. For candidate recording m<sub>i</sub> we obtain
+
+$$
+Z _ {i} = E (m _ {i}), \qquad x _ {i} = \mathcal {R} _ {D} (Z _ {i}, s _ {0}).\tag{2}
+$$
+
+Here $\mathcal { R } _ { D }$ executes a fixed prefix of each sequence in MuJoCo [26] from a common standing state s<sub>0</sub>. The observations in Equation 1 come from the simulated robot throughout the rollout. We use $x _ { i }$ to judge the result and retain $Z _ { i }$ as a possible training target (Figure 2b).
+
+Scoring a motion against language. Let $\begin{array} { r l } { s ( x , c ) } & { { } = } \end{array}$ $\langle f _ { m } ( x ) , f _ { c } ( c ) \rangle$ denote the inner product of frozen motion and text embeddings. Let $\mathcal { N } _ { K } ( \boldsymbol { x } , \boldsymbol { c } )$ contain the K highestscoring training captions other than c. We score both the match to c and its separation from these alternatives.
+
+$$
+\begin{array}{c} \bar {s} _ {K} = \frac {1}{K} \sum_ {c ^ {\prime} \in \mathcal {N} _ {K} (x, c)} s (x, c ^ {\prime}), \\ S (x, c) = (1 - \alpha) s (x, c) \\ + \alpha \big (s (x, c) - \bar {s} _ {K} \big). \end{array}\tag{3}
+$$
+
+The weight α controls the contribution of the retrieval margin. For instance, a forward jog can match several running instructions. The second term gives it less credit if those alternatives score as highly as the requested jog with a stop.
+
+Shortlisting and execution. We use the recordings to narrow the search before running the simulator. The vector $\mathbf { d } _ { i }$ measures how far a recording departs from typical performances of the same instruction. Its path and posture entries average absolute deviations from the corresponding feature medians. Its cost entry averages positive deviations only. With nonnegative weights w, we compute
+
+$$
+P _ {i} = S (m _ {i}, c) - \mathbf {w} ^ {\top} \mathbf {d} _ {i}.\tag{4}
+$$
+
+We keep the highest-scoring recording and seek distinct alternatives that favor text agreement or movement amplitude. This shortlist (c) gives the decoder a chance to execute different interpretations of the same instruction.
+
+We then rank the executions. The score combines agreement after execution, the recording score and a physical penalty,
+
+$$
+\begin{array}{l} Q _ {i} = S (x _ {i}, c) + \lambda_ {P} P _ {i} - C _ {\mathrm{phys}} (x _ {i}), \\ i ^ {\star} = \arg \max _ {i \in \mathcal {I} (c)} Q _ {i}. \end{array}\tag{5}
+$$
+
+The penalty grows linearly with excess root tilt and joint roughness above their respective thresholds. Only $S ( x _ { i } , c )$ measures how well the robot’s actual movement matches the instruction. In Section 4.3 we remove this term while keeping $P _ { i }$ and the physical penalties fixed.
+
+Refinement. The initial target is the code sequence $Z _ { i ^ { \star } }$ A short event such as braking can have little influence on a score computed over the entire motion. We therefore revisit the same executions with a task term B,
+
+$$
+\begin{array}{r} Q _ {i} ^ {\mathrm{refine}} = S (x _ {i}, c) + \lambda_ {P} ^ {\prime} P _ {i} \\ - C _ {\mathrm{phys}} ^ {\prime} (x _ {i}) + B (x _ {i}, c). \end{array}\tag{6}
+$$
+
+Here $C _ { \mathrm { p h y s } } ^ { \prime }$ penalizes excess tilt and peak horizontal speed. Caption rules activate terms in B for stopping, signed turns, drift while standing and progress along a requested direction. For example, a stop cue following a movement verb makes high terminal speed costly. For simple stops we override the ranking with a representative training example.
+
+Both stages favor a typical pickup depth for bending tasks and extend a running cycle for instructions to keep moving. During refinement we also test modified jump codes by replaying them in simulation. These rules affect training targets only.
+
+## 3.2 Predicting Continuous Control Codes
+
+The active branch predicts a whole sequence in parallel. Let $H = \left( h _ { 1 } , \ldots , h _ { L } \right)$ denote the valid token states from a frozen language encoder. We preserve their original scale. The final token supplies a pooled vector $p = f _ { p } ( h _ { L } )$ that conditions a set of learned queries. Each attention head $j$ reads the entire instruction,
+
+$$
+\begin{array}{r l} & U _ {j} = \mathrm{softmax} \bigg (\frac {Q _ {j} (p) K _ {j} (H) ^ {\top}}{\sqrt {d _ {h}}} \bigg) V _ {j} (H), \\ & b = f _ {\mathrm{mix}} ([ p, \mathrm{vec} (U _ {1}, \ldots , U _ {J}) ]), \\ & u = b + \lambda_ {u} f _ {\mathrm{skip}} (b). \end{array}\tag{7}
+$$
+
+Here $Q _ { j } , K _ { j }$ and $V _ { j }$ project queries, keys and values for a head of width $d _ { h }$ . Pooling supplies a sentence context, while the J heads can emphasize different words. The residual branch weighted by $\lambda _ { u }$ refines the shared state u.
+
+From a text state to a sequence. An affine map expands u into N block states. Each block predicts $\Delta _ { t }$ consecutive codes. A second network reads neighboring states to coordinate the predictions across boundaries,
+
+$$
+\begin{array}{c} (b _ {0}, \ldots , b _ {N - 1}) = \mathrm{reshape} (W _ {\mathrm{seq}} u + \xi), \\ \widehat {Z} ^ {(k)} = F (b _ {k}) + \lambda_ {G} G ([ b _ {k - 1}, b _ {k}, b _ {k + 1} ]). \end{array}\tag{8}
+$$
+
+We repeat the boundary state at either end. The weight $\lambda _ { G }$ controls how much the neighbors influence the result. Concatenating the blocks produces $T = N \Delta _ { t }$ <sub>t</sub> codes, one for each tick. The robot can therefore change its command within a block.
+
+Distillation. Let $Z ^ { \star }$ denote the training target after the selection and task rules above. For $e _ { t } = \widehat { z } _ { t } - z _ { t } ^ { \star }$ , write $M ( v ) = \| v \| _ { 2 } ^ { 2 } / \dim ( v )$ . We supervise each code and its change across a block of $\Delta _ { t }$ ticks,
+
+$$
+\begin{array}{l} \mathcal {L} _ {\mathrm{code}} = \frac {1}{T} \sum_ {t = 0} ^ {T - 1} w _ {t} M (e _ {t}) \\ \qquad + \frac {\lambda}{T - \Delta_ {t}} \sum_ {t = \Delta_ {t}} ^ {T - 1} w _ {t} M (e _ {t} - e _ {t - \Delta_ {t}}). \end{array}\tag{9}
+$$
+
+The second term penalizes an overly smooth prediction when the target changes sharply. We reduce the weight beyond the target duration ℓ and again beyond the execution horizon $T _ { \mathrm { e x e c } }$ . With a discount κ for each condition, we set
+
+$$
+\begin{array}{l} \tilde {w} _ {t} = \kappa^ {\mathbf {1} _ {t \geq \ell} + \mathbf {1} _ {t \geq T _ {\mathrm{exec}}}}, \\ w _ {t} = \tilde {w} _ {t} \Big / \left(\frac {1}{T} \sum_ {s = 0} ^ {T - 1} \tilde {w} _ {s}\right). \end{array}\tag{10}
+$$
+
+A paraphrase $c ^ { \prime }$ shares its original caption’s control target. On updates with an alignment term, we minimize
+
+$$
+\begin{array}{c} \mathcal {L} _ {\text {active}} = \mathbb {E} [ \mathcal {L} _ {\text {code}} ] + \eta   \mathbb {E} _ {(c ^ {\prime}, c)} [ \mathcal {L} _ {\text {pair}} ], \\ \mathcal {L} _ {\text {pair}} = 1 - \cos \bigl (u (c ^ {\prime}), \mathrm{sg} (u (c)) \bigr), \end{array}\tag{11}
+$$
+
+where sg stops gradients through the original caption. This term aligns hidden states while leaving the input token vectors unnormalized.
+
+## 3.3 Correcting for Wording
+
+A paraphrase can change both the direction and the magnitude of the state that drives Equation 8. We estimate this state a second way and use disagreement between the two estimates to decide when to intervene. Let $\mu$ be the mean active state over the original training captions. The two centered estimates are
+
+$$
+d = u - \mu , \qquad v = L _ {\phi} \left(h _ {L}, \frac {1}{L} \sum_ {l = 1} ^ {L} h _ {l}\right).\tag{12}
+$$
+
+The projection $L _ { \phi }$ learns to predict the original caption’s centered state from either wording. Let $\delta = 1 - \cos ( d , v )$ . We set a threshold τ to the maximum $\delta$ on the original training captions plus a small safety margin. The correction weight grows over a transition interval of width $\Delta _ { g }$
+
+$$
+g = \mathrm{clip} \left(\frac {\delta - \tau}{\Delta_ {g}}, 0, 1\right).\tag{13}
+$$
+
+When the estimates agree within this margin, the wording correction leaves the base policy unchanged.
+
+Learning to recover the intended state. The base denoiser $R _ { 0 }$ learns to recover the original caption state $d ^ { \star }$ from noisy active states. A second denoiser $R _ { 1 }$ also sees mixtures with related instructions. We initialize $y _ { 0 } = ( 1 - \nu ) d + \nu v$ and corrupt it with the state $d _ { n }$ of a sampled neighbor and Gaussian noise ϵ,
+
+$$
+\begin{array}{c} \tilde {y} = (1 - \alpha_ {n}) y _ {0} + \alpha_ {n} d _ {n} + \epsilon , \\ \mathcal {L} _ {\text {recover}} = \frac {M (R _ {1} (\tilde {y}) - d ^ {\star})}{\max (M (d ^ {\star}) , \epsilon_ {M})} \\ \qquad + \lambda_ {R} \big (1 - \cos (R _ {1} (\tilde {y}), d ^ {\star}) \big). \end{array}\tag{14}
+$$
+
+The mixing weight ν controls the contribution of the second estimate. We sample a neighbor among nearby training captions by cosine similarity of their centered final-token features. The random fraction $\alpha _ { n }$ determines how far we move toward that neighbor. The loss combines relative reconstruction error with a direction penalty weighted by $\lambda _ { R }$ . The floor $\epsilon _ { M }$ bounds the effect of small target norms. Neighbor sampling is confined to training.
+
+Applying the correction. At inference we use the uncorrupted $y _ { 0 }$ . We combine the two denoisers with weight $\zeta$ and retain a fraction $1 - \omega$ of the starting estimate at each iteration,
+
+$$
+\begin{array}{c} {p _ {k} = (1 - \zeta) R _ {0} (y _ {k}) + \zeta R _ {1} (y _ {k}),} \\ {y _ {k + 1} = (1 - \omega) y _ {0} + \omega p _ {k}.} \end{array}\tag{15}
+$$
+
+After I iterations, the resulting state $y _ { I }$ can have the correct direction but too small a norm to elicit a large movement. We use a bounded gain to compensate for a shortfall relative to a scale r estimated on training captions,
+
+$$
+\begin{array}{c} A (x; r, m) = \mathrm{clip} \bigg (\frac {r}{\| x \| _ {2} + \epsilon_ {A}}, 1, m \bigg), \\ \gamma = A (y _ {I}; r _ {c}, m _ {c}), \\ u _ {\mathrm{test}} = \mu + (1 - g) d _ {\mathrm{base}} + g \gamma y _ {I}. \end{array}\tag{16}
+$$
+
+The cap m limits amplification, and $\epsilon _ { A }$ prevents division by zero. The base path uses its own target scale $r _ { b }$ and cap $m _ { b } .$ It draws on $R _ { 0 }$ when the centered state has low magnitude,
+
+$$
+\begin{array}{c} \beta = \mathrm{clip} \bigg (\lambda_ {b} \left(\frac {r _ {b}}{\| d \| _ {2} + \epsilon_ {b}} - 1\right), 0, \beta_ {\max} \bigg), \\ d _ {0} = (1 - \beta) d + \beta R _ {0} (d), \\ d _ {\mathrm{base}} = A (d _ {0}; r _ {b}, m _ {b})   d _ {0}. \end{array}\tag{17}
+$$
+
+Here $\lambda _ { b }$ sets the slope of the response, $\beta _ { \mathrm { m a x } }$ limits the contribution of the denoiser and $\epsilon _ { b }$ stabilizes the ratio. We use $u _ { \mathrm { t e s t } }$ in Equation 8 and clip the active codes to the decoder’s input range. Setting $g = 0$ keeps the base path intact in the wording ablation. The gain acts on hidden features before code prediction.
+
+## 3.4 Combining Movement and Posture
+
+A single selected demonstration preserves a particular execution, but its incidental movements can be distracting for a request to stand still. We therefore train a second, steady branch on all fitting recordings. It uses a sinusoidal time encoding for each block, attends to the text, and applies residual blocks modulated by the final token’s context. A linear output followed by tanh produces a code for every tick. We downweight errors after each recording ends and reduce the influence of frequent captions during training.
+
+A posture gate reads $h _ { L }$ . Caption rules assign separate labels for quiet standing, standing that may include hand activity, and jumping. We train the three outputs by binary cross-entropy. With $[ x ] _ { + } = \operatorname* { m a x } ( x , 0 )$ and the sigmoid $\sigma ,$ we rescale the quiet and stationary logits $l _ { q } , l _ { s }$ as $q =$ $[ 2 \sigma ( l _ { q } ) - 1 ] .$ <sub>+</sub> and $s = [ 2 \sigma ( l _ { s } ) - 1 ] _ { + }$ . The deployed policy combines the active and steady sequences $Z ^ { \ l A } , Z ^ { \bar { \cal S } }$ as
+
+$$
+\begin{array}{l} \pi_ {s} = q + \lambda_ {s} [ s - q ] _ {+}, \\ Y = (1 - \pi_ {s}) Z ^ {A} + \pi_ {s} Z ^ {S}, \\ Z = (1 - \lambda_ {a} s) Y + \lambda_ {a} s \mathcal {A} _ {W} (Y). \end{array}\tag{18}
+$$
+
+The weight $\lambda _ { s }$ controls the shift toward the steady branch. The weight $\lambda _ { a }$ controls smoothing by a centered moving average over valid ticks in a window of width W. The jump output is an auxiliary training signal in this configuration. When $q = s = 0$ , the decoder receives the active codes unchanged. The text gate operates once per instruction, while the decoder in Equation 1 closes the feedback loop at every tick.
+
+Training order. We train the active branch on selected executions and refine its targets before combining it with the independently trained steady branch. We freeze both branches to fit the posture gate and base denoiser. We then train the second language projection and the correction denoiser in sequence. At inference we discard the teacher encoder, demonstrations and scoring model. The robot needs only the instruction and its own observations.
+
+## 4 Experiments
+
+## 4.1 Experimental Setup
+
+Data. We follow the official BONES-SEED split [5, 27]. Of 128,351 training entries, 36 lack local G1 recordings. We use 124,064 for fitting and reserve 4,251 for development.
+
+<table><tr><td>Method</td><td>R@1↑</td><td>R@2↑</td><td>R@3↑</td><td>MMD↓</td><td>FID↓</td></tr><tr><td>TextOp (CoRL) [1]</td><td>9.70</td><td>17.13</td><td>23.25</td><td>1.1830</td><td>0.9106</td></tr><tr><td>TEXEDO-N8 (arXiv) [4]</td><td>18.23</td><td>25.07</td><td>29.45</td><td>1.1231</td><td>0.7376</td></tr><tr><td>ADAPT-G1 $^{\dagger}$  (arXiv) [18]</td><td>19.76</td><td>29.17</td><td>36.37</td><td>1.1693</td><td>0.3785</td></tr><tr><td>SCRIPT-G1 $^{\dagger}$  (arXiv) [17]</td><td>21.43</td><td>31.33</td><td>38.59</td><td>1.1897</td><td>0.4726</td></tr><tr><td>MoMask (CVPR) [9]</td><td>22.23</td><td>31.83</td><td>38.57</td><td>1.1353</td><td>0.5119</td></tr><tr><td>MotionGPT3 (ICLR) [10]</td><td>36.11</td><td>48.64</td><td>56.51</td><td>1.1084</td><td>0.2871</td></tr><tr><td>MDM (ICLR) [8]</td><td>42.96</td><td>56.30</td><td>63.97</td><td>1.0793</td><td>0.1966</td></tr><tr><td>ECHO (arXiv) [2]</td><td>65.96</td><td>76.50</td><td>81.60</td><td>1.0058</td><td>0.1556</td></tr><tr><td>SemMimic</td><td>72.02</td><td>81.56</td><td>85.64</td><td>0.9725</td><td>0.1671</td></tr></table>
+
+Table 1. Executed motion on the combined BONES-SEED test set. Retrieval rates are percentages. Six generators share a tracker. <sup>†</sup> marks our G1 adaptations of ADAPT and SCRIPT. SemMimic uses seed 570153. Bold marks the best value in each column.
+
+The training text comprises 5,033 main captions and 10,060 paraphrases. We evaluate 15,018 distinct teacher executions.
+
+We combine Content (7,017 sources for held-out activities) and Repetition (6,888 sources for new performances of familiar activities). The two lists have 276 and 1,468 English instructions, with three strings in common. Each policy executes a sentence once per list, for 1,744 executions. We score all 13,905 source rows, which represent 1,741 distinct sentences. This distinction matters whenever a sentence describes many recordings.
+
+Teacher targets. Table 2 lists the settings for the final policy. We shortlist at most three distinct recordings per caption. After choosing the highest $P _ { i }$ , we seek the best remaining candidates under $S ( m _ { i } , c ) - 0 . 0 3 d _ { \mathrm { c o s t , } i }$ and $P _ { i } +$ 0.035 clip $\mathbf { \Phi } _ { \mathfrak { N } _ { i } , 0 , 1 . 8 ) }$ , where $a _ { i }$ measures movement amplitude. We measure r as the maximum of $2 ( q _ { x } ^ { 2 } + q _ { y } ^ { 2 } )$ for the root quaternion and j as the mean norm of third differences of joint angles at 10 Hz. The stop term in B subtracts 0.08 times the mean horizontal speed over the final six 10 Hz intervals.
+
+Policy training. We use Qwen3-Embedding-4B [28] for the policy. We train the active branch for 7,300 updates with batches of 192, including 76 paraphrases. Over the next 2,800 updates, each batch reserves 74 slots for alternative wordings and 32 for changed targets or specialized jump examples.
+
+The steady branch uses five attention heads and four residual blocks. We train it for ten epochs (4,850 updates). Tick weights decrease from 1 to 0.05 after each recording ends. Each recording receives a weight proportional to min $( n _ { c } , 1 2 8 ) ^ { - 0 . 5 5 }$ , where $n _ { c }$ is its caption frequency.
+
+With both branches frozen, we train the posture gate for 850 updates and $R _ { 0 }$ for 3,600. We then fit $L _ { \phi }$ for 5,200 steps with 120 original captions and 200 paraphrases per batch. Finally we train $R _ { 1 }$ for 4,500 steps with batches of 384. Its two hidden layers each have width 3,072.
+
+Model selection. We compare 11 correction candidates on 920 familiar instructions, 384 rewordings and 16 targeted probes. Eight meet our criteria for retaining familiar actions and improving all five metrics on rewordings. We choose among them using a weighted average of the minimum and mean normalized gains on rewordings, with weights 0.6 and 0.4. The 920 familiar inputs share 889 strings with Repetition. The 384 alternative descriptions match neither test list exactly. We fix the candidate before test scoring. Earlier experiments used the public test lists.
+
+Baselines. We train or fine-tune six text-to-motion generators and track their outputs with the same 18,000-step checkpoint. For shorter generations the tracker continues to act on the final target. We reconstruct the 83,430 reference sequences and check their hashes against the tracker inputs, including ten ticks of lookahead.
+
+We adapt ADAPT and SCRIPT to G1 using the same fitting recordings as SemMimic. Both start from random policy weights and use frozen CLIP text features [29]. We train each for 10,368 imitation updates, add corrective demonstrations after perturbing the teacher’s actions, and run 24 rounds of proximal policy optimization [30]. ADAPT-G1 uses a frozen diffusion prior and learns residuals for 15 leg and waist commands. We reduce SCRIPT from ten layers of width 768 to four of width 256. We train one instance of each adaptation. Differences in model size, text features and augmentation prevent a controlled comparison of objectives across these systems.
+
+We evaluate both G1 adaptations from a standing reset for six seconds at 50 Hz.
+
+Metrics. We encode six seconds of motion at 10 Hz. The frozen motion encoder maps each execution into the 1,024- dimensional space of Qwen3-Embedding-0.6B. The same scorer supplies the semantic ranking signal during training. For selected examples, we also measure foot clearance, pelvis rotation and horizontal speed.
+
+R@K measures how often the paired instruction ranks in the top K among 32 candidates. We use 20 fixed pools per query from its original list and split credit for ties. Mean matching distance (MMD) is the mean Euclidean distance between paired embeddings. For FID [31], we retain the benchmark mask of 13,887 sources. A fixed shuffle with seed 20261124 gives two halves of 6,943 after dropping one unmatched record. We compare recordings in one half with executions in the other, then average the two directions. All systems use the same mask and permutation.
+
+<table><tr><td>Component</td><td>Eq.</td><td>Implementation</td></tr><tr><td>Control</td><td>1–2</td><td> $T = 400$  codes of dimension 32 at 50 Hz, with  $\mathcal{O}_{t} = o_{t-9:t}$ . We score the first  $T_{\text{exec}} = 300$  ticks.</td></tr><tr><td>Caption score</td><td>3</td><td> $K = 8$  competing training captions,  $\alpha = 0.35$ .</td></tr><tr><td>Shortlist</td><td>4</td><td> $\mathbf{w} = (0.075, 0.045, 0.060)$  for path, posture and cost, respectively.</td></tr><tr><td>Initial ranking</td><td>5</td><td> $\lambda_{P} = 0.5, \quad C_{\text{phys}} = 0.12[r - 0.5]_{+} + 0.025[j - 1.6]_{+}$ .</td></tr><tr><td>Refinement</td><td>6</td><td> $\lambda'_{P} = 0.4, \quad C'_{\text{phys}} = 0.25[r - 0.35]_{+} + 0.022[v_{\text{max}} - 3.2]_{+}$ .</td></tr><tr><td>Token attention</td><td>7</td><td>Four queries,  $J = 4$  heads,  $d_{h} = 64, \lambda_{u} = 0.6$ . The pooled, attended and mixed states have widths 1,280, 1,024 and 1,536.</td></tr><tr><td>Block prediction</td><td>8</td><td> $N = 80$  blocks of width 128,  $\Delta_{t} = 5$  ticks per block,  $\lambda_{G} = 0.35$ . Active codes are clipped to  $[-1, 1]$  at inference.</td></tr><tr><td>Distillation</td><td>9–11</td><td> $\kappa = 0.55$ . Initially  $\lambda = 0.38$  and  $\eta = 0.018$  every third update (0 otherwise). Refinement uses  $\lambda = 0.42$  and  $\eta = 0.035$  at every update.</td></tr><tr><td>Wording gate</td><td>12–13</td><td> $\tau = \text{max}_{\text{original train}} \delta + 0.014, \quad \Delta_{g} = 0.115$ .</td></tr><tr><td>Recovery</td><td>14</td><td> $\nu = 0.34, \epsilon_{M} = 0.01, \lambda_{R} = 0.25$ . Sample uniformly from the 20 closest other captions and set  $\alpha_{n} = 0.455 U^{0.72}$  for  $U \sim \mathcal{U}[0, 1]$ .</td></tr><tr><td>Denoising</td><td>15</td><td> $I = 3$  iterations,  $\zeta = 0.72, \omega = 0.93$ .</td></tr><tr><td>Corrected state</td><td>16</td><td> $r_{c} = 1.18\rho_{62}, m_{c} = 2.3, \epsilon_{A} = 10^{-3}$ .</td></tr><tr><td>Base state</td><td>17</td><td> $r_{b} = \rho_{39}, m_{b} = 1.21, \lambda_{b} = 4.5, \epsilon_{b} = 10^{-4}, \beta_{\text{max}} = 0.72$ .</td></tr><tr><td>Posture</td><td>18</td><td> $\lambda_{s} = 0.75, \lambda_{a} = 0.88, W = 11$  ticks.</td></tr></table>
+
+Table 2. SemMimic implementation settings. The ranking penalties use peak tilt $r ,$ joint roughness j and peak horizontal speed $v _ { \mathrm { m a x } }$ in m/s. We write $[ x ] _ { + } = \operatorname* { m a x } ( x , 0 )$ . For activation scaling, $\rho _ { p }$ denotes the pth percentile of $\| d ^ { \star } \| _ { 2 }$ over original training captions.
+
+<table><tr><td rowspan="2">Generator</td><td colspan="3">R@1 (%)</td><td colspan="2">MMD</td><td colspan="3">Conditional rates (%)</td></tr><tr><td>Ref.</td><td>Exec.</td><td>Δ [95% CI]</td><td>Ref.</td><td>Exec.</td><td>Lost</td><td>Gained</td><td>Direct hit</td></tr><tr><td>TextOp</td><td>9.19</td><td>9.70</td><td>+0.51 [-2.15, 3.78]</td><td>1.1391</td><td>1.1830</td><td>56.44</td><td>6.28</td><td>69.54</td></tr><tr><td>TEXEDO-N8</td><td>23.00</td><td>18.23</td><td>-4.77 [-6.94, -2.79]</td><td>1.0856</td><td>1.1231</td><td>32.75</td><td>3.59</td><td>70.70</td></tr><tr><td>MoMask</td><td>30.73</td><td>22.23</td><td>-8.49 [-11.48, -5.68]</td><td>1.0679</td><td>1.1353</td><td>42.15</td><td>6.43</td><td>63.05</td></tr><tr><td>MotionGPT3</td><td>53.28</td><td>36.11</td><td>-17.17 [-22.81, -11.47]</td><td>1.0006</td><td>1.1084</td><td>43.87</td><td>13.28</td><td>65.19</td></tr><tr><td>MDM</td><td>61.95</td><td>42.96</td><td>-18.98 [-23.08, -14.75]</td><td>0.9835</td><td>1.0793</td><td>40.91</td><td>16.71</td><td>62.38</td></tr><tr><td>ECHO</td><td>87.23</td><td>65.96</td><td>-21.26 [-25.62, -17.49]</td><td>0.8709</td><td>1.0058</td><td>26.50</td><td>14.49</td><td>42.79</td></tr></table>
+
+Table 3. Caption retrieval before and after tracking. We compare the same source and candidate pool at both stages. ∆ is executed minus reference R@1 in percentage points, with paired intervals clustered by caption. Lost is the fraction of reference hits that become misses. Gained is the fraction of reference misses that become hits. Direct hit is SemMimic’s hit rate on lost trials. Conditional rates exclude ties for first place.
+
+(a) R@1 before and after tracking (%)  
+![](images/d542dea28d42acd0cebcd36740396442d2aeffd42aa5de42d6c2d5ccbe4a6895.jpg)  
+(b) SemMimic gain in executed R@1 (points)
+
+![](images/28dcc24966a46e69b568138f92aabdf1f617248317c5f83a8fa4183abb940594.jpg)  
+Figure 3. From generated motion to G1 execution. (a) The same retrieval pools score each reference and its execution. (b) Each point gives SemMimic’s executed R@1 minus that of the corresponding tracked generator. Intervals resample instructions with their source weights.
+
+Unless specified, 95% intervals use 1,000 paired bootstrap draws of distinct sentences, retaining each sentence’s source multiplicity. We calculate gaps before rounding. These intervals condition on the trained policies.
+
+## 4.2 Results
+
+Executed motion. SemMimic leads the executed comparison on all three retrieval ranks and MMD (Table 1). Its R@1 advantage over ECHO is 6.05 percentage points [1.49, 11.49]. ECHO has the lowest FID. Figure 3 shows the paired retrieval differences for the six methods that use a common tracker.
+
+Effects of tracking. Table 3 compares the same reference and execution against the same candidate pool. Tracking lowers R@1 for five of six generators and raises MMD for all six. The same five methods lose retrieval accuracy even when their references span the full evaluation window (Table 4). ECHO has the largest overall drop. Restricting the comparison to its 6,029 references lasting at least six seconds still gives a loss of 18.42 points [12.00, 25.12].
+
+A change in the average conceals two kinds of transition. Of 242,579 ECHO reference hits, 64,280 become misses after tracking. Of 35,520 reference misses, 5,146 become hits. We exclude one tied trial. SemMimic retrieves the correct sentence in 27,503 of the lost trials, yet misses 19,091 of the 178,299 hits that survive tracking. Direct control avoids the reference tracking step, but it can miss details that a tracker preserves.
+
+Matched examples. Figure 1 shows two selected Repetition examples (zero-based rows 1906 and 4392). We sample at 10 Hz over the first 2.9 s and 5.1 s, respectively. At each jump sample, we take the lowest point across both foot meshes and clip its height above the floor at zero. Peak clearance is 14.8 cm in the MotionGPT3 reference, 0.3 cm after tracking and 7.3 cm for SemMimic. For the turn, we measure the net change in unwrapped pelvis yaw. The simulation includes no pole or rope, so these measurements assess lift-off and rotation only.
+
+Stopping after a jog. In Figure 4 (Repetition row 10), SemMimic and GT slow down at similar times, although they turn in opposite directions. Over the final half second, mean horizontal speed is 0.016 m/s for SemMimic and 0.014 m/s for GT. MDM and ECHO are still moving at 1.228 and 1.606 m/s, respectively. We estimate speed from pelvis positions sampled at 10 Hz using centered differences and one-sided differences at the endpoints.
+
+Scope of the retrieval gains. Across three SemMimic seeds and one ECHO run, the mean R@1 advantage is 9.62 points on Repetition and 0.48 on Content. The 95% confidence interval for Content spans zero ( 7.62 to 10.42 points). After excluding mirrored recordings and near matches to known instructions, 5,902 Content sources remain. On this subset, mean R@1 is 57.33% for SemMimic and 57.32% for ECHO. The pooled result therefore does not establish an advantage on unfamiliar instructions.
+
+Physical G1 execution. Figure 5 shows how the robot combines arm and leg movements in response to a dance instruction. It holds its forearms close to its chest at 3.24 s, extends its right arm as it crosses its legs at 6.00 s, then performs a low kick and returns to a standing pose. This demonstration is qualitative. All benchmark scores come from simulation.
+
+Predicting a code at every tick. We compare SemMimic with a policy that predicts each code from text, time and body feedback. This alternative learns from a tracking teacher, predicts motion features during initialization and then updates the controller through a differentiable world model. Its text features combine a token reader with the training scorer’s representation. Both policies use the same frozen evaluation pools. The difference in R@1 is 22.88 points [16.56, 29.68] over 3,000 paired sentence resamples (Table 5). With equal sentence weights, the corresponding scores are 76.24% and 44.49%. Both conditioning and training differ, so this comparison cannot isolate the effect of blocking. A repeat run with the original SemMimic seed reproduces all 1,744 trajectories exactly. We count it once.
+
+## 4.3 Ablation Study
+
+Text agreement during selection. We retrain each configuration with seeds 570153, 570154 and 570155. Paired runs share the steady branch, batches and specialized jump targets. Removing S from the initial ranking in Equation 5 retains P and both physical penalties. This changes 2,607 of 5,033 selections. After rules for pickups and sustained jogging, 2,556 training targets differ. The analogous refinement intervention changes 2,455 effective targets.
+
+Each of the three runs improves on all five test metrics when we enable S at both stages instead of omitting it throughout. Mean R@1 rises from 68.02% to 70.97%, a paired gain of 2.95  1.84 points (Table 6). The size of the gain varies across the three seeds (Figure 6). Seed 570153 reproduces the original policy in Table 1. Removing S at initialization alone costs 1.78 points on average. Removing it at refinement costs 2.52 2.53 points.
+
+Execution versus the original recording. The previous ablation retains the physical terms of Q. A separate experiment replaces Q entirely with the original recording merit P during initial training. In Table 7, selecting by execution improves R@1 by 2.88 points without paraphrases and 3.51 with them. Adding paraphrases to the execution condition gains another 1.31 points and lowers FID from 0.1780 to 0.1671.
+
+Wording correction. With ranking enabled, correction adds 3.17  2.35 points in R@1 (Table 8). The per-seed gains are 5.72, 1.09 and 2.71. For the original seed, 121 of 1,744 executions change by more than 10<sup>−4</sup> in at least one state coordinate.
+
+<table><tr><td rowspan="2">Method</td><td colspan="4">Reference duration ≥ 6 s</td><td colspan="3">Reference duration &lt; 6 s</td></tr><tr><td>Sources</td><td>Ref.</td><td>Exec.</td><td>Δ</td><td>Ref.</td><td>Exec.</td><td>Δ</td></tr><tr><td>ECHO</td><td>6,029</td><td>85.35</td><td>66.93</td><td>-18.42</td><td>88.67</td><td>65.22</td><td>-23.44</td></tr><tr><td>MDM</td><td>6,029</td><td>59.27</td><td>46.66</td><td>-12.61</td><td>64.00</td><td>40.14</td><td>-23.86</td></tr><tr><td>MotionGPT3</td><td>6,029</td><td>54.60</td><td>40.91</td><td>-13.69</td><td>52.26</td><td>32.43</td><td>-19.83</td></tr><tr><td>MoMask</td><td>6,029</td><td>32.24</td><td>23.96</td><td>-8.28</td><td>29.57</td><td>20.91</td><td>-8.66</td></tr><tr><td>TEXEDO-N8</td><td>2,057</td><td>59.43</td><td>49.11</td><td>-10.33</td><td>16.67</td><td>12.87</td><td>-3.80</td></tr><tr><td>TextOp</td><td>6,029</td><td>8.49</td><td>12.52</td><td>+4.03</td><td>9.73</td><td>7.55</td><td>-2.19</td></tr></table>
+
+Table 4. Does holding the last target explain the loss? We group the 13,905 sources by each generator’s native duration. Ref. and Exec. report R@1 (%), and $\Delta$ is executed minus reference in percentage points before rounding. Only the shorter group needs a final hold. Subsets can differ across methods.
+
+Instruction “full jog forward from start to stop”  
+![](images/eee0a1656b099de044142f2e6b7e75ff9ca5cd4940a2aa40b5731900b297523c.jpg)
+
+![](images/b7de422536b8f9f01b8b9148dd4a6832faf9253759c77ba1e175de71ce2f3a3d.jpg)  
+Time (s)  
+Figure 4. Jogging to a stop. The camera follows the pelvis at a fixed angle. Each column shows the recording (GT) and three G1 executions at the same time. The curves show horizontal pelvis speed. The final column reports mean speed over the shaded interval, the last 0.5 s.
+
+“a strong dancer performs a series of lock and kick moves to the rhythm of hip-hop”  
+![](images/2f7d8168a6166cd725e3ec94060bbb5d3cdbf4f0b50d58874a5ca869243d95bd.jpg)  
+3.24 s
+
+![](images/1c9a2adf88a56e0dd8b9f5fafcdcbf7635d2aa3b33cdbca731a0087ab7bd132c.jpg)  
+4.24 s
+
+![](images/20e0a128c99887e49a31acaa1c31ee66abdced5735aefa2a53f6ed0341503412.jpg)  
+4.66 s
+
+![](images/a6becb803f80bbb19112f6ad4cc13c70b7f78ec6d716c1473a5b57812cce29f4.jpg)  
+6.00 s
+
+![](images/efe804e52596bcebe437e2c9940ca94d77388c79ffad31b2fbe1635af153763a.jpg)  
+6.72 s
+
+![](images/0bda0ea69628bd2373d85a71d37fab3a4b0de5f87bd1be1f88d6321fe0850c5b.jpg)  
+7.90 s
+
+![](images/eaea8c379d2ef12056d81103d80793636c5e69b4d3fa0205480fbaba96fe69dd.jpg)  
+8.76 s  
+Figure 5. SemMimic on a physical G1. Selected frames from one dance sequence, with timestamps from the original video.
+
+One sentence, perform the chef’s kiss, a gesture of appreciation, goes from zero to full rank credit in every seed. Its
+
+<table><tr><td>Metric</td><td>Per-tick</td><td>SemMimic</td></tr><tr><td>R@1↑</td><td>49.14</td><td>72.02</td></tr><tr><td>R@2↑</td><td>61.68</td><td>81.56</td></tr><tr><td>R@3↑</td><td>67.64</td><td>85.64</td></tr><tr><td>MMD ↓</td><td>1.0545</td><td>0.9725</td></tr><tr><td>FID ↓</td><td>0.3109</td><td>0.1671</td></tr><tr><td>R@1, Content</td><td>43.88</td><td>62.20</td></tr><tr><td>R@1, Repetition</td><td>54.49</td><td>82.02</td></tr></table>
+
+Table 5. Executed BONES-SEED scores. The first five rows pool the official lists by source. Changes to conditioning and training prevent attributing the difference to code blocking alone.
+
+![](images/24da6bd34d4342a1cc254dbbe146d4b5e2f5e113b74c4cafb9fa5a8702ac0c5b.jpg)  
+R@1 (%)  
+Figure 6. Paired training runs. Each row compares the same seed with the execution score S disabled or enabled at both stages. The gain is measured in R@1 percentage points.
+
+342 source rows contribute 2.46 points to the pooled gain.
+
+<table><tr><td>Initial</td><td>Refine</td><td>R@1 ↑</td><td>R@2 ↑</td><td>R@3 ↑</td><td>MMD ↓</td><td>FID ↓</td></tr><tr><td>Off</td><td>Off</td><td>68.02 ± 0.78</td><td>77.46</td><td>81.81</td><td>0.9919</td><td>0.1767</td></tr><tr><td>On</td><td>Off</td><td>68.45 ± 1.85</td><td>79.06</td><td>83.65</td><td>0.9932</td><td>0.1782</td></tr><tr><td>Off</td><td>On</td><td>69.19 ± 1.31</td><td>78.91</td><td>83.62</td><td>0.9815</td><td>0.1755</td></tr><tr><td>On</td><td>On</td><td>70.97 ± 1.11</td><td>80.05</td><td>84.03</td><td>0.9755</td><td>0.1705</td></tr></table>
+
+Table 6. Execution ranking at two training stages. We toggle the semantic term S(x, c) while holding physical penalties and batches fixed. We report three-seed means and the standard deviation of R@1.
+
+<table><tr><td>Initial selection</td><td>Paraphrases</td><td>R@1↑</td><td>R@2↑</td><td>R@3↑</td><td>MMD ↓</td><td>FID ↓</td></tr><tr><td>Shortlist</td><td>No</td><td>67.82</td><td>77.59</td><td>82.24</td><td>0.9864</td><td>0.1758</td></tr><tr><td>Execution</td><td>No</td><td>70.70</td><td>79.93</td><td>84.51</td><td>0.9836</td><td>0.1780</td></tr><tr><td>Shortlist</td><td>Yes</td><td>68.51</td><td>78.22</td><td>83.78</td><td>0.9865</td><td>0.1807</td></tr><tr><td>Execution</td><td>Yes</td><td>72.02</td><td>81.56</td><td>85.64</td><td>0.9725</td><td>0.1671</td></tr></table>
+
+Table 7. Initial target selection and paraphrases. With seed 570153, we vary the initial 7,300 updates. Shortlist maximizes P and execution maximizes Q. All models then receive identical refinement and subsequent training, including paraphrases.
+
+<table><tr><td>Correction</td><td>R@1</td><td>R@2</td><td>R@3</td><td>MMD</td><td>FID</td></tr><tr><td>Off</td><td>67.80</td><td>76.50</td><td>80.80</td><td>0.9904</td><td>0.1906</td></tr><tr><td>On</td><td>70.97</td><td>80.05</td><td>84.03</td><td>0.9755</td><td>0.1705</td></tr></table>
+
+Table 8. Wording correction at inference for the same three policies. Posture mixing weights are identical within each pair.
+
+Excluding that sentence leaves a 0.73-point gain. With every sentence weighted equally, the gain before exclusion is 0.51 points [0.19, 0.84]. The effect of correction thus depends strongly on how often a request occurs.
+
+## 5 Conclusion
+
+SemMimic uses language to select the movements a humanoid learns from and to control the robot directly at inference. The policy predicts continuous control codes from the instruction, and the decoder uses body feedback to realize them. On BONES-SEED, scoring the motions that a teacher actually executes improves retrieval across three paired training runs. Evaluating all systems after G1 execution shows that SemMimic leads the comparison on all three retrieval ranks and mean matching distance.
+
+## References
+
+[1] Weiji Xie, Jiakun Zheng, Jinrui Han, Jiyuan Shi, Weinan Zhang, Chenjia Bai, and Xuelong Li. TextOp: Real-time interactive text-driven humanoid robot motion generation and control. In Conference on Robot Learning, 2026. URL https: //arxiv.org/abs/2602.07439.
+
+[2] Haozhe Jia, Jianfei Song, Yuan Zhang, Honglei Jin, Youcheng Fan, Wenshuo Chen, Wei Zhang, and Yutao Yue. ECHO: Edge-cloud humanoid orchestration for language-to-motion control. arXiv preprint arXiv:2603.16188, 2026. URL https: //arxiv.org/abs/2603.16188.
+
+[3] Junpeng Yue, Zepeng Wang, Yuxuan Wang, Weishuai Zeng, Jiangxing Wang, Xinrun Xu, Yu Zhang, Sipeng Zheng, Ziluo Ding, and Zongqing Lu. RL from physical feedback: Aligning large motion models with humanoid control. arXiv preprint
+
+arXiv:2506.12769, 2025. URL https://arxiv.org/abs/2506. 12769.
+
+[4] Jianuo Cao, Yuxin Chen, Yuzhen Song, Masayoshi Tomizuka, Chenran Li, and Thomas Tian. TEXEDO: Test time scaling for controller-aware language-conditioned humanoid motion generation. arXiv preprint arXiv:2606.22998, 2026. URL https://arxiv.org/abs/2606.22998.
+
+[5] Bones Studio. BONES-SEED. Motion capture dataset, 2026. URL https://huggingface.co/datasets/bones-studio/seed.
+
+[6] Chuan Guo, Shihao Zou, Xinxin Zuo, Sen Wang, Wei Ji, Xingyu Li, and Li Cheng. Generating diverse and natural 3D human motions from text. In Proceedings ofthe IEEE/CVF Conference on Computer Vision and Pattern Recognition, pages 5152–5161, 2022. URL https://ericguo5513.github. io/text-to-motion/.
+
+[7] Mathis Petrovich, Michael J. Black, and Gül Varol. TMR: Text-to-motion retrieval using contrastive 3D human motion synthesis. In Proceedings of the IEEE/CVF International Conference on Computer Vision, pages 9488–9497, 2023. doi: 10.1109/ICCV51070.2023.00870.
+
+[8] Guy Tevet, Sigal Raab, Brian Gordon, Yonatan Shafir, Daniel Cohen-Or, and Amit H. Bermano. Human motion diffusion model. In International Conference on Learning Representations, 2023. URL https://guytevet.github.io/mdm-page/.
+
+[9] Chuan Guo, Yuxuan Mu, Muhammad Gohar Javed, Sen Wang, and Li Cheng. MoMask: Generative masked modeling of 3D human motions. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, pages 1900– 1910, 2024. doi: 10.1109/CVPR52733.2024.00186.
+
+[10] Bingfan Zhu, Biao Jiang, Sunyi Wang, Shixiang Tang, Tao Chen, Linjie Luo, Youyi Zheng, and Xin Chen. MotionGPT3: Human motion as a second modality. In International Conference on Learning Representations, 2026. URL https://proceedings.iclr.cc/paper\_files/paper/2026/hash/ 1551c01d7a3d0bf21e2518331e9f7074-Abstract-Conference. html.
+
+[11] Ye Yuan, Jiaming Song, Umar Iqbal, Arash Vahdat, and Jan Kautz. PhysDiff: Physics-guided human motion diffusion model. In Proceedings of the IEEE/CVF International Conference on Computer Vision, 2023. URL https: //arxiv.org/abs/2212.02500.
+
+[12] Guy Tevet, Sigal Raab, Setareh Cohan, Daniele Reda, Zhengyi Luo, Xue Bin Peng, Amit H. Bermano, and Michiel van de Panne. CLoSD: Closing the loop between simulation and diffusion for multi-task character control. In International Conference on Learning Representations, 2025. URL https:
+
+//openreview.net/forum?id=pZISppZSTv.
+
+[13] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel van de Panne. DeepMimic: Example-guided deep reinforcement learning of physics-based character skills. ACM Transactions on Graphics, 37(4):143:1–143:14, 2018. doi: 10.1145/3197517.3201311.
+
+[14] Xue Bin Peng, Yunrong Guo, Lina Halper, Sergey Levine, and Sanja Fidler. ASE: Large-scale reusable adversarial skill embeddings for physically simulated characters. ACM Transactions on Graphics, 2022. URL https://xbpeng.github.io/ projects/ASE/.
+
+[15] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka, Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath. SuperMimic: Scaling humanoid whole-body control with one differentiable world model. In Conference on Robot Learning, 2026. URL https://supermimic.github.io/.
+
+[16] Yuxuan Wang, Haobin Jiang, Shiqing Yao, Ziluo Ding, and Zongqing Lu. SENTINEL: A fully end-to-end languageaction model for humanoid whole body control. arXiv preprint arXiv:2511.19236, 2025. URL https://arxiv.org/abs/2511. 19236.
+
+[17] Jingyan Zhang, Han Liang, Ruichi Zhang, Bin Li, Juze Zhang, Xin Chen, Jingya Wang, Lan Xu, and Jingyi Yu. SCRIPT: Scalable diffusion policy with multi-stage training for language-driven physics-based humanoid control. arXiv preprint arXiv:2605.22894, 2026. URL https://arxiv.org/abs/ 2605.22894.
+
+[18] Yan Wu, Chenhao Li, Kaifeng Zhao, Gen Li, Marco Hutter, and Siyu Tang. ADAPT: Agile diffusion action priors for robust and steerable online text-driven humanoid control. arXiv preprint arXiv:2609.00677, 2026. URL https://arxiv.org/abs/2609.00677.
+
+[19] Zichong Meng, Zeyu Han, and Huaizu Jiang. Direct textdriven humanoid control as motion diffusion. arXiv preprint arXiv:2612.22772, 2026. URL https://arxiv.org/abs/2612. 22772.
+
+[20] Fulong Liu, Liang Xu, Chengqun Yang, Yuhao Zhang, Yichao Yan, and Xiaokang Yang. MRBench: A comprehensive benchmark for human motion-text retrieval. arXiv preprint arXiv:2608.07993, 2026. URL https://arxiv.org/abs/2608. 07993.
+
+[21] Bin Yang, Rong Ou, Weisheng Xu, Jiaqi Xiong, Xintao Li, Taowen Wang, Luyu Zhu, Yuetong Fang, Xu Jiang, Jing Tan, and Renjing Xu. T2MBench: Evaluating text-to-motion generation under diverse language instructions. In Proceedings of the 15th International Joint Conference on Natural Language Processing and the 5th Conference of the Asia-Pacific Chapter ofthe Associationfor Computational Linguistics (Volume 1: Long Papers), pages 1622–1662, Hengqin, China, 2026. Association for Computational Linguistics. URL https://aclanthology.org/2026.aacl-long.75/.
+
+[22] Wenshuo Chen, Zhuo Chen, Honglin Chu, Shaofeng Liang, Lei Wang, Shang Gao, Jianfei Song, Shiming Li, Xiucheng Wang, Le Yang, Bowen Tian, Jiemin Wu, Songning Lai, and Yutao Yue. Say it differently, move the same: Trustworthy motion generation for language-driven humanoids. arXiv preprint arXiv:2611.39480, 2026. URL https://arxiv.org/abs/ 2611.39480.
+
+[23] Lixing Tan, Qing Xia, Yuting Guo, Shuai Li, and Aimin Hao. Can motion-language models ground structure? STRIDE for evaluating the evaluators. arXiv preprint arXiv:2609.32462, 2026. URL https://arxiv.org/abs/2609.32462.
+
+[24] Haoru Wang, Wentao Zhu, Luyi Miao, Yishu Xu, Feng Gao, Qi Tian, and Yizhou Wang. Aligning human motion generation with human perceptions. In International Conference on Learning Representations, 2025. URL
+
+https://proceedings.iclr.cc/paper\_files/paper/2025/hash/ c129741a2451e5fefe447591e39de30e-Abstract-Conference. html.
+
+[25] Yuwen Ji, Donglin Wang, and Yue Zhang. Zero-shot textto-motion evaluation using video language models. In Proceedings of the 43rd International Conference on Machine Learning, volume 306 of Proceedings of Machine Learning Research, pages 51632–51648. PMLR, 2026. URL https://proceedings.mlr.press/v306/ji26l.html.
+
+[26] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A physics engine for model-based control. In IEEE/RSJ International Conference on Intelligent Robots and Systems, pages 5026–5033, 2012. doi: 10.1109/IROS.2012.6386109.
+
+[27] NVIDIA. Kimodo benchmark introduction. Benchmark documentation, 2026. URL https://research.nvidia.com/labs/sil/ projects/kimodo/docs/benchmark/introduction.html.
+
+[28] Yanzhao Zhang, Mingxin Li, Dingkun Long, Xin Zhang, Huan Lin, Baosong Yang, Pengjun Xie, An Yang, Dayiheng Liu, Junyang Lin, Fei Huang, and Jingren Zhou. Qwen3 embedding: Advancing text embedding and reranking through foundation models. arXiv preprint arXiv:2506.05176, 2025. URL https://arxiv.org/abs/2506.05176.
+
+[29] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and Ilya Sutskever. Learning transferable visual models from natural language supervision. In Proceedings of the 38th International Conference on Machine Learning, pages 8748–8763. PMLR, 2021. URL https://proceedings.mlr. press/v139/radford21a.html.
+
+[30] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy optimization algorithms. arXiv preprint arXiv:1707.06347, 2017. URL https://arxiv.org/abs/1707.06347.
+
+[31] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bernhard Nessler, and Sepp Hochreiter. GANs trained by a two time-scale update rule converge to a local Nash equilibrium. In Advances in Neural Information Processing Systems, volume 30, 2017. URL https://proceedings.neurips.cc/paper\_files/paper/2017/ hash/8a1d694707eb0fefe65871369074926d-Abstract.html.

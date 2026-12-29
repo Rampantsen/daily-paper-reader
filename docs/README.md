@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-27</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-29</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 26 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 16 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>15</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-27 23:48:57 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-29 03:04:56 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今天更新26篇论文（精读15篇、速读11篇），人形机器人的全身控制与泛化评测成为焦点。最值得看的是《WBC-Agent》（9.0/10）提出的自改进智能体规模化路线，以及《EmbodiGrade》（9.0/10）从实验室技能到真实世界应用的具身泛化基准。普通读者可先读这两篇的摘要，判断自改进与人形全身控制是否值得长期跟进。</p>
+<p>今天共扫读16篇具身智能论文，其中6篇精读、10篇速读，焦点集中在人形机器人运动与操作以及具身智能体的评测与训练基础设施上。</p>
+<p>最值得关注的是9.0分的《Swinging Like Tarzan》，它研究人形机器人连续过杠摆荡的协调控制；8.0分的《Embodied Studio》则尝试用智能体自动生成任务，为机器人使用智能体建立评测基准。</p>
+<p>建议普通读者先读这两篇精读论文来建立整体认识，再按需挑选速读列表中关于跨本体人形操作、记忆增强世界模型以及沙盒基础设施的工作。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">15 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="WBC-Agent: Scaling Self-Improving Agents for Humanoid Whole-Body Control">WBC-Agent: Scaling Self-Improving Agents for Humanoid Whole-Body Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="EmbodiGrade: Benchmarking Embodied Generalization from Lab Skills to Real-World Works">EmbodiGrade: Benchmarking Embodied Generalization from Lab Skills to Real-World Works</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Dive to Rise: Motion-Driven Humanoid Goalkeeping with Diving Saves and Whole-Body Recovery">From Dive to Rise: Motion-Driven Humanoid Goalkeeping with Diving Saves and Whole-Body Recovery</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Swinging Like Tarzan: Learning Coordinated Continuous Bar-Skipping Brachiation for Humanoids">Swinging Like Tarzan: Learning Coordinated Continuous Bar-Skipping Brachiation for Humanoids</span></li><li><span class="dpr-home-dashboard-paper-title" title="Embodied Studio: Benchmarking Robot-Use Agents with Agent-Driven Task Generation">Embodied Studio: Benchmarking Robot-Use Agents with Agent-Driven Task Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="SemMimic: Language as the Reference for Humanoid Control">SemMimic: Language as the Reference for Humanoid Control</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid <strong>15</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid <strong>6</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">11 篇</strong>
+    <strong class="dpr-home-dashboard-count">10 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="When Does a Spare Arm Steady the Torso? Reach-Dependent Counterbalancing on a Full-Size Humanoid with Learned Locomotion Policies">When Does a Spare Arm Steady the Torso? Reach-Dependent Counterbalancing on a Full-Size Humanoid with Learned Locomotion Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="PACEM: A Policy-Aware Coverage Expansion Method for Iterative Self-Augmentation of Humanoid Motion Libraries">PACEM: A Policy-Aware Coverage Expansion Method for Iterative Self-Augmentation of Humanoid Motion Libraries</span></li><li><span class="dpr-home-dashboard-paper-title" title="Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation">Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Cross-Embodiment Agent for Humanoid Loco-Manipulation">A Cross-Embodiment Agent for Humanoid Loco-Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="REARVIEW: A Memory-Augmented World-Action Model with Key-Moment Lookahead for Humanoid Whole-Body Manipulation">REARVIEW: A Memory-Augmented World-Action Model with Key-Moment Lookahead for Humanoid Whole-Body Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Project MoMaInf: Towards Scaling and Standardizing Sandbox Infrastructure for Embodied Agents">Project MoMaInf: Towards Scaling and Standardizing Sandbox Infrastructure for Embodied Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid <strong>11</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid <strong>10</strong></span></div>
 </section>
 </div>
 

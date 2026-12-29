@@ -1,0 +1,637 @@
+# Hi-H2H: Human Motion Mid-Training for Data-Efficient Humanoid Learning
+
+Ming Yang<sup>1,2,3,\*</sup> Lulu Tang<sup>2,\*,‡</sup> Zhaowei Lu<sup>2,\*</sup> Xin Deng<sup>2,\*</sup> Hao Ji<sup>2</sup> Jingming Wu<sup>2</sup>
+
+Siyu Chen<sup>2</sup> Xinrun Xu<sup>1</sup> Yibo Peng<sup>2</sup> Ziluo Ding<sup>2,†</sup> Zhiyuan Xu<sup>2</sup> Jian Tang<sup>2</sup> Tiejun Huang<sup>1</sup>
+
+<sup>1</sup> Peking University <sup>2</sup> Beijing Humanoid Robot Innovation Center <sup>3</sup> Beijing Academy of Artificial Intelligence
+
+\* Equal contribution † Corresponding author ‡ Project leader Project page
+
+## Abstract
+
+Learning long-horizon whole-body loco-manipulation requires diverse, temporally coherent demonstrations that are costly to collect through humanoid teleoperation. While internet data offer a scalable alternative, effective transfer requires both visual and motion alignment with target tasks. We propose Hi-H2H, a framework that introduces task-oriented human data as an intermediate training stage between policy pretraining and real-robot posttraining. We build a wearable system to synchronously capture egocentric video, whole-body motion, and hand motion during task execution, without requiring a physical robot. We further investigate three motion-supervision interfaces: human-space poses, robot-space joint targets, and simulation-based controller tracking. Our results show that robot-space joint supervision improves motion prediction over human-space poses. Across two policy backbones andfive long-horizon tasks, Hi-H2H achieves success rates of 84% with GR00T and 76% with FasterWAM, matching robot-only training while reducing real-robot demonstration time by up to 66.7%.
+
+## 1. Introduction
+
+Humanoid robots are expected to perform increasingly complex whole-body loco-manipulation tasks that require coordinated visual perception, locomotion, body motion, and dexterous manipulation. Learning these capabilities depends on diverse and temporally coherent demonstrations, but collecting them on physical robots is difficult. Whole-body teleoperation requires operators to coordinate multiple body parts while keeping the robot stable, which is particularly demanding for long-horizon tasks that involve continuous operation. As a result, large-scale, high-quality whole-body real robot data remains a significant bottleneck for humanoid learning.
+
+Internet data offer a scalable alternative, but their effectiveness for humanoid learning is not guaranteed. Human demonstrations provide a potentially valuable source of supervision, yet transferring human behaviors to humanoid robots requires the demonstrations to be relevant to the target tasks. Internet data collected for general purposes may differ from robot tasks in both visual environments and motion patterns, while motion extracted from unconstrained videos can contain substantial errors and require considerable processing and filtering. Importantly, visual similarity and motion similarity are distinct dimensions of data relevance: visually similar demonstrations may contain inaccurate or task-irrelevant motion, while visually different demonstrations may still provide useful motion patterns. This raises a fundamental question: what makes human data transferable to humanoid robots, and how do visual and motion relevance each contribute to this transfer?
+
+To answer this question, we compare Internet data with different levels of visual and motion similarity to the target tasks. Our results reveal that the two factors are complementary: matching either dimension alone improves transfer, while aligning both yields the most effective transfer. This suggests that human demonstrations should be collected with the target robot tasks in mind, rather than relying solely on general-purpose Internet videos. Following this insight, we develop a wearable system to capture task-oriented human data, including synchronized egocentric video, whole-body motion, and hand motion. Importantly, humans perform the target tasks directly in the intended robot environments, without requiring a physical robot in the data collection loop. This provides structured, task-relevant demonstrations while avoiding the operational costs of physical robot data collection.
+
+Building on these human data, we introduce Hi-H2H (Humanoid intelligence via Human-to-Humanoid transfer), which incorporates task-oriented human data mid-training between policy pretraining and real-robot post-training. Rather than replacing either stage, human mid-training complements general-purpose pretraining with task-relevant motion supervision before robot-specific adaptation. This design bridges the gap between potentially noisy Internet data and costly real-robot demonstrations. To determine how human motion should supervise mid-training, we compare five supervision interfaces grouped into three categories, ranging from human-space poses to robot joint trajectories obtained through kinematic retargeting or controller tracking in simulation. Robot joint-space labels, which share the action interface used in post-training, prove most effective, and Hi-
+
+H2H thus adopts them. Unlike prior work that pretrains on large-scale general-purpose human videos [7, 15, 30, 37, 42], Hi-H2H learns from task-oriented human data supervised directly in the robot’s action interface.
+
+We evaluate Hi-H2H on five long-horizon wholebody loco-manipulation tasks with two policy backbones, GR00T [25] and FasterWAM [48], on a real humanoid with onboard inference. In offline evaluation, policies mid-trained on robot joint-space labels predict motion more accurately than those mid-trained on human-space poses. On the real robot, with the same 2 hours of robot data, human midtraining raises success from 50% to 84% with GR00T and from 34% to 76% with FasterWAM. Equivalently, Hi-H2H matches robot-only training with up to 66.7% less robot demonstration time.
+
+Our contributions are summarized as follows:
+
+• Internet data relevance analysis. We investigate the distinct roles of visual and motion similarity in human-tohumanoid transfer, showing that the two are complementary and that transfer is most effective when both align with the target task.
+
+• Task-oriented human data collection. We develop a wearable system that synchronizes egocentric video, whole-body motion, hand motion, and task annotations without requiring a physical robot, enabling scalable acquisition of task-relevant human demonstrations.
+
+• Human data mid-training with robot-aligned supervision. We introduce Hi-H2H, which mid-trains a pretrained policy on human data retargeted to the robot’s action interface before robot post-training. Among five supervision interfaces, robot joint-space labels transfer most effectively. With the same robot data, Hi-H2H substantially improves real-world success, and it matches robot-only training with up to 66.7% less real-robot demonstration time.
+
+## 2. Related Work
+
+Human demonstration datasets. Human-centric datasets provide large-scale visual experience and increasingly structured motion supervision. Egocentric video collections cover diverse tasks and scenes [8, 11, 12], while motion-annotated collections and reconstruction models recover body and hand trajectories from videos [9, 33, 46, 47]. Instrumented capture datasets provide complementary measurements of body, hand, and object motion [2, 6, 20, 35, 50], and recent egocentric resources extend motion-annotated coverage at scale [17, 31]. For pretrained humanoid policies such as GR00T N1 and WB-WAM [25, 29], our experiments show that general-purpose internet demonstrations provide limited benefits for mid-training. We therefore collect task-oriented human demonstrations directly in the target robot environment, capturing relevant visual context and whole-body motion.
+
+Human-to-robot data pipelines. Transferring human demonstrations requires aligning visual observations, motion representations, and embodiment. Data-centric methods retarget human motion or synthesize robot observations for policy training [19, 36, 38], while policy-level methods combine human and robot demonstrations through joint learning or staged training [16, 49]. For humanoids, geometric retargeting and execution-aware refinement convert human motion into robot-compatible whole-body references [1, 29, 43–45]. Given the limited benefits of general-purpose internet demonstrations, Hi-H2H instead collects task-oriented human data with wearable sensors and uses head-anchored Ego-IK to align human motion with the robot’s action space.
+
+Humanoid loco-manipulation. Humanoid loco-manipulation requires coordinated control of locomotion and manipulation over extended task horizons. Many systems use hybrid action interfaces combining upper-body joint targets with compact locomotion commands [4, 14, 18, 41], while others use richer whole-body references for coordinated tracking [10, 13, 39, 40]. Although these approaches advance whole-body control, collecting long-horizon robot demonstrations remains costly and difficult to scale. Hi-H2H therefore approaches humanoid loco-manipulation from a data-efficiency perspective, using task-oriented human midtraining to reduce the amount of robot data required for learning these behaviors.
+
+## 3. Hi-H2H: Human Motion Mid-training
+
+## 3.1. Overview
+
+Starting from a pretrained policy, Hi-H2H trains π in two stages (Figure 1): mid-training on human data, followed by post-training on a small amount of real-robot data. The guiding principle is to make human data resemble robot data in both observations and actions, so that what midtraining learns carries over directly to the robot. On the observation side, we record egocentric demonstrations of the target tasks in the robot’s environment (Section 3.2); on the action side, we retarget the recorded motion into the robot action interface (Section 3.3). Section 3.3 and Appendix E describe mid-training and post-training.
+
+## 3.2. Task-Oriented Human Data Collection
+
+Design goals. Our analysis in Section 4.2 reveals that the transferability of human demonstrations from Internet data depends on two complementary factors: visual and motion relevance. Matching either factor alone improves transfer over mismatched data, but aligning both yields substantially better performance. These findings suggest that effective human data should capture both the visual context and the motion patterns of the target robot tasks. However, existing datasets rarely provide both in a synchronized and taskoriented manner. Internet data may contain relevant visual scenes but lack accurate motion annotations, while motion capture datasets often lack corresponding visual observations and continuous loco-manipulation sequences. We therefore capture motion directly with wearable sensors while the demonstrator performs the target tasks.
+
+![](images/424a62d41c63b9d79196d560d1b78fb267b4f73fc9b7e80ee8ca1bd1996ff5bc.jpg)  
+Figure 1. Overview of Hi-H2H. Hi-H2H transfers human demonstrations to humanoid control through human motion mid-training followed by robot post-training. We collect egocentric video and whole-body and hand motion with a wearable system, and convert human motion into robot-aligned targets using head-anchored Ego-IK and hand retargeting. The resulting demonstrations guide mid-training of a pretrained policy, which is then adapted using a small amount of real-robot data.
+
+Wearable capture system. As shown in Figure 1, the demonstrator wears a PICO [28] headset, a Noitom inertial motion capture suit [23], and Manus gloves [21]. The headset provides egocentric video, the suit records the positions and orientations of the body, and the gloves record finger motion. Our acquisition software synchronizes the three streams by timestamp, so that every video frame is paired with a whole-body and hand pose. Because the motion is measured rather than estimated from video, it remains reliable under the occlusions that are common in egocentric manipulation. Hardware settings, image processing, and temporal alignment are detailed in Appendix A.
+
+Collection protocol and data format. We collect demonstrations in the real environment where the robot performs its tasks, with the same objects, layout, and task procedures. Demonstrators perform each task continuously, covering the transitions between walking, turning, grasping, and releasing, without any robot teleoperation. We then segment each recording into subtasks and annotate every segment with a language instruction. A demonstration of length T is thus a sequence
+
+$$
+\mathcal {D} ^ {\mathrm{H}} = \left\{(I _ {t}, \ell_ {t}, p _ {t}, g _ {t}) \right\} _ {t = 1} ^ {T},\tag{1}
+$$
+
+where $I _ { t }$ is the egocentric image, $\ell _ { t }$ the instruction of the current subtask, $p _ { t }$ the whole-body pose, and $g _ { t }$ the hand pose. The observations $( I _ { t } , \ell _ { t } )$ are used as recorded, whereas the motion $( p _ { t } , g _ { t } )$ is converted into action labels, as described next.
+
+## 3.3. Human Motion Mid-Training
+
+Human-to-Humanoid transfer. Human motion mid training predicts future motions conditioned on egocentric images, subtask instructions, and the current motion state. A key challenge is how to translate human motion knowledge into effective supervision for humanoid learning. Different representations capture different levels of embodiment constraints: human-space poses preserve the original motion structure, robot-space joint targets incorporate kinematic constraints, and simulation-based tracking further accounts for physical executability. We systematically investigate these body-supervision interfaces to understand how motion representation affects human-to-humanoid transfer.
+
+![](images/570323c8a06fb93c19dad8629f6f689cba2e4da137e17a20ddd489873419c3bb.jpg)  
+Figure 2. Five body-supervision routes. Shared demonstrations yield human poses (Full/Sparse), kinematic joint targets (GMR/Ego-IK), or simulated joint trajectories (Sim-Track). Images, instructions, root orientation, hand targets, and temporal windows are shared.
+
+Whole-Body Supervision and Retargeting. In more detail, we construct five body-supervision interfaces from the same demonstrations, grouped into three routes (Figure 2): (i) human-space supervision (Full and Sparse), (ii) kinematic retargeting (GMR and Ego-IK), and (iii) simulation tracking (Sim-Track). Each route specifies how the body is represented, both in the policy’s input state $s _ { t }$ and in the action labels it predicts, while root-orientation and hand targets are shared across all interfaces. The first route keeps the body in human space, replacing $q _ { t } ^ { \mathrm { H } }$ with human-space coordinates, whereas the other two produce $q _ { t } ^ { \mathrm { H } }$ in the robot action interface. Our Hi-H2H adopts Ego-IK, based on the comparison in Section 4.3.
+
+(i) Human-space supervision. This route uses the recorded human motion directly, without retargeting the body to the robot. Full and Sparse supervise the policy with human body positions and orientations expressed in the local root frame, which makes the representation independent of where the demonstrator stands in the scene. Full retains 20 body keypoints and thus preserves the complete geometry of the human pose, whereas Sparse selects only the head, chest, hands, and feet. In both cases, the policy reads and predicts human-space coordinates rather than robot joint angles.
+
+(ii) Kinematic retargeting. GMR and Ego-IK convert human motion into robot joint trajectories through kinematic optimization. GMR [1] derives a reference joint configuration from relative human segment orientations and solves for robot joint angles while also tracking wrist and ankle positions.
+
+Ego-IK, our main route, matches hand and foot placement relative to the head to retain the spatial relationships associated with the egocentric observation. After coordinate calibration, we constrain the head position and forward direction to their targets at each frame. Wrist and ankle position targets are expressed in a head-centered frame defined by the forward direction and gravity. Under the head constraints, we jointly optimize the whole-body configuration to track these targets, using a human posture prior as a soft regularizer and temporal terms to encourage motion continuity.
+
+At iteration k for frame $t ,$ we linearize the residuals and solve a constrained, damped least-squares problem:
+
+$$
+\Delta \xi_ {t, k} ^ {*} = \underset {\Delta \xi \in \mathcal {C} _ {t, k}} {\arg \min} \frac {1}{2} \| J _ {t, k} \Delta \xi + e _ {t, k} \| _ {2} ^ {2} + \frac {\lambda}{2} \| \Delta \xi \| _ {2} ^ {2},\tag{2}
+$$
+
+The vector $e _ { t , k }$ stacks the weighted tracking, posture-prior, and temporal residuals. Here, $\Delta \xi$ is an update in the solver’s reduced coordinates. A tangent basis $B _ { t , k }$ maps it to a generalized-coordinate update while preserving head position and gaze direction to first order. The reduced Jacobian is $J _ { t , k } = \bar { J } _ { t , k } B _ { t , k }$ , where $\widetilde { J } _ { t , k }$ is the Jacobian before reduction. The feasible set $\mathcal { C } _ { t , k }$ represents the reduced joint-limit, temporal, floor, and other enabled geometric constraints. After each candidate update, the solver reanchors the head and checks feasibility.
+
+(iii) Simulation tracking. Sim-Track uses a pretrained whole-body tracker to follow six-link references in physics simulation. Its references are the pelvis, torso, hands, and feet, so both its point set and its prediction space differ from Sparse. At each step, the tracker takes a reference history $\mathcal { R } _ { t }$ <sub>t</sub> and a feedback history $\ \mathcal { O } _ { t } . \ \mathcal { R } _ { t }$ contains ten frames of reference features: the pelvis orientation relative to the current robot base, and the torso, wrist, and foot poses expressed in the reference pelvis frame. ${ \mathcal { O } } _ { t }$ contains root-orientation tracking errors, base angular velocities, joint positions and velocities, and previous actions over the same ten steps. The tracker produces joint commands, while simulated execution provides the body labels:
+
+$$
+\begin{array}{c} u _ {t} = \pi_ {6 \mathrm{KP}} (\mathcal {R} _ {t}, \mathcal {O} _ {t}), \\ q _ {t} ^ {\mathrm{cmd}} = q ^ {\mathrm{default}} + \sigma \odot u _ {t}, \quad q _ {t} ^ {\mathrm{H}} = q _ {t} ^ {\mathrm{sim}}. \end{array}\tag{3}
+$$
+
+Here, $u _ { t } \in \mathbb { R } ^ { n _ { q } }$ is the control action, $\sigma$ is the per-joint scale, and $q ^ { \mathrm { d e f a u l t } }$ is the default joint configuration. We record the executed joint angles $q _ { t } ^ { \mathrm { s i m } }$ after each simulation step. $q _ { t } ^ { \mathrm { H } } \in \mathbb { R } ^ { 2 9 }$ denotes the robot body-joint labels used for human mid-training. The complete observation definitions and controller settings are given in Appendix C.
+
+All these variants use the robot action interface during post-training.
+
+Visually Conditioned Motion Mid-Training. The five supervision interfaces provide alternative motion targets for mid-training a pretrained policy on the same human demonstrations. For each window beginning at frame t, the policy conditions on the egocentric image, subtask instruction, and current motion state, $c _ { t } = ( I _ { t } , \ell _ { t } , s _ { t } ^ { \mathrm { H } } )$ , to predict a future action chunk $A _ { t } ^ { \mathrm { H } } = ( a _ { t } ^ { \mathrm { H } } , \dots , \overset { \cdot } { a _ { t + K - 1 } } )$ . Both the current state and predicted actions use the selected body representation, either human keypoints or robot joint configurations, while sharing the same root-orientation and hand representations across all routes.
+
+To learn this conditional distribution over action chunks, we use grouped flow matching. Let Y be the normalized target chunk and $\epsilon \sim \mathcal { N } ( 0 , I )$ Gaussian noise. At flow time $\tau \in [ 0 , 1 ]$ , the policy receives $Z _ { \tau } = ( 1 - \tau ) \epsilon + \tau Y$ and predicts the velocity $\hat { v } = v _ { \theta } ( Z _ { \tau } , \tau , c _ { t } )$ toward the target, with objective
+
+$$
+\mathcal {L} _ {\mathrm{act}} = \mathbb {E} \left[ \frac {1}{| \mathcal {G} |} \sum_ {g \in \mathcal {G}} \operatorname{MSE} \bigl (\hat {v} _ {g}, (Y - \epsilon) _ {g} \bigr) \right],\tag{4}
+$$
+
+where G contains the valid body, root, and hand groups. We mask invalid labels and frames outside the annotated subtask interval, then weight the groups equally so that larger body representations do not dominate the loss.
+
+This action objective is shared by our GR00T and Faster-WAM instantiations. GR00T conditions its hand branch on body action features and is trained with $\mathcal { L } _ { \mathrm { a c t } }$ . FasterWAM additionally predicts future video alongside actions, so its mid-training objective also supervises the visual evolution associated with the action sequence:
+
+$$
+\begin{array}{c} \mathcal {L} _ {\mathrm{GR00T}} = \mathcal {L} _ {\mathrm{act}}, \\ \mathcal {L} _ {\mathrm{FasterWAM}} = \mathcal {L} _ {\mathrm{act}} + \mathcal {L} _ {\mathrm{video}}, \end{array}\tag{5}
+$$
+
+where $\mathcal { L } _ { \mathrm { v i d e o } }$ is the flow-matching loss over future video latents. For both backbones, action inference integrates the learned velocity field to transform noise into an action chunk conditioned on $c _ { t }$ . We retain these objectives and parameter update rules during robot post-training. Appendix D specifies the masking, backbone architecture, and trainable modules.
+
+For the robot post-training and deployment, please refer to Appendix E.
+
+## 4. Experiments
+
+Our experiments answer three questions. Q1: Which human data is most useful (Section 4.2)? Q2: Which body supervision interface works best for transfer (Section 4.3)? Q3: How much robot data does human mid-training save (Section 4.4)?
+
+## 4.1. Experimental Setup
+
+Platform and deployment. We evaluate Hi-H2H on a Tiangong 3.0 [3] humanoid equipped with Reno2 hands [5]. The policy receives an egocentric image from a headmounted Gemini 336 camera [27] together with proprioceptive feedback, and predicts references for 29 body joints, root orientation, and 12 hand control channels. Inference runs on an onboard NVIDIA Jetson Thor [24]. A whole-body controller tracks the body and root references while maintaining balance, and the hand interface executes the hand commands. The policy replans from updated observations in a recedinghorizon loop, and real-time chunking maintains continuity during asynchronous inference. Appendix E describes the execution settings.
+
+Real-world tasks. We evaluate five tasks that require coordinated locomotion and manipulation. A trial succeeds only if the robot completes the full task.
+
+T1: Table approach and chair relocation. The robot walks to the conference table and relocates a chair.
+
+T2: Bottle pickup and paper disposal. The robot picks up a water bottle and a paper ball, turns, and disposes of the paper ball.
+
+T3: Bin approach and trash disposal. The robot walks to the trash bin and deposits the trash inside it.
+
+T4: Door opening, remote retrieval and return. The robot opens a door, walks to the conference table, picks up a remote control from a box, and returns it to the box.
+
+T5: Blackboard repositioning. The robot changes the position of the blackboard.
+
+Data, baselines, and training. We collect approximately 25 hours of human data in the target environment using the wearable system of Section 3.2. To study domain alignment in Section 4.2, we also curate 25-hour subsets from two external egocentric datasets, EgoSuite and Xperience. Realrobot data are collected through teleoperation of a Tiangong 3.0 humanoid equipped with Reno2 dexterous hands and a head-mounted Gemini 336 camera for egocentric image capture. We instantiate Hi-H2H with two backbones, GR00T N1.7 and FasterWAM. For each backbone, the Robot-only baseline starts from the base pretrained weights and uses the same robot data and post-training settings as Hi-H2H; Hi-H2H additionally undergoes human motion mid-training first. Human mid-training and robot post-training each run for 30,000 steps in every setting, and checkpoints are selected by validation performance. The robot-data budgets are nested, with each smaller budget a subset of the next larger one. The human-data budgets are constructed in the same way from complete recordings, as detailed in Appendix B.
+
+Evaluation protocol. For each policy setting, we conduct 10 trials per task on the real robot and 10 in simulation, with a different evaluation seed for each trial. For simulation, we reconstruct the task scenes from photographs using GPT-6 Astra [26] and evaluate the policies in Isaac Lab [22]. Initial robot poses are task-dependent, and simulation initialization follows the real-robot setup. Real and simulated evaluations use the same checkpoint, without simulation-specific adaptation. Success is judged by human review of task completion, and mean success weights the five tasks equally.
+
+Table 1. Human mid-training improves success and sample efficiency. Hi-H2H matches baseline performance using 2× to 3× fewer robot demonstrations. Icons correspond to T1–T5 from left to right.
+
+<table><tr><td>Method</td><td>Human (h)</td><td>Robot (min)</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td colspan="2">Mean (%) ↑</td></tr><tr><td>GR00T (robot-only)</td><td>0</td><td>80</td><td>2/10</td><td>3/10</td><td>2/10</td><td>3/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>3/10</td><td>0/10</td><td>0/10</td><td>8</td><td>18</td></tr><tr><td>GR00T (robot-only)</td><td>0</td><td>120</td><td>4/10</td><td>6/10</td><td>5/10</td><td>5/10</td><td>6/10</td><td>6/10</td><td>6/10</td><td>6/10</td><td>4/10</td><td>3/10</td><td>50</td><td>52</td></tr><tr><td>GR00T (robot-only)</td><td>0</td><td>360</td><td>10/10</td><td>10/10</td><td>9/10</td><td>8/10</td><td>8/10</td><td>7/10</td><td>9/10</td><td>9/10</td><td>6/10</td><td>7/10</td><td>84</td><td>82</td></tr><tr><td>GR00T + Hi-H2H</td><td>25</td><td>120</td><td>10/10</td><td>10/10</td><td>8/10</td><td>7/10</td><td>10/10</td><td>9/10</td><td>9/10</td><td>10/10</td><td>5/10</td><td>7/10</td><td>84</td><td>86</td></tr><tr><td>FasterWAM (robot-only)</td><td>0</td><td>80</td><td>0/10</td><td>2/10</td><td>0/10</td><td>0/10</td><td>7/10</td><td>7/10</td><td>3/10</td><td>4/10</td><td>0/10</td><td>0/10</td><td>20</td><td>26</td></tr><tr><td>FasterWAM (robot-only)</td><td>0</td><td>120</td><td>4/10</td><td>7/10</td><td>5/10</td><td>4/10</td><td>3/10</td><td>4/10</td><td>4/10</td><td>7/10</td><td>1/10</td><td>3/10</td><td>34</td><td>50</td></tr><tr><td>FasterWAM (robot-only)</td><td>0</td><td>240</td><td>10/10</td><td>9/10</td><td>7/10</td><td>6/10</td><td>8/10</td><td>9/10</td><td>8/10</td><td>9/10</td><td>5/10</td><td>6/10</td><td>76</td><td>78</td></tr><tr><td>FasterWAM + Hi-H2H</td><td>25</td><td>120</td><td>9/10</td><td>10/10</td><td>7/10</td><td>7/10</td><td>8/10</td><td>9/10</td><td>8/10</td><td>10/10</td><td>6/10</td><td>6/10</td><td>76</td><td>84</td></tr></table>
+
+## 4.2. Which Human Data Helps?
+
+We next investigate what kind of human data is most effective when data volume is held fixed. We compare six human datasets of roughly 25 hours each, all processed through the exact same pipeline: human motion is retargeted via Ego-IK for mid-training, followed by 80 minutes of robot post-training with GR00T N1.7—a low-data regime chosen to prevent abundant robot demonstrations from masking differences in human data quality. The six groups vary only in their data source and alignment with the target domain. G1 comprises our in-domain demonstrations collected in the target environment. G2 is randomly sampled from two external datasets, EgoSuite [17] and Xperience [31]. G3–G6 are curated from these same external datasets based on their similarity to the robot demonstrations: G3 aligns in both motion and visual appearance, G4 in motion only, G5 in visual appearance only, and G6 in neither. To control for confounding factors across G2–G6, all five subsets maintain identical dataset proportions, motion category distributions, and clipduration profiles. Motion proximity compares body-motion sequences with robot demonstrations using dynamic time warping [32], and appearance proximity compares frozen DINOv3 [34] embeddings of the scene images; Appendix F describes the distance thresholds and sampling procedure.
+
+Visual and motion relevance both contribute. Aligning either visual appearance or motion alone outperforms matching neither (G6), while combining both yields the strongest performance among all external groups (Figure 3(a)). Specifically, G3 achieves 60% real-world and 66% simulated mean success. In the real world, this substantially surpasses matching motion alone (G4 at 22%) or visual appearance alone (G5 at 28%)—demonstrating a clear synergistic effect. The exact same performance ranking holds in simulation.
+
+![](images/2bddc27cdac1a12c0003ca31841a2e409cfb2c168fcb769a363de6f4582319ff.jpg)  
+Figure 3. Relevant human data supports transfer; random additions can weaken it. (a) G1 and G2 are office and randomdata references; G3–G6 vary in visual and motion relevance. (b) We retain 25 h of G3 and add randomly sampled human data.
+
+Poorly matched data can be worse than no human data. Under the same 80-minute robot budget and evaluation protocol, the Robot-only baseline reaches 8% real-world and 18% simulated mean success. Notably, both randomly sampled (G2) and doubly mismatched (G6) external data underperform this baseline in both environments. Indiscriminate or poorly aligned human data can thus induce negative transfer rather than helping, underscoring the critical role of domain and task relevance in human mid-training.
+
+More random data can weaken transfer. We further add 25, 50, and 100 hours of randomly sampled human data to G3, while keeping robot post-training fixed at 80 minutes (Figure 3(b)). Adding 25 hours reduces real-world and simulated mean success from 60% and 66% to 24% and 38%, respectively. Performance continues to decline as the random pool grows, reaching 4% and 10% with 100 added hours, below the Robot-only baseline in both environments (Table 1). Random additions dilute task-relevant supervision under a fixed training budget. These results highlight the importance of data relevance when scaling human mid-training.
+
+Interpretation. Visual and motion relevance offer complementary supervision for loco-manipulation. Visual alignment grounds actions in relevant target objects and scene layouts, whereas motion alignment supplies transferable approach trajectories and whole-body postures. Together, they bridge the transition from navigation to grasping or placement, explaining why G3 markedly outperforms the single-factor groups. Finally, G1—consisting of complete, in-domain demonstrations from the target environment—achieves the highest overall success, further confirming the value of collecting human data closely aligned with both the robot’s environment and kinematics.
+
+## 4.3. Which Supervision Interface Works Best?
+
+Finally, we investigate how human motion should be represented as supervision to maximize downstream robot posttraining gains, comparing Full, Sparse, GMR, Ego-IK, and Sim-Track on the exact same human recordings. These five interfaces span three categories: Full and Sparse retain human-space body coordinates, GMR and Ego-IK generate robot joint targets via kinematic retargeting, and Sim-Track uses joint trajectories executed by a physics-based simulation tracker. All five variants share identical visual observations, language instructions, root and hand labels, and temporal windows. Each model uses GR00T N1.7, mid-trained on 25 hours of human data and post-trained on the full 360- minute robot dataset—allowing us to test whether different supervision interfaces still yield distinct gains even when downstream robot data is abundant—while Robot-only is trained solely on those 360 minutes without human midtraining.
+
+Offline evaluation. To systematically benchmark all five supervision interfaces without incurring prohibitive realrobot rollout overhead, we evaluate open-loop action prediction offline on 60 minutes of held-out real-robot test recordings, comparing predicted actions against recorded reference commands across four metrics. Body joint MAE measures the mean absolute angular error across all 29 body joints, in degrees. $K P E _ { 4 }$ measures the mean Euclidean position error at the origins of the two wrist and two ankle links, in millimeters, computed via forward kinematics with the robot URDF while setting root translation to zero and root rotation to the identity. Root orientation error measures the SO(3) geodesic angle in degrees after converting 6D rotations into rotation matrices via Gram–Schmidt orthogonalization. Hand MAE measures the mean absolute error over the 12 hand actuator channels on the 0–1000 command scale. Each metric is averaged over valid frames within a recording and then weighted equally across recordings. Figure 4 reports percentage error reductions relative to Robot-only; absolute errors and recording-level standard deviations are provided in Appendix H.
+
+![](images/a28c62297e7ee81a97c2019fd253f9972e23913049d73d214ae479e90b291c7c.jpg)  
+Figure 4. Robot-space supervision improves body prediction. Cells report error reduction (%) relative to Robot-only; Full/Sparse use human poses; GMR/Ego-IK use kinematic retargeting; Sim-Track uses simulated execution.
+
+Robot-space supervision yields larger gains than humanspace supervision. Among the five interfaces, Ego-IK achieves the largest reductions in both body joint and endpoint errors (Figure 4). Relative to Robot-only, Ego-IK reduces body joint MAE by 18.03% and $\mathrm { K P E _ { 4 } }$ by 18.59%. While the human-space interfaces (Full and Sparse) also improve body prediction over Robot-only, they reduce endpoint error by only 2.89% and 4.58%, respectively. This substantial gap indicates that supervising directly in the robot’s joint space yields far stronger transfer to downstream robot control than retaining human-space coordinates.
+
+How robot-space targets are constructed also matters. Within the robot-space interfaces, Ego-IK also surpasses both GMR and Sim-Track in endpoint prediction, whereas GMR and Sim-Track reduce KPE<sub>4</sub> by 13.98% and 13.05%, respectively. Because all three share the same robot joint representation, their differing gains highlight the importance of how the targets are constructed. Specifically, Ego-IK jointly solves for whole-body configurations aligned to headrelative wrist and ankle targets, preserving the spatial geometry coupled to the egocentric observation—which directly accounts for its superior joint and endpoint accuracy. Root orientation errors remain comparable across all five interfaces, while GMR achieves the lowest hand MAE. Given its superior body prediction accuracy, we adopt Ego-IK as our default supervision interface throughout all other experiments.
+
+![](images/4077913f3ec9054172022a405220c61f6ea8676dbcc63bbab1e4a63987717027.jpg)  
+Figure 5. Human demonstrations improve robot-data efficiency. (a,b) Robot-only budget sweeps; diamonds denote Hi-H2H with 25 h of human and 120 min of robot data. (c,d) Humandata sweeps with 120 min of robot data. Blue/orange indicate GR00T/FasterWAM. Each point averages five tasks with 10 trials per task and environment.
+
+## 4.4. Robot Data Efficiency
+
+We evaluate data efficiency by comparing two adaptation pipelines for GR00T and FasterWAM: Robot-only, which fine-tunes the pretrained policy directly on robot demonstrations, and Hi-H2H, which incorporates human mid-training before undergoing the exact same robot post-training stage. For Robot-only, we sweep robot-data budgets across 10, 20, 40, 80, 120, 240, and 360 minutes. For Hi-H2H, our default setup pairs 25 hours of human data with 120 minutes of robot data. To isolate the effect of human data scale, we also vary the human dataset across 1, 5, 10, and 25 hours while holding the robot budget constant at 120 minutes. Complete per-task results for all robot-data budgets are provided in Appendix I.
+
+Higher success with the same robot data. Human midtraining gives both policy backbones a substantially stronger initialization for robot post-training. Given the same 120 minutes of robot data, real-world mean success jumps from 50% to 84% for GR00T and from 34% to 76% for Faster-WAM (Table 1). This advantage carries over to simulation, where Hi-H2H reaches 86% with GR00T and 84% with FasterWAM, outperforming Robot-only (52% and 50%) by a wide margin. Together, these results show that human mid-training enables both architectures to extract far more capability from a fixed robot dataset.
+
+![](images/3feb9505d0fa79a8fb7407528550ab1e638b51f849264f3e967290ce6a2ae4e9.jpg)  
+Figure 6. Illustration of walking-route differences. Hi-H2H (left) takes a more direct route from the table to the trash bin, whereas Robot-only (right) follows a detour with additional turns.
+
+Less robot data for the same success. These sampleefficiency gains sharply cut the physical robot data needed to reach a given performance threshold. With just 120 minutes of robot data, Hi-H2H matches the real-world mean success of Robot-only trained on 360 minutes for GR00T and 240 minutes for FasterWAM (Figure 5)—representing a 66.7% and 50% reduction in robot data, respectively. At larger budgets, simply scaling up homogeneous robot data yields diminishing returns in our setting: expanding the robot dataset from 240 to 360 minutes by adding more teleoperated demonstrations of comparable quality across the same task suite improves real-world mean success by only two percentage points for both backbones.
+
+Lower collection cost. Practically, human mid-training reduces reliance on costly, hardware-bound robot data collection to achieve the same task performance. Unlike robot teleoperation, human data is captured directly as a person performs tasks naturally, without operating the humanoid hardware. In our setup, collecting teleoperated demonstrations on a single robot requires a four-person crew (for robot teleoperation, safety monitoring, host-computer operation, and scene resetting), yielding roughly 120 minutes of raw recordings over an eight-hour shift and only about 60 minutes of usable robot data after quality filtering. By contrast, a single collector can record roughly 6 hours of usable human demonstrations over the same period—a 6× increase in daily data throughput and a 24× gain in per-operator efficiency.
+
+Effect of human data scale. The gains from human midtraining depend heavily on the scale of the human dataset. With the robot budget fixed at 120 minutes, adding just 1 hour of human data offers negligible improvement over Robot-only. Scaling the human data to 5, 10, and 25 hours, however, drives steady, monotonic gains for both GR00T and FasterWAM across both real-world and simulation evaluations (Figure 5).
+
+Qualitative behavior. Beyond higher success rates, human mid-training shifts the robot toward more natural, humanlike execution (Figure 6). When moving from the table to the trash bin, Robot-only policies take a wide, curved route that mirrors the teleoperated demonstrations, where operators deliberately leave extra clearance to avoid scene collisions and hardware damage. After human mid-training, the robot adopts more human-like navigation and gait patterns—taking a direct path to the bin and walking fluidly with fewer short corrective steps.
+
+## 5. Conclusion
+
+We presented Hi-H2H, a framework for data-efficient humanto-humanoid transfer in loco-manipulation. Our wearable system collects synchronized egocentric video, whole-body motion, and hand motion in the target task environment. We construct robot-aligned supervision through head-anchored Ego-IK and hand motion retargeting, providing a shared action interface for human mid-training and robot post-training. Experiments across five long-horizon tasks and two policy backbones demonstrate that Hi-H2H substantially reduces the need for real-robot demonstrations. Our ablations further establish the effectiveness of robot joint-space supervision and the complementary roles of visual and motion relevance in human-to-humanoid transfer.
+
+## LLM Usage Statement
+
+We used GPT-6 Astra to assist with reconstructing simulation scenes from photographs and help grammar checking and language polishing of the Experiments section. Claude Opus 5.5 and Grok 4.7 assisted with code development and debugging during the experimental validation stage. The authors take full responsibility for the final text, figures, code, experimental results, and scientific conclusions.
+
+## References
+
+[1] Joao Pedro Araujo, Yanjie Ze, Pei Xu, Jiajun Wu, and C. Karen Liu. Retargeting matters: General motion retargeting for humanoid motion tracking. In 2026 IEEE International Conference on Robotics and Automation (ICRA), 2026.
+
+[2] Prithviraj Banerjee, Sindi Shkodrani, Pierre Moulon, Shreyas Hampali, Shangchen Han, Fan Zhang, Linguang Zhang, Jade Fountain, Edward Miller, Selen Basol, et al. Hot3d: Hand and object tracking in 3d from egocentric multi-view videos. In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition, pages 7061–7071. IEEE, 2025.
+
+[3] Beijing Innovation Center of Humanoid Robotics. Tiangong 3.0. https://www.x-humanoid.com/detail/jstg. html.
+
+[4] Qingwei Ben, Feiyu Jia, Jia Zeng, Junting Dong, Dahua Lin, and Jiangmiao Pang. Homie: Humanoid loco-
+
+manipulation with isomorphic exoskeleton cockpit. arXiv preprint arXiv:2502.13013, 2025.
+
+[5] BrainCo. Revo 2 Dexterous Hand: Product Manual. https://www.brainco- hz.com/docs/revolimb- hand/ revo2/parameters.html.
+
+[6] Yukang Cao, Haozhe Xie, Beichen Wen, Runmao Yao, Yinghao Liu, Yue Huang, Zhichao Liao, Yunxiang Wang, Haiheng Liu, Xingshun Tian, et al. Ace-data-0: Human-centric ambient capture as embodied data engine. arXiv preprint arXiv:2607.28625, 2026.
+
+[7] Chi-Lam Cheang, Guangzeng Chen, Ya Jing, Tao Kong, Hang Li, Yifeng Li, Yuxiao Liu, Hongtao Wu, Jiafeng Xu, Yichu Yang, et al. Gr-2: A generative videolanguage-action model with web-scale knowledge for robot manipulation. arXiv preprint arXiv:2410.06158, 2024.
+
+[8] Dima Damen, Hazel Doughty, Giovanni Maria Farinella, Antonino Furnari, Evangelos Kazakos, Jian Ma, Davide Moltisanti, Jonathan Munro, Toby Perrett, Will Price, et al. Rescaling egocentric vision: Collection, pipeline and challenges for epic-kitchens-100. International Journal ofComputer Vision, 130(1):33– 55, 2022.
+
+[9] Yufan Deng and Daquan Zhou. Humannet: Scaling human-centric video learning to one million hours. arXiv preprint arXiv:2605.06747, 2026.
+
+[10] Ziluo Ding, Haobin Jiang, Yuxuan Wang, Zhenguo Sun, Yu Zhang, Xiaojie Niu, Ming Yang, Weishuai Zeng, Xinrun Xu, and Zongqing Lu. Jaeger: Duallevel humanoid whole-body controller. arXiv preprint arXiv:2505.06584, 2025.
+
+[11] Kristen Grauman, Andrew Westbury, Eugene Byrne, Zachary Chavis, Antonino Furnari, Rohit Girdhar, Jackson Hamburger, Hao Jiang, Miao Liu, Xingyu Liu, et al. Ego4d: Around the world in 3,000 hours of egocentric video. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition, pages 18995– 19012, 2022.
+
+[12] Kristen Grauman, Andrew Westbury, Lorenzo Torresani, Kris Kitani, Jitendra Malik, Triantafyllos Afouras, Kumar Ashutosh, Vijay Baiyya, Siddhant Bansal, Bikram Boote, et al. Ego-exo4d: Understanding skilled human activity from first-and third-person perspectives. In Proceedings ofthe IEEE/CVF conference on computer vision and pattern recognition, pages 19383– 19400, 2024.
+
+[13] Yingdong Hu, Haodong Zhu, Boyuan Zheng, Yihang Hu, Tong Zhang, Zunhao Chen, Junming Zhao,
+
+Ruiqian Nai, and Yang Gao. Openhlm: An empirical recipe for whole-body humanoid loco-manipulation. arXiv preprint arXiv:2606.22174, 2026.
+
+[14] Haoran Jiang, Jin Chen, Qingwen Bu, Li Chen, Modi Shi, Yanjie Zhang, Delong Li, Chuanzhe Suo, Hongyang Li, et al. Wholebodyvla: Towards unified latent vla for whole-body loco-manipulation control. In International Conference on Learning Representations, pages 157438–157461, 2026.
+
+[15] Siddharth Karamcheti, Suraj Nair, Annie S Chen, Thomas Kollar, Chelsea Finn, Dorsa Sadigh, and Percy Liang. Language-driven representation learning for robotics. arXiv preprint arXiv:2302.12766, 2023.
+
+[16] Simar Kareer, Dhruv Patel, Ryan Punamiya, Pranay Mathur, Shuo Cheng, Chen Wang, Judy Hoffman, and Danfei Xu. Egomimic: Scaling imitation learning via egocentric video. In 2025 IEEE International Conference on Robotics and Automation (ICRA), pages 13226–13233. IEEE, 2025.
+
+[17] Lightwheel. EgoSuite-Open100K: A Fully Annotated Open Egocentric Human Dataset. https://huggingface. co/collections/LightwheelAI/egosuite-open100k, 2026. Dataset.
+
+[18] Kevin Lin, Ajay Mandlekar, Caelan Reed Garrett, Nikita Chernyadev, Yu Fang, Runyu Ding, Yuqi Xie, Linxi Fan, and Yuke Zhu. Humanoidmimicgen: Data generation for loco-manipulation via whole-body planning and adaptation. In ICRA 2026 Workshop on Synthetic Datafor Robot Learning, 2026.
+
+[19] Yangcen Liu, Shuo Cheng, Xinchen Yin, Woo Chul Shin, Alfred Cueva, Yiran Yang, Zhenyang Chen, Chuye Zhang, and Danfei Xu. Egoengine: From egocentric human videos to high-fidelity dexterous robot demonstrations, 2026.
+
+[20] Lingni Ma, Yuting Ye, Fangzhou Hong, Vladimir Guzov, Yifeng Jiang, Rowan Postyeni, Luis Pesqueira, Alexander Gamino, Vijay Baiyya, Hyo Jin Kim, et al. Nymeria: A massive collection of multimodal egocentric daily motion in the wild. In European Conference on Computer Vision, pages 445–465. Springer, 2024.
+
+[21] MANUS. Metagloves Pro. https://www.manus-meta. com/products/metagloves-pro.
+
+[22] Mayank Mittal, Pascal Roth, James Tigue, Antoine Richard, Octi Zhang, et al. Isaac lab: A gpu-accelerated simulation framework for multi-modal robot learning. arXiv preprint arXiv:2511.04831, 2025.
+
+[23] Noitom. Perception Neuron Link. https://www.noitom. com.cn/perception-neuron-link.html.
+
+[24] NVIDIA. Jetson Thor. https://www.nvidia.com/enus/autonomous-machines/embedded-systems/jetsonthor/.
+
+[25] NVIDIA, Johan Bjorck, Nikita Cherniadev Fernando Castañeda, Xingye Da, Runyu Ding, Linxi "Jim" Fan, Yu Fang, Dieter Fox, Fengyuan Hu, Spencer Huang, Joel Jang, Zhenyu Jiang, Jan Kautz, Kaushil Kundalia, Lawrence Lao, Zhiqi Li, Zongyu Lin, Kevin Lin, Guilin Liu, Edith Llontop, Loic Magne, Ajay Mandlekar, Avnish Narayan, Soroush Nasiriany, Scott Reed, You Liang Tan, Guanzhi Wang, Zu Wang, Jing Wang, Qi Wang, Jiannan Xiang, Yuqi Xie, Yinzhen Xu, Zhenjia Xu, Seonghyeon Ye, Zhiding Yu, Ao Zhang, Hao Zhang, Yizhou Zhao, Ruijie Zheng, and Yuke Zhu. GR00T N1: An open foundation model for generalist humanoid robots. In ArXiv Preprint, 2025.
+
+[26] OpenAI. GPT-6 Astra. https://developers.openai.com/ api/docs/models/gpt-6-astra.
+
+[27] Orbbec. Gemini 336. https ://www. orbbec . com/ products/stereo-vision-camera/gemini-336/.
+
+[28] PICO. PICO 4 Ultra. https://www.picoxr.com/global/ products/pico4-ultra.
+
+[29] Chuan Qin, Shaoting Zhu, Siyuan Luo, Siqiao Huang, Hongyu Zhao, Shanaka Baduge, and Hang Zhao. Wbwam: Heterogeneous body-hand pre-training for humanoid loco-manipulation, 2026.
+
+[30] Ilija Radosavovic, Tete Xiao, Stephen James, Pieter Abbeel, Jitendra Malik, and Trevor Darrell. Real-world robot learning with masked visual pre-training. In Conference on Robot Learning, pages 416–426. PMLR, 2023.
+
+[31] Ropedia. Xperience-10m: A large-scale egocentric multimodal dataset with structured 3d/4d annotations, 2026. Dataset.
+
+[32] Hiroaki Sakoe and Seibi Chiba. Dynamic programming algorithm optimization for spoken word recognition. IEEE transactions on acoustics, speech, and signal processing, 26(1):43–49, 1978.
+
+[33] Zehong Shen, Huaijin Pi, Yan Xia, Zhi Cen, Sida Peng, Zechen Hu, Hujun Bao, Ruizhen Hu, and Xiaowei Zhou. World-grounded human motion recovery via gravity-view coordinates. In SIGGRAPH Asia 2024 Conference Papers, pages 1–11, 2024.
+
+[34] Oriane Siméoni, Huy V Vo, Maximilian Seitzer, Federico Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov, Marc Szafraniec, Seungeun Yi, Michaël Ramamonjisoa, et al. Dinov3. arXiv preprint arXiv:2508.10104, 2025.
+
+[35] Matthew Trumble, Andrew Gilbert, Charles Malleson, Adrian Hilton, and John Collomosse. Total capture: 3d human pose estimation fusing video and inertial sensors. In Proceedings of 28th British Machine Vision Conference, pages 1–13, 2017.
+
+[36] Chen Wang, Haochen Shi, Weizhuo Wang, Ruohan Zhang, Li Fei-Fei, and C Karen Liu. Dexcap: Scalable and portable mocap data collection system for dexterous manipulation. arXiv preprint arXiv:2403.07788, 2024.
+
+[37] Lirui Wang, Xinlei Chen, Jialiang Zhao, and Kaiming He. Scaling proprioceptive-visual learning with heterogeneous pre-trained transformers. Advances in neural information processing systems, 37:124420–124450, 2024.
+
+[38] Ye Wang, Pei Lin, Xiong-Hui Chen, Haoqi Yuan, Zhixuan Liang, Yiyang Huang, Anzhe Chen, Zixing Lei, Jie Zhang, Tao Zhang, Haoyang Li, Tong Zhang, Chenxi Xiao, Ziyuan Jiao, and Qin Jin. Ego2robot: Scalable robot data synthesis from egocentric human data, 2026.
+
+[39] Yuxuan Wang, Ming Yang, Gang Ding, Yu Zhang, Weishuai Zeng, Xinrun Xu, Haobin Jiang, and Zongqing Lu. From experts to a generalist: Toward general whole-body control for humanoid robots. Advances in Neural Information Processing Systems, 38: 147748–147772, 2026.
+
+[40] Zepeng Wang, Jiangxing Wang, Shiqing Yao, Yu Zhang, Ziluo Ding, Ming Yang, Yuxuan Wang, Haobin Jiang, Chao Ma, Xiaochuan Shi, et al. General humanoid whole-body control via pretraining and fast adaptation. arXiv preprint arXiv:2602.11929, 2026.
+
+[41] Songlin Wei, Hongyi Jing, Boqian Li, Zhenyu Zhao, Jiageng Mao, Zhenhao Ni, Sicheng He, Jie Liu, Xiawei Liu, Kaidi Kang, et al. ψ<sub>0</sub>: An open foundation model towards universal humanoid loco-manipulation. arXiv preprint arXiv:2603.12263, 2026.
+
+[42] Hongtao Wu, Ya Jing, Chilam Cheang, Guangzeng Chen, Jiafeng Xu, Xinghang Li, Minghuan Liu, Hang Li, and Tao Kong. Unleashing large-scale video generative pre-training for visual robot manipulation. In
+
+International Conference on Learning Representations, pages 10641–10662, 2024.
+
+[43] Tianshu Wu, Xiangqi Kong, Yue Chen, Qize Yu, Hang Ye, Jia Li, Yizhou Wang, and Hao Dong. Sugar: A scalable human-video-driven generalizable humanoid loco-manipulation learning framework. arXiv preprint arXiv:2605.20373, 2026.
+
+[44] Chongyang Xu, Jin Chen, Jinhui Ye, Yilun Chen, Yiming Jiang, Zhao Wu, Hu Wei, Lin Qu, Shifeng Zhang, Yisheng He, et al. λ<sub>0</sub>: Scaling open-world egocentric human data for humanoid loco-manipulation. arXiv e-prints, pages arXiv–2610, 2026.
+
+[45] Lujie Yang, Xiaoyu Huang, Zhen Wu, Angjoo Kanazawa, Pieter Abbeel, Carmelo Sferrazza, C Karen Liu, Rocky Duan, and Guanya Shi. Omniretarget: Interaction-preserving data generation for humanoid whole-body loco-manipulation and scene interaction. In 2026 IEEE International Conference on Robotics and Automation (ICRA), pages 11691–11698. IEEE, 2026.
+
+[46] Jinglei Zhang, Jiankang Deng, Chao Ma, and Rolandos Alexandros Potamias. Hawor: World-space hand motion reconstruction from egocentric videos. In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition, pages 1805–1815. IEEE, 2025.
+
+[47] Yuhong Zhang, Jing Lin, Ailing Zeng, Guanlin Wu, Shunlin Lu, Yurong Fu, Yuanhao Cai, Ruimao Zhang, Haoqian Wang, and Lei Zhang. Motion-x++: A largescale multimodal 3d whole-body human motion dataset. arXiv preprint arXiv:2501.05098, 2025.
+
+[48] Weiheng Zhao, Haoyi Jiang, Xin Shi, Liu Liu, Fan Huang, Zhizhong Su, Wei Sui, and Xinggang Wang. Faster-wam: Efficient inference-time future conditioning for robust world action models, 2026.
+
+[49] Ruijie Zheng, Dantong Niu, Yuqi Xie, Jing Wang, Mengda Xu, Yunfan Jiang, Fernando Castañeda, Fengyuan Hu, You Liang Tan, Letian Fu, et al. Egoscale: Scaling dexterous manipulation with diverse egocentric human data. arXiv preprint arXiv:2602.16710, 2026.
+
+[50] Yang Zheng, Yanchao Yang, Kaichun Mo, Jiaman Li, Tao Yu, Yebin Liu, C Karen Liu, and Leonidas J Guibas. Gimo: Gaze-informed human motion prediction in context. In European Conference on Computer Vision, pages 676–694. Springer, 2022.
+
+# Hi-H2H: Human Motion Mid-Training for Data-Efficient Humanoid Learning
+
+Supplementary Material
+
+Appendices A–C trace a human recording from capture to the five supervision variants. Appendices D and E describe the policy updates and the commands sent to the robot. The experiments cover the choice of human data (Appendix F), task definitions and closed-loop evaluation (Appendix G), motion prediction errors (Appendix H), and success across training budgets (Appendix I).
+
+## A. Human Demonstration Capture and Annotation
+
+Capture streams. As a demonstrator performs the target tasks in the office, we capture egocentric video using a PICO 4 Ultra headset, crop the left-eye view, and remap it to a perspective image. A Noitom Perception Neuron Link suit and MANUS Metagloves Pro capture whole-body and finger motion, respectively, and stream the data to the host via UDP.
+
+Temporal alignment and annotation. We use the bodymotion stream as the reference timeline and timestamp each incoming body sample and video frame with the same monotonic host clock. For each body sample at time $m _ { i }$ , we select the video frame with the closest receipt timestamp $v _ { j } ,$ minimizing $| m _ { i } - v _ { j } |$ . We retain both timestamps and their signed difference for each matched pair. Finger-motion samples are aligned to the same body timeline using nearestneighbor timestamp matching. We then manually mark subtask boundaries in the continuous recording and assign a language instruction to each interval. All five supervision variants use the same intervals, images, and instructions.
+
+## B. Recording Splits and Nested Training Subsets
+
+Recording-level split. We retain complete, successfully executed office subtasks with a language instruction and a duration of 1–60 s. Each subtask must have valid pelvis and wrist positions on both sides at least 70% of the time, with no continuous gap longer than 2 s. The resulting pool contains 19,578 subtasks totaling 24.8 h. We reserve approximately 2% of recordings for validation and use the rest for training, keeping all subtasks from the same recording together.
+
+Human mid-training budgets. We use the same validation recordings for all four human-data budgets. To construct the training subsets, we add whole recordings in a fixed order until their cumulative subtask duration reaches each target. The first 110 recordings yield 1.01 h, the first 555 yield 5.00 h, and the first 1,338 yield 10.00 h. The 25 h condition uses the full training split of 24.37 h. Within each subtask, we extract 40-frame windows at 30 Hz with a stride of five frames. Each larger subset therefore retains the same training windows from every recording in the smaller subset.
+
+Approach  
+Grasp  
+Release  
+![](images/07b3346f19b6fcf670ec01a10f355c1790cc54ab548c917beb923413c8243b28.jpg)  
+Figure S1. From a human recording to robot motion. The demonstrator approaches the table, picks up a bottle, and releases it into the bin. From top to bottom, the rows show the headset image, an SMPL-X body fit, the motion-capture skeleton, and the Ego-IK robot pose reconstructed for visualization.
+
+Robot post-training budgets. When varying the amount of human mid-training data, we hold robot post-training fixed at 120 min. For the Robot-only comparison, we use nested subsets of robot data totaling 10, 20, 40, 80, 120, 240, and 360 min.
+
+Table S1. Coordinates used for motion supervision. Body and total dimensions refer to a single frame. Every variant uses the 47-dimensional robot interface during post-training.
+
+<table><tr><td>Variant</td><td>Body target</td><td>Body dim.</td><td>Total</td></tr><tr><td>Full</td><td>20 human poses</td><td>180</td><td>198</td></tr><tr><td>Sparse</td><td>6 human poses</td><td>54</td><td>72</td></tr><tr><td>GMR</td><td>Retargeted joints</td><td>29</td><td>47</td></tr><tr><td>Ego-IK</td><td>Head-anchored IK joints</td><td>29</td><td>47</td></tr><tr><td>Sim-Track</td><td>Executed joints</td><td>29</td><td>47</td></tr></table>
+
+## C. Constructing Motion Labels from Human Demonstrations
+
+The five supervision variants use the same egocentric images, instructions, time windows, root orientations, and hand targets. They differ in how they derive the body label from a human demonstration. Full and Sparse retain root-relative human poses. The other three variants retarget human motion to the same 29 robot joints: GMR and Ego-IK solve for the joint angles kinematically, while Sim-Track obtains them by tracking the motion in physics simulation.
+
+## C.1. Shared Coordinates and Human Poses
+
+Shared action coordinates. Table S1 gives the body representation used in both the current state and the predicted action. For GMR, Ego-IK, and Sim-Track, the action label at frame t is
+
+$$
+a _ {t} ^ {\mathrm{H}} = \left[ (q _ {t} ^ {\mathrm{H}}) ^ {\top}, r _ {t} ^ {\top}, h _ {t} ^ {\top} \right] ^ {\top} \in \mathbb {R} ^ {4 7},\tag{S1}
+$$
+
+where $q _ { t } ^ { \mathrm { H } } \in \mathbb { R } ^ { 2 9 }$ contains the robot body joint angles in radians, $r _ { t } \in \mathbb { R } ^ { 6 }$ encodes the root orientation, and $h _ { t } \in \mathbb { R } ^ { 1 2 }$ contains the hand actuator targets. We convert the recorded pelvis orientation to the robot axis convention and retain the first two columns of its rotation matrix. During training, we apply one yaw rotation to all root orientations in a window, including the current frame.
+
+Root-relative human poses. Full and Sparse express each body segment relative to the demonstrator’s pelvis at the same instant. Both its position and its orientation are measured in the moving pelvis frame. Let $^ A T _ { B }$ denote the pose of frame B expressed in frame A. Given the world poses of the human pelvis P and segment b at time $t ,$ we compute
+
+$$
+{ } ^ { P } T _ { b , t } = \left( ^ { W } T _ { P , t } \right) ^ { - 1 } { } ^ { W } T _ { b , t } .\tag{S2}
+$$
+
+Each relative pose contributes three position coordinates and six orientation coordinates. Full retains 20 non-root segments, yielding 180 body coordinates. Sparse retains the head, chest, both hands, and both feet, yielding 54. These coordinates replace $q _ { t } ^ { \mathrm { H } }$ in the state and action. With the shared root and hand channels, the total dimensions are 198 for Full and 72 for Sparse.
+
+Hand actuator targets. We express finger motion in each palm frame. Flexion determines one actuator target for each non-thumb finger. For the thumb, we combine flexion with fingertip position matching to obtain two targets. We concatenate the left-hand targets followed by the right-hand targets. Within each hand, the channels are thumb flexion, thumb rotation, index, middle, ring, and little finger. All twelve use the native actuator scale of 0–1000.
+
+## C.2. Kinematic Retargeting
+
+GMR. Our GMR variant derives a reference robot joint configuration from the relative orientations of human segments. After coordinate and scale correction, it uses robot forward kinematics to evaluate wrist and ankle position errors and foot orientation errors. The weights on the joint reference, endpoint positions, and foot orientations are 1.0, 0.02, and 0.02, respectively. First and second differences of the joint angles have weights of 0.01 and 0.005.
+
+Ego-IK task frames. Ego-IK, the default in Hi-H2H, tracks hand and foot placement relative to the demonstrator’s head. We define task frames on the head, both hands, and both feet. For a task frame e attached to recorded segment b, its target pose in the robot world frame is
+
+$$
+{ } ^ { W } T _ { e , t } ^ { \mathrm{ref} } = { } ^ { W } T _ { M } { } ^ { M } T _ { b , t } { } ^ { b } T _ { e } ,\tag{S3}
+$$
+
+where M is the motion-capture world frame, $w _ { T _ { M } }$ aligns the world frames, and $^ b T _ { e }$ is the fixed segment-to-task transform. Robot forward kinematics gives the corresponding task-frame poses.
+
+We anchor the robot head-frame origin and forward direction to their targets, leaving roll about the gaze axis free. To express the hand and foot targets, we construct a headcentered frame G. Its first axis follows the gaze direction, its second is the normalized cross product of world up with gaze, and its third completes the right-handed frame. For near-vertical gaze, we use the world $y$ axis in place of world up.
+
+Ego-IK objective and constraints. Let x be the floatingbase robot configuration, $p _ { h } ( x )$ the head-frame origin, and $p _ { e } ( x )$ the position of a hand or foot task frame, all positions being expressed in world coordinates. Let $R _ { G } ( x )$ denote the orientation of the robot gaze frame. For an extremity target $\bar { p } _ { e , t } ^ { G }$ expressed in the demonstrator’s gaze frame, the position residual is
+
+$$
+e _ {p, e} (x) = R _ {G} (x) ^ {\top} \big (p _ {e} (x) - p _ {h} (x) \big) - \bar {p} _ {e, t} ^ {G}.\tag{S4}
+$$
+
+The four extremity residuals constrain the placement of the hands and feet. A soft human posture prior guides the choice among whole-body configurations with similar extremity positions.
+
+At each iteration, let e stack the weighted tracking, posture-prior, and temporal residuals, and let $\widetilde J$ be their Jacobian. A tangent basis B maps a reduced increment $\Delta \xi$ to a whole-body increment that preserves head position and gaze to first order. With $J = \stackrel { \sim } { J } B$ , the solver computes the damped update
+
+$$
+\Delta \xi^ {\star} = \underset {\Delta \xi \in \mathcal {C}} {\arg \min}   \frac {1}{2} \| J \Delta \xi + e \| _ {2} ^ {2} + \frac {\lambda}{2} \| \Delta \xi \| _ {2} ^ {2}.\tag{S5}
+$$
+
+The feasible set $\mathcal { C }$ enforces robot joint limits, active bounds on motion between frames, and floor constraints. The solver reanchors the head and checks feasibility before accepting an update. After temporal filtering, it projects the configuration onto the active constraints. We extract the resulting 29 body joint angles as $q _ { t } ^ { \mathrm { H } }$
+
+## C.3. Simulation Tracking
+
+Six-link references. Sim-Track retargets each human demonstration by tracking six robot links in physics simulation. The reference comes from six Noitom segments: Spine, Spine2, both hands, and both feet. We map Spine to the robot pelvis, the hands to the wrist-roll links, and the feet to the ankle-roll links using fixed segment-tolink offsets. For the waist-pitch link, we take the orientation from Spine2 and compute the position from the reference pelvis pose, the torso orientation relative to the pelvis, and the robot’s waist-chain geometry. This accounts for the different locations of the human chest and robot waist joint. Human-height rescaling is disabled.
+
+Tracking observations. At control step k, the tracker uses ten reference frames from k − 9 to k. For each frame $j ,$ we express the waist, wrist, and ankle poses relative to the reference pelvis in that frame. We also express the reference pelvis orientation in the current simulated pelvis frame as $( R _ { k } ^ { \mathrm { s i m } } ) ^ { \top } R _ { j } ^ { \mathrm { r e f } }$ , where both rotations are pelvis orientations in world coordinates. We encode each resulting rotation using its first and third columns. The five link poses and one pelvis orientation contribute $5 ( 3 + 6 ) + 6 = 5 1$ coordinates per frame, or 510 over the ten-frame history.
+
+Feedback covers the same ten control steps. Each step contributes the pelvis orientation error (six coordinates, using the first two rotation-matrix columns), base-frame angular velocity (three), joint positions and velocities relative to their defaults (29 each), and the previous action (29). Concatenating the history of each feedback term gives 960 feedback coordinates, for a total of 1,470 tracker inputs.
+
+Controller. We resample the timestamped human references to the 50 Hz control grid using linear interpolation for positions. For orientations, we align the signs of adjacent quaternions, interpolate their components linearly, and normalize the result. Given the reference history $\mathcal { R } _ { k }$ and feedback history ${ \mathcal { O } } _ { k } ,$ the tracker predicts a 29-dimensional action $u _ { k }$ and converts it to a joint command:
+
+$$
+\begin{array}{r} u _ {k} = \pi_ {\mathrm{6KP}} (\mathcal {R} _ {k}, \mathcal {O} _ {k}), \\ q _ {k} ^ {\mathrm{cmd}} = q ^ {\mathrm{default}} + \sigma \odot u _ {k}. \end{array}\tag{S6}
+$$
+
+The policy is an MLP with four hidden layers of widths 1024, 1024, 512, and 256 and ELU activations. The per-joint scale σ is 0.3 for ankle roll and waist roll, 0.4 for waist pitch, and 0.5 for the remaining joints.
+
+Alignment to the 30 Hz training grid. The controller and training sequence share a time origin at the start of the recording. We store the initial simulated joint configuration at time zero. The command issued at $k / 5 0$ seconds is applied for four 5 ms physics steps. We then read the executed joint angles from joint\_pos and assign them the end time $( k + 1 ) / 5 0$ seconds. Thus, the first command produces the joint state at 20 ms. For training frame t, we linearly interpolate the executed joint angles at $t / 3 0$ seconds to obtain the body label $q _ { t } ^ { \mathrm { H } }$ . We retain valid samples within the recorded interval and pair them with the image, root orientation, and hand targets on the same training timeline.
+
+## D. Policy Architecture and Human Mid-training
+
+Both policies learn to predict a motion sequence from one egocentric image, the subtask instruction, and the current motion state. During human mid-training, the first frame of the selected motion representation supplies this state and marks the start of the target sequence. On the physical robot and in simulation, both policies predict 40 action frames at 30 Hz and replan every 15 frames (0.5 s) within a subtask (Table S2).
+
+GR00T N1.7. We retain the first 16 language layers of the Cosmos-Reason2-2B vision–language backbone. One diffusion transformer predicts body motion and root orientation, and a second predicts the hand targets. Each branch has its own state encoder and action input and output projections. The hand branch attends to the body tokens in the final 16 layers of the body branch. We train both branches together with the vision–language backbone and use Euler integration to generate the action sequence at inference.
+
+FasterWAM. A single action transformer of width 1,024 predicts the body, root, and hand channels jointly. A linear projection maps the motion state to one token, which we append to the text tokens. The action transformer attends to blocks $0 , 4 , \ldots , 2 8$ of the 30-layer Wan2.2-TI2V-5B video transformer, each providing a learned weighted sum of the video keys and values since the previous attended block. During training, each video clip contains nine $2 5 6 \times 3 2 0$ frames sampled at 6 Hz. The first frame conditions the policy, and the remaining eight supervise prediction of future video latents. We update the video and action transformers and the state projection while keeping the text encoder and video autoencoder frozen. At inference, successive action denoising steps reuse the cached video features.
+
+Table S2. Action predictors and closed-loop inference settings. Both policies use the same replanning interval and RTC prefix in real-world and simulated evaluations. Frame counts refer to the 30-Hz action sequence.
+
+<table><tr><td>Setting</td><td>GR00T N1.7</td><td>FasterWAM</td></tr><tr><td>Body and root transformer</td><td>32 layers</td><td>30 layers</td></tr><tr><td>Hand transformer</td><td>16 layers</td><td>shared</td></tr><tr><td>Action denoising steps</td><td>4</td><td>10</td></tr><tr><td>Prediction horizon</td><td colspan="2">40 frames</td></tr><tr><td>Replanning interval</td><td colspan="2">15 frames</td></tr><tr><td>RTC prefix</td><td colspan="2">5 frames</td></tr></table>
+
+Mid-training objective. We apply flow matching to normalized action sequences. Let $v ^ { * }$ denote the target velocity under each backbone’s noise schedule and vˆ its prediction. For each group g (body, root, or hands), we compute the mean squared error over its valid frame–coordinate pairs $\Omega _ { g } ,$
+
+$$
+E _ {g} = \frac {1}{| \Omega_ {g} |} \sum_ {(k, j) \in \Omega_ {g}} (\hat {v} _ {k j} - v _ {k j} ^ {*}) ^ {2}.\tag{S7}
+$$
+
+The action loss gives equal weight to each nonempty group. Its mask excludes invalid targets, frames beyond the annotated subtask, and any clean action prefix supplied as input. GR00T uses the action loss alone. FasterWAM also predicts future video latents, with unit coefficients on the action and video losses.
+
+Optimization. We train each policy for 30,000 AdamW updates per stage, with 1,500 warmup updates to a peak learning rate of $1 0 ^ { - 4 }$ followed by cosine decay. GR00T uses this peak rate for both its backbone and its action branches. In both human mid-training and robot post-training, we set the AdamW weight decay to $1 0 ^ { - 5 }$ for GR00T N1.7 and $1 0 ^ { - 2 }$ for FasterWAM. Both policies use bfloat16 precision, one minibatch per GPU per update, and a gradient-norm limit of 1. Table S3 lists the effective batch sizes and training seed.
+
+Table S3. Optimization settings for human mid-training and robot post-training. Effective batch size is the total number of training examples per optimizer update across eight GPUs.
+
+<table><tr><td>Optimization setting</td><td>Mid-training</td><td>Post-training</td></tr><tr><td colspan="3">GR00T N1.7</td></tr><tr><td>Effective batch size</td><td>512</td><td>512</td></tr><tr><td>Warmup updates</td><td>1,500</td><td>1,500</td></tr><tr><td>Weight decay</td><td> $10^{-5}$ </td><td> $10^{-5}$ </td></tr><tr><td colspan="3">FasterWAM</td></tr><tr><td>Effective batch size</td><td>128</td><td>128</td></tr><tr><td>Warmup updates</td><td>1,500</td><td>1,500</td></tr><tr><td>Weight decay</td><td> $10^{-2}$ </td><td> $10^{-2}$ </td></tr><tr><td colspan="3">Both policies</td></tr><tr><td>Optimizer</td><td>AdamW</td><td>AdamW</td></tr><tr><td>Peak learning rate</td><td> $10^{-4}$ </td><td> $10^{-4}$ </td></tr><tr><td>Schedule after warmup</td><td>Cosine decay</td><td>Cosine decay</td></tr><tr><td>Training updates</td><td>30,000</td><td>30,000</td></tr><tr><td>Training seed</td><td>42</td><td>42</td></tr></table>
+
+## E. Robot Post-training and Deployment
+
+## E.1. Robot Post-training
+
+State and targets. Each window of a teleoperated demonstration starts with a measured robot state comprising 29 body-joint angles, a six-dimensional root orientation, and 12 hand-actuator positions. The policy learns to predict the reference commands recorded over that window in the same 47-dimensional representation. We express root orientation relative to the robot’s heading at the start of the recording. For yaw augmentation, we draw one angle uniformly from [−π, π] per window and apply that rotation about the vertical axis to the measured root orientation and every target root orientation.
+
+Weight transfer. GMR, Ego-IK, and Sim-Track already use the robot action coordinates, so we initialize posttraining with the entire mid-trained policy. Full and Sparse use human pose coordinates for the body. For these two variants, we keep the network architecture and reinitialize only the weights that read or predict the 29 robot joint angles in the state input, noisy-action input, and action output projections. We draw the new weights from $\mathcal { N } ( 0 , 0 . 0 \bar { 2 } ^ { 2 } )$ and set the new biases to zero. The root and hand channels retain their learned mappings, and we copy all remaining parameters from mid-training. The Robot-only baseline starts from the pretrained backbone and otherwise follows the same post-training procedure.
+
+Prefix conditioning. We train the policy to continue a sequence of commands that have already been scheduled for execution. For each training chunk, we draw a prefix length k uniformly from $\{ 0 , \ldots , 6 \}$ , give the policy the first k recorded commands without added noise, and supervise its predictions for the remaining frames. GR00T also uses this conditioning during human mid-training.
+
+## E.2. Real-Robot Deployment
+
+Onboard inference. We run the policy with TensorRT on the onboard NVIDIA Jetson Thor. Given the latest headcamera image, the current subtask instruction, and the measured robot state, the policy predicts 40 action frames at 30 Hz. Within a subtask, a new prediction starts every 15 action frames (0.5 s).
+
+Real-time chunking. The first prediction uses an empty prefix. At each subsequent replan, the next five commands from the active chunk form a fixed prefix for the new prediction. The robot continues executing the active chunk during this five-frame overlap (about 0.17 s). At handoff, the execution buffer skips frames whose scheduled times have passed and issues the first remaining command from the new chunk.
+
+Whole-body and hand control. The control bridge resamples the predicted sequence from 30 to 50 Hz. On each control tick, the whole-body controller uses joint and inertial feedback to track the 29 body-joint targets and the desired root orientation. On the same tick, the hand interface sends six actuator position targets to each Revo 2 hand.
+
+## F. Selecting External Human Demonstrations
+
+We test how the motion and scene appearance of human demonstrations affect transfer to the target robot tasks. We retain successfully completed subtasks with language instructions and durations of 1–60 s, requiring at least 70% valid motion coverage and no continuous data gap longer than 2 s. After filtering, our external candidate pool contains 170,138 subtasks from EgoSuite (627.1 h) and 154,287 from Xperience (572.5 h). We score each complete subtask against robot training demonstrations along both axes. Lower scores indicate closer matches.
+
+Motion score. We build a reference bank from robot training demonstrations, grouped by subtask. For both humans and robots, we describe motion at 10 Hz using the 3D positions of both wrists relative to the shoulder midpoint in the current heading frame, horizontal displacement and yaw change since the subtask began, pelvis height, and trunk pitch. We normalize wrist positions by arm length, and displacement and pelvis height by leg length. We resample each sequence to 40 time steps, standardize its 11 features using equally weighted human and robot statistics, and clip the standardized values to $[ - 5 , 5 ]$
+
+For a human subtask $u ,$ let $D _ { c } ( u )$ be the mean dynamic time warping distance to its three nearest robot references in subtask class c. Let $d _ { c }$ be the median of this score for robot subtasks in class $c ,$ each compared with references from other recordings. The motion score is the normalized distance to the closest class,
+
+$$
+c ^ {*} = \arg \min _ {c} D _ {c} (u), \qquad M (u) = \frac {D _ {c ^ {*}} (u)}{d _ {c ^ {*}}}.\tag{S8}
+$$
+
+Appearance score. We sample 8–32 frames across each subtask at approximately 1 Hz. Hands and forearms often occupy the lower part of an egocentric image. We encode the upper 60% of each frame to emphasize the scene and reduce sensitivity to differences in hand and arm appearance between humans and robots. We average the frame-level CLS embeddings from a frozen DINOv3 ViT-L/16 and normalize the result to unit length. For $A ( u )$ , we compute the mean cosine distance to the ten nearest robot subtasks. We normalize it by the median of this distance for robot subtasks, excluding neighbors from the same recording.
+
+Group construction. G1 contains demonstrations from our target office. G2 is a stratified random sample from EgoSuite and Xperience. For G3–G6, we rank M within each source and motion type (walking, other movement, or standing), and A within each source. On each axis, the bottom 40% is near and the top 40% is far. G3 and G4 are both near in motion but differ in appearance (near and far, respectively). G5 and G6 follow the same appearance split among subtasks far in motion. These four groups share no subtasks. Figure S2 shows representative frames from the scored sequences.
+
+Matching and splitting. We match G2–G6 so that differences in task success can be interpreted in terms of motion and appearance similarity. For example, a group with more walking footage could favor locomotion tasks regardless of its similarity score. We divide each group’s eligible subtasks into strata by source, motion type, posture, and duration (cutoffs at 4, 10, and 20 s). We also match camera-height rank in the G3–G6 comparison. Within each stratum, we total the available duration in each group. We set a common sampling target of at most 85% of the smallest of these totals, leaving candidate clips available for later swaps. We randomly draw whole subtasks from each group until it reaches that stratum’s target.
+
+![](images/edcae7eb7eae28e8d01e1412a0912305f505869cb0d0511f9b82c07d36119a31.jpg)
+
+Target office Bottle disposal
+
+Near appearance
+
+Near motion
+
+Far appearance
+
+EgoSuite
+
+![](images/8a3ddc711ade8e22db5e82761a1f5d7206e77afc4bc16688e0f6159646aea5cd.jpg)
+
+G4  
+![](images/52b2c2b85f5c86721dc66d5626d9c0bea89460e613ec4c3e024e7b783df48a2a.jpg)  
+Carry water to the table  
+Move a crate
+
+Xperience
+
+![](images/b827687e8e31a6cf2134c8cc320f985ffb8ba53e540b6ae6d09e3e39f2e9fb06.jpg)  
+Move an office chair
+
+![](images/d1a17ef53a98423fd907081ad0d35f5f6b9ab41674a48d9f03a4dd44ce392599.jpg)  
+Carry a container into the kitchen
+
+Far motion
+
+EgoSuite
+
+G5  
+![](images/29e91aeaa0255e548e626b889fccd30a30f69a4816aff625c0d561d9d8750fe1.jpg)  
+G6  
+Open a wardrobe
+
+![](images/bc6c004a0ca36d862cc903006dd1bc81e13392b10be3b24ac10e83096fabe5a8.jpg)
+
+Xperience
+
+![](images/29569af58df851fea7a6042dea52e576fbae2d3e7027812311b80608238eb992.jpg)  
+Hang utensils on a shelf  
+Open an office door
+
+![](images/cc8b27072564ec2cf88373da16e27cff08ddce1a321417570297ca60c2741b76.jpg)  
+Carry a bowl outdoors
+
+Figure S2. Motion and appearance in human demonstrations. The top strip shows bottle disposal in our office. Below, rows group external subtasks by motion and columns by appearance. We assign both near/far labels by comparing complete subtask clips with real-robot demonstrations. Each strip shows only keyframes, ordered from left to right.  
+Table S4. Task-level results across human-data groups. All groups use GR00T with 25 h of human data and 80 min of robot data.
+
+<table><tr><td rowspan="2">Group</td><td rowspan="2">Motion / Appearance</td><td colspan="2"></td><td colspan="2"></td><td colspan="2"></td><td colspan="2"></td><td colspan="2"></td><td colspan="2">Mean (%) ↑</td></tr><tr><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td></tr><tr><td>G1</td><td>Office</td><td>8/10</td><td>8/10</td><td>7/10</td><td>6/10</td><td>9/10</td><td>8/10</td><td>7/10</td><td>8/10</td><td>3/10</td><td>6/10</td><td>68</td><td>72</td></tr><tr><td>G2</td><td>Random</td><td>2/10</td><td>3/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>1/10</td><td>0/10</td><td>1/10</td><td>4</td><td>10</td></tr><tr><td>G3</td><td>Near / Near</td><td>6/10</td><td>8/10</td><td>7/10</td><td>7/10</td><td>10/10</td><td>8/10</td><td>5/10</td><td>6/10</td><td>2/10</td><td>4/10</td><td>60</td><td>66</td></tr><tr><td>G4</td><td>Near / Far</td><td>2/10</td><td>4/10</td><td>3/10</td><td>2/10</td><td>4/10</td><td>4/10</td><td>1/10</td><td>2/10</td><td>1/10</td><td>4/10</td><td>22</td><td>32</td></tr><tr><td>G5</td><td>Far / Near</td><td>4/10</td><td>5/10</td><td>4/10</td><td>4/10</td><td>2/10</td><td>4/10</td><td>4/10</td><td>3/10</td><td>0/10</td><td>2/10</td><td>28</td><td>36</td></tr><tr><td>G6</td><td>Far / Far</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>1/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>1/10</td><td>0</td><td>4</td></tr></table>
+
+We then reduce the remaining differences in path length, turning, motion coverage and smoothness, viewpoint, and instruction similarity. Each swap replaces one selected subtask with an unused candidate from the same group and stratum. The replacement must be within 25% of the duration of the subtask it replaces. After these swaps, the largest absolute standardized mean difference across the matching variables falls from 0.338 to 0.089.
+
+The resulting groups contain 24.6–25.3 h each (Table S5). We hold out approximately 2% of recordings for validation, keeping all subtasks from a recording together. We extract 40-frame training windows at 30 Hz with a stride of five frames. For each group, we mid-train GR00T N1.7 with Ego-IK labels and post-train it on the same 80 min of robot demonstrations. This limited robot-data budget lets us measure how the choice of human demonstrations affects downstream task success (Table S4).
+
+Table S5. External groups used in the domain comparison. Hours and counts cover complete subtasks. M and A give the mean motion and appearance distances to robot demonstrations.
+
+<table><tr><td>Group</td><td>Motion</td><td>Appearance</td><td>Hours</td><td>Subtasks</td><td>M</td><td>A</td></tr><tr><td>G2</td><td colspan="2">Stratified Random</td><td>25.2</td><td>11,774</td><td>3.54</td><td>15.07</td></tr><tr><td>G3</td><td>Near</td><td>Near</td><td>25.3</td><td>11,959</td><td>2.88</td><td>13.30</td></tr><tr><td>G4</td><td>Near</td><td>Far</td><td>25.3</td><td>11,872</td><td>2.91</td><td>16.93</td></tr><tr><td>G5</td><td>Far</td><td>Near</td><td>24.6</td><td>11,639</td><td>4.18</td><td>13.30</td></tr><tr><td>G6</td><td>Far</td><td>Far</td><td>25.1</td><td>11,727</td><td>4.21</td><td>17.03</td></tr></table>
+
+Adding randomly sampled data. We examine how increasing human-data volume without task-aware selection affects downstream task performance. We retain the 25 h G3 subset and add nested random subsets of 25, 50, and 100 h from EgoSuite and Xperience. All conditions share the G3 validation set, the number of training updates, and 80 min of robot post-training data. Success decreases with every addition. Adding 100 h reduces mean success from 60% to 4% on the physical robot and from 66% to 10% in simulation. These results show that expanding human data without considering task relevance weakens the performance gains from task-relevant demonstrations.
+
+## G. Office Tasks and Evaluation Protocol
+
+Office tasks. The five tasks combine navigation with object manipulation in the same office. They require the robot to approach task-relevant objects, establish and release grasps, and reposition its body as the interaction proceeds. Table S6 details the steps of each task; Figures S3 and S4 illustrate their progression in the real and simulated offices.
+
+Table S6. Definitions of the five office tasks. Each task combines locomotion with object manipulation in the target office.
+
+<table><tr><td>Task</td><td>Task description</td></tr><tr><td>Table approach and chair relocation</td><td>The robot enters the meeting room and locates the water bottle and paper ball on the conference table. It walks behind the chair at that position, grasps its backrest, and moves it away from the table.</td></tr><tr><td>Bottle pickup and paper disposal</td><td>The robot steps forward until the bottle and paper ball are within reach, then picks up both objects. It turns to face the trash bin and throws the paper ball toward it while holding the bottle.</td></tr><tr><td>Bin approach and trash disposal</td><td>With the water bottle in hand, the robot walks from the table to the trash bin and drops the bottle inside.</td></tr><tr><td>Door opening, remote retrieval and return</td><td>The robot presses down the door handle and opens the door with the same hand. It then walks to the conference table, picks up the television remote from its box, and returns it to the box.</td></tr><tr><td>Blackboard repositioning</td><td>The robot grips the edge of the board and pulls it to a new position while stepping sideways.</td></tr></table>
+
+Simulation environment. We use GPT-6 Astra to assist in constructing the simulated office from photographs of the real workspace. The scene reproduces the task-relevant objects and their spatial arrangement, including the conference table, chairs, trash bin, door, remote-control box, and blackboard.
+
+We evaluate all five tasks in this Isaac Lab environment (Figure S4).
+
+Closed-loop evaluation. On the Tiangong 3.0, the policy repeatedly predicts an action chunk from the latest egocentric image, measured robot state, and current subtask instruction.
+
+The whole-body controller and hand interface execute the predicted references while the policy replans from updated observations, using the deployment procedure in Appendix E.2.
+
+We evaluate each policy on the Tiangong 3.0 and in Isaac Lab, with ten trials per task in each environment. Both environments use the same checkpoint, and simulation initialization follows the task-specific setup on hardware. Each simulation trial uses a different seed. This gives 50 trials per policy in each environment. We report per-task success rates and their equally weighted mean.
+
+Table approach and chair relocation  
+![](images/99c96179c09141843750ced15055dfcfb993e52502b480232329507abe8e8905.jpg)  
+Figure S3. Real-robot demonstrations of the five office tasks. Keyframes from third-person recordings illustrate locomotion and object manipulation during task execution. Each row corresponds to one task, with successive stages arranged from left to right.
+
+## H. Open-Loop Motion Prediction Errors
+
+Sampling and aggregation. We evaluate all five supervision variants on one hour of held-out robot recordings. Each prediction uses an empty action prefix and spans 40 frames. We start a new prediction every 15 frames and at subtask boundaries, scoring each chunk only until the next prediction or the end of the subtask. Each valid target frame thus contributes once. We undo normalization before scoring, compute each error within a recording, and give each recording equal weight. Table S7 reports the mean and sample standard deviation after post-training on six hours of robot data.
+
+Error definitions. Body joint MAE averages absolute angle errors over all 29 joints in degrees. Hand MAE averages absolute errors over the 12 actuator commands on their native 0–1000 scale. To measure endpoint error, we apply robot forward kinematics to the predicted and reference joint angles with root translation set to zero and root rotation set to identity. Let $\mathcal { E }$ contain the two wrists and two ankles, with link positions $p _ { e }$ in meters. The frame error in millimeters is
+
+$$
+\mathrm{KPE} _ {4} (t) = \frac {1 0 0 0}{4} \sum_ {e \in \mathcal {E}} \| p _ {e} (\hat {q} _ {t}) - p _ {e} (q _ {t}) \| _ {2}.\tag{S9}
+$$
+
+We orthogonalize each 6D root rotation prediction and measure the geodesic angle of $\hat { R } _ { t } ^ { \top } R _ { t }$ in degrees. For any error $E _ { \mathrm { { : } } }$ the relative reduction in the main paper is $1 0 0 ( 1 - E _ { \mathrm { v a r i a n t } } / E _ { \mathrm { r o b o t - o n l y } } )$
+
+Table approach and chair relocation  
+![](images/eb59f656e8e3e7d2dcda8dfa1a5584f05d1506023d3715671d94f3f18d5e3fe8.jpg)
+
+![](images/e27eea4356aa99939d9bacd4188105958bdd2e4f21d1068da1e8822b99544007.jpg)  
+Bottle pickup and paper disposal
+
+![](images/17745b961579d45dd576964349d44f50d49e14afebf0094b4da5e8fb6dec9083.jpg)
+
+![](images/c9e061cf9fe38b13e1f88c4d23e7bbea64e1552bacfa28a0ae5d30fdc5bad1f6.jpg)
+
+![](images/921efbb033e634f37b5adf44ba1fd98aa85256158553d75d06be7d2a3f0bbb76.jpg)
+
+![](images/adf6838c3805d3aa5a5fe473a663349690a7c5ab25f6bfd8a1e3b9ef68a5f041.jpg)
+
+![](images/d1e527fdd89b3e53c3f86fffc9efdc5ef84050f66d228648859f4e5c19c24b96.jpg)  
+Bin approach and trash disposal
+
+![](images/08257a489f8118962b2357e92ab6c5e274e9270f6f5df8dcd0cdeb03dc36b847.jpg)
+
+![](images/c6fa676a705014c6b7e2fc6bedfd563ee2eb203238e6075636f153c559910673.jpg)
+
+![](images/c7ae47a86826fe1dd8fd57b60717fa6a2d19f5cc3ba35b857e072593ed4814de.jpg)  
+Door opening, remote retrieval and return
+
+![](images/81a21ab0eb6f00d1f45ba506039955be4538f167b20181978551888c671dd9bf.jpg)
+
+![](images/3f940a54f6d05ba6b30b2854649fc4258b60271d1a8de69f3cef0e99c93ed1c3.jpg)
+
+![](images/9fe3c3bb5906f125e124c8ef7819474440b65ab4d270829a55ab2aeb99e7ec11.jpg)
+
+![](images/a35196d59bff37ee3ab4f73bd950cfe059d59b426194a3c053bff90520a7bf1a.jpg)  
+Blackboard repositioning
+
+![](images/8dd0d3d3047b093c136460f3283c29e5471ebf52810244305871124edfcea4bd.jpg)
+
+![](images/7e05f56b62afc78a69864bd465559b9f6dd4d2f6c6885165226d4d24c65bba10.jpg)
+
+![](images/e6bed0ed180e1c046e9f17b81ef77aff4ddb569cbe1a7bb6b401b49066e67cbf.jpg)
+
+![](images/29638c8b02fb0b60f8c8f34fda0e3e5a8131bff83454d65069b04652a4626910.jpg)
+
+![](images/75eef005cb3687d7b3498081328faeaf70aa13deea75bcbc9661c1a2fb98991b.jpg)
+
+![](images/3c92163f0567348a5c377b4671871bca4889670d6304429371b9806cfed57759.jpg)  
+Figure S4. The five tasks in the simulated office. Each row shows four stages of a reference-driven demonstration in Isaac Lab. Rows follow the same order as in Figure S3.
+
+Table S7. Absolute motion prediction errors. We report means ± standard deviations across recordings from 1 h of real-robot test data under open-loop evaluation with an empty action prefix (RTC0). All variants are post-trained on 6 h of robot data. Hand errors are measured in actuator units on the native 0–1000 scale. Bold indicates the lowest mean in each column.
+
+<table><tr><td>Method</td><td>Body joint MAE (°) ↓</td><td>KPE4(mm) ↓</td><td>Root SO(3) (°) ↓</td><td>Hand MAE ↓</td></tr><tr><td>Robot-only</td><td>1.536 ± 0.243</td><td>24.90 ± 4.39</td><td>2.243 ± 0.544</td><td>16.29 ± 4.37</td></tr><tr><td>Full</td><td>1.456 ± 0.218</td><td>24.18 ± 4.07</td><td>2.073 ± 0.478</td><td>12.80 ± 3.67</td></tr><tr><td>Sparse</td><td>1.436 ± 0.218</td><td>23.76 ± 4.16</td><td>2.058 ± 0.466</td><td>12.70 ± 3.57</td></tr><tr><td>GMR</td><td>1.314 ± 0.202</td><td>21.42 ± 3.77</td><td>1.991 ± 0.458</td><td>12.16 ± 3.44</td></tr><tr><td>Ego-IK</td><td>1.259 ± 0.204</td><td>20.27 ± 3.77</td><td>1.977 ± 0.461</td><td>12.35 ± 3.48</td></tr><tr><td>Sim-Track</td><td>1.327 ± 0.207</td><td>21.65 ± 3.98</td><td>2.010 ± 0.475</td><td>12.53 ± 3.54</td></tr></table>
+
+Effect of the body labels. Ego-IK reduces mean wrist and ankle error from 24.90 to 20.27 mm. It also gives the lowest body and root errors. GMR gives the lowest hand MAE, 12.16 actuator units. All five human-data variants use the same hand targets.
+
+## I. Per-Task Success Across Data Budgets
+
+Table S8. Robot-only task success across robot-data budgets. Each backbone is post-trained with 10 to 360 min of robot demonstrations. Entries are successes in ten trials per environment. Bold marks the best value in each column within a backbone, including ties.
+
+<table><tr><td rowspan="2">Model</td><td rowspan="2">Robot(min)</td><td colspan="2"></td><td colspan="2"></td><td colspan="2"></td><td colspan="2"></td><td colspan="2"></td><td colspan="2">Mean (%) ↑</td></tr><tr><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td></tr><tr><td rowspan="7">GR00T</td><td>10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0</td><td>0</td></tr><tr><td>20</td><td>0/10</td><td>1/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0</td><td>2</td></tr><tr><td>40</td><td>0/10</td><td>0/10</td><td>2/10</td><td>1/10</td><td>0/10</td><td>2/10</td><td>0/10</td><td>1/10</td><td>0/10</td><td>1/10</td><td>4</td><td>10</td></tr><tr><td>80</td><td>2/10</td><td>3/10</td><td>2/10</td><td>3/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>3/10</td><td>0/10</td><td>0/10</td><td>8</td><td>18</td></tr><tr><td>120</td><td>4/10</td><td>6/10</td><td>5/10</td><td>5/10</td><td>6/10</td><td>6/10</td><td>6/10</td><td>6/10</td><td>4/10</td><td>3/10</td><td>50</td><td>52</td></tr><tr><td>240</td><td>10/10</td><td>10/10</td><td>8/10</td><td>7/10</td><td>6/10</td><td>8/10</td><td>10/10</td><td>8/10</td><td>7/10</td><td>6/10</td><td>82</td><td>78</td></tr><tr><td>360</td><td>10/10</td><td>10/10</td><td>9/10</td><td>8/10</td><td>8/10</td><td>7/10</td><td>9/10</td><td>9/10</td><td>6/10</td><td>7/10</td><td>84</td><td>82</td></tr><tr><td rowspan="7">FasterWAM</td><td>10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0</td><td>0</td></tr><tr><td>20</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0</td><td>0</td></tr><tr><td>40</td><td>0/10</td><td>0/10</td><td>0/10</td><td>1/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0/10</td><td>0</td><td>2</td></tr><tr><td>80</td><td>0/10</td><td>2/10</td><td>0/10</td><td>0/10</td><td>7/10</td><td>7/10</td><td>3/10</td><td>4/10</td><td>0/10</td><td>0/10</td><td>20</td><td>26</td></tr><tr><td>120</td><td>4/10</td><td>7/10</td><td>5/10</td><td>4/10</td><td>3/10</td><td>4/10</td><td>4/10</td><td>7/10</td><td>1/10</td><td>3/10</td><td>34</td><td>50</td></tr><tr><td>240</td><td>10/10</td><td>9/10</td><td>7/10</td><td>6/10</td><td>8/10</td><td>9/10</td><td>8/10</td><td>9/10</td><td>5/10</td><td>6/10</td><td>76</td><td>78</td></tr><tr><td>360</td><td>10/10</td><td>10/10</td><td>8/10</td><td>8/10</td><td>7/10</td><td>8/10</td><td>8/10</td><td>9/10</td><td>6/10</td><td>7/10</td><td>78</td><td>84</td></tr></table>
+
+Table S9. Task success across human mid-training budgets. Robot post-training is fixed at 120 min. The blue rows use 25 h of human demonstrations. Entries are successes in ten trials per environment. Bold marks the best value in each column within a backbone, including ties.
+
+<table><tr><td rowspan="2">Model</td><td rowspan="2">Human (h)</td><td colspan="2"> $\text{☐}$ </td><td colspan="2"> $\text{☐}$ </td><td colspan="2"> $\text{☐}$ </td><td colspan="2"> $\text{☐}$ </td><td colspan="2"> $\text{☐}$ </td><td colspan="2">Mean (%) ↑</td></tr><tr><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td><td>Real</td><td>Sim</td></tr><tr><td rowspan="4">GR00T</td><td>1</td><td>7/10</td><td>8/10</td><td>5/10</td><td>5/10</td><td>5/10</td><td>6/10</td><td>6/10</td><td>6/10</td><td>3/10</td><td>4/10</td><td>52</td><td>58</td></tr><tr><td>5</td><td>8/10</td><td>8/10</td><td>4/10</td><td>4/10</td><td>10/10</td><td>10/10</td><td>7/10</td><td>7/10</td><td>3/10</td><td>2/10</td><td>64</td><td>62</td></tr><tr><td>10</td><td>10/10</td><td>10/10</td><td>6/10</td><td>5/10</td><td>8/10</td><td>8/10</td><td>7/10</td><td>9/10</td><td>4/10</td><td>5/10</td><td>70</td><td>74</td></tr><tr><td>25</td><td>10/10</td><td>10/10</td><td>8/10</td><td>7/10</td><td>10/10</td><td>9/10</td><td>9/10</td><td>10/10</td><td>5/10</td><td>7/10</td><td>84</td><td>86</td></tr><tr><td rowspan="4">FasterWAM</td><td>1</td><td>3/10</td><td>5/10</td><td>5/10</td><td>4/10</td><td>3/10</td><td>5/10</td><td>4/10</td><td>7/10</td><td>1/10</td><td>3/10</td><td>32</td><td>48</td></tr><tr><td>5</td><td>2/10</td><td>3/10</td><td>6/10</td><td>6/10</td><td>4/10</td><td>6/10</td><td>5/10</td><td>6/10</td><td>3/10</td><td>5/10</td><td>40</td><td>52</td></tr><tr><td>10</td><td>8/10</td><td>10/10</td><td>5/10</td><td>6/10</td><td>6/10</td><td>8/10</td><td>7/10</td><td>9/10</td><td>4/10</td><td>4/10</td><td>60</td><td>74</td></tr><tr><td>25</td><td>9/10</td><td>10/10</td><td>7/10</td><td>7/10</td><td>8/10</td><td>9/10</td><td>8/10</td><td>10/10</td><td>6/10</td><td>6/10</td><td>76</td><td>84</td></tr></table>
+
+We report the complete data-budget sweeps for GR00T and FasterWAM, providing the per-task results underlying the comparisons in the main paper. Table S8 reports Robot-only performance after post-training on 10, 20, 40, 80, 120, 240, and 360 min of robot data. Table S9 reports Hi-H2H performance after mid-training on 1, 5, 10, and 25 h of human data, followed by post-training on 120 min of robot data.
+
+Both tables report real-robot and simulation results for all five office tasks. Each task entry gives the number of successful trials out of ten. The mean success rate weights the five tasks equally, summarizing 50 trials per setting in each environment.

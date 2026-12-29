@@ -1,0 +1,279 @@
+# A Cross-Embodiment Agent for Humanoid Loco-Manipulation
+
+Jun Xue<sup>1,2</sup> Wei Zhang<sup>2,</sup>
+
+<sup>1</sup>School of Computer Science, Shanghai Jiao Tong University, Shanghai, China
+
+<sup>2</sup>Ningbo Key Laboratory of Spatial Intelligence and Digital Derivative,
+
+Institute of Digital Twin, Eastern Institute of Technology, Ningbo, China
+
+xuejun\_dao@sjtu.edu.cn {zhw}@eitech.edu.cn
+
+Abstract We study how a single agent coordinates locomotion and manipulation on simulated bipedal humanoids and wheeled robots. Given onboard observations, GPT-6.3 Astra issues direct commands or writes programs that respond to sensor feedback. Across 10 simulation benchmarks, the agent passed 72 of 145 tasks (49.66%) with one seed per task and no vision-language-action policy. We used benchmark task predicates under local budgets and termination rules that difer from published protocols. Programs accounted for 96.0% of tool calls. In 5,315 action receipts, we found evidence contradicting at least one expected efect in 30 successful episodes. Conversely, 52 unsuccessful episodes included a verified efect. In a separate LocoMan study without programs or task skills, the model passed 3 of 6 trials with a balance controller. We compare successful transport with failed grasps to examine when contact timing, visual feedback and whole-body support matter.
+
+## 1 Introduction
+
+On RoboWild, a robot had to move chocolates out of a mixed bowl and leave the candies behind. At the last observation the candies were in the original bowl and the serving stand was upright, but the robot failed to transfer all the chocolates. After 48.40 seconds of simulated motion, the wall clock expired. On BiGym2, the same agent spent 49 turns unloading a dishwasher, encountered a self-collision warning and earned 0.023 progress. Both episodes failed. One raises questions about timing, the other about the feasibility of the commanded path.
+
+Diagnosing failures across robots becomes dificult when each simulator also changes how the agent observes, acts and receives feedback. A biped balancing as it reaches and a wheeled robot reaching into a refrigerator require diferent controllers. Both need to answer the same questions. Did the arm reach the target? Did the object move with the hand? Is a new observation worth the time?
+
+We study an embodied agent that can issue direct commands or write short programs that respond to sensor feedback. A key distinction is between executing a motion and observing its intended efect. A hand can reach the commanded height with nothing in its grasp. Even a confirmed grasp leaves open whether the object will reach its destination.
+
+The agent passed at least one task in 13 of 14 robot configurations. The exception was the G1 on RoboWild, where all 7 attempts failed. The configurations faced diferent tasks, so we use individual episodes to examine how the agent handled contact, balance and recovery.
+
+## 2 Related Work
+
+From skills to closed-loop programs. SayCan grounds language-model decisions in the afordances of available robot skills [1]. Code as Policies composes perception, geometry and motion primitives inside generated Python control loops [2]. Agent as Policy for Robotic Manipulation keeps the agent involved as it writes, runs and revises programs [3]. Our study asks which of these behaviors appear when an agent can choose between issuing an action and writing a program, and how often the resulting motions have observable efects.
+
+Whole-body evaluation. BEHAVIOR-1K situates manipulation in household activities that require navigation and object interaction [4]. BiGym 2.0 emphasizes bimanual work under whole-body control [5]. LocoManiLab studies how policies interact with controllers [6]. EBench compares direct control with access to learned action policies [7]. Here we hold the tool interface fixed across suites and examine how their success tests and control budgets afect the interpretation of a pooled result.
+
+Skills and evidence. Voyager and ASPIRE organize behaviors into libraries of executable skills [8, 9]. We keep the instructions for using the robot and the available skills fixed for each configuration. The agent can revise its approach after a failed grasp or an unexpected view. Each new episode starts without the code produced in earlier trials.
+
+## 3 The Humanoid Agent
+
+The agent receives the task, onboard views and proprioception. It can act directly, run a program or submit its result. The available motions depend on the robot and its controllers. We disabled vision-language-action policies throughout the main evaluation. Each action receipt reports whether a command ran and what evidence the robot found for its intended efect. The benchmark evaluates the task separately.
+
+![](images/2e2f30c784585ef5ff669b8e56ecd2c70dc55ed67d28ceee3e6a4d4ec0c4d828.jpg)  
+Figure 1. The agent uses feedback from the robot to choose its next move. An efect is contradicted when evidence conflicts with the expectation for that action. An episode can contain a mixture of confirmed, contradicted and unknown efects. The counts therefore overlap.
+
+## 4 Evaluation Protocol
+
+Task selection. The local registry contained 147 tasks. Of these, 2 SIMPLE entries lacked required upstream scene assets, leaving 145 executable tasks across 10 simulation benchmarks. We retained one episode per benchmark and task identifier at seed 0. This covers the executable registry. Individual benchmark releases may contain additional tasks. We distinguish 14 robot configurations by their logged identifiers. These include variants of the same body with diferent hands or controllers, as well as fixed-base configurations in SIMPLE.
+
+Information available to the agent. The agent received instructions, permitted onboard views, proprioception and information derived through the public robot interface. The common policy contained no task-specific solution scripts. The observation filter withheld privileged object poses, hidden evaluation state and reward internals. The run audit reported 0 leakage failures. After an episode, we could examine private diagnostic records without returning them to the agent.
+
+Table 1. Collection history. Channel identifies the model access route. Both routes requested gpt-6.3-astra. The logged reasoning efort was high. The last row combines parallel SIMPLE workers. A common model identifier cannot establish that the providers served identical weights.
+
+<table><tr><td>Leg</td><td>Revision / commit</td><td>Channel</td><td>Retained</td><td>Wins</td></tr><tr><td>1</td><td>v3 / dc0f4edc</td><td>Compatible</td><td>87</td><td>38</td></tr><tr><td>2</td><td>v3 / dc0f4edc</td><td>Subscription</td><td>36</td><td>21</td></tr><tr><td>3a</td><td>v4 / 9d22a152</td><td>Subscription</td><td>14</td><td>6</td></tr><tr><td>3b-f</td><td>v4 / 9d22a152</td><td>Subscription</td><td>8</td><td>7</td></tr></table>
+
+Freeze and recovery. The reference release is stage-a-final-frozen-baseline-v4. Collection spanned 8 run directories with 123 episodes on v3 and 22 on v4. The only source changes between these revisions were RoboWild initial-state serialization for non-finite particle values and its tests. The policy, controller code and referee stayed fixed. All retained records shared one referee source hash.
+
+Quota exhaustion interrupted the first leg. The archive contains 21 quota-interrupted attempts and one recovered worker timeout. A snapshot failure led to the serializer fix. A SIMPLE container task ran twice at the worker handof. Both attempts failed with zero progress, and only the assigned 41-turn record was retained. No retained task went unscored because of an infrastructure error.
+
+Outcome definitions. For task i, let $y _ { i }$ be the binary result returned by the benchmark worker. Let $g _ { i }$ indicate a scored episode with positive physical execution and no recorded fall. A frozen validity check gives $w _ { i } = y _ { i } g _ { i }$ . We report the task-weighted mean of $w _ { i }$ . HumanoidDojo returned 3 REVIEW decisions. The local protocol counts 2 early manual stops as losses. The remaining case, H10, is unscored and contributes zero. Excluding it would give 72/144 (50.00%).
+
+We retain progress $p _ { i }$ at termination, including at time and turn limits. The mean of $p _ { i }$ describes this mix of tasks. Diferences in partial-credit rules preclude interpreting it as a common physical distance to the goal. Active time starts after reset and includes inference and simulation. Parallel episodes contribute their individual active times.
+
+Physical validity. The referee uses the worker’s success bit and adds no grip-based veto. A separate ofline check examines object movement after release when a track and a release interval are available. Neither this check nor the model’s terminal prediction can raise the score.
+
+## 4.1 Tracing a pass back to the benchmark
+
+Submitting an answer asks the environment to evaluate the task. A failed evaluation query cannot produce a pass. Among the 64 retained episodes that ended by agent submission, 10 passed and 54 did not. The other 62 passes ended through environment termination. The worker therefore had to supply a positive result even when the model declared the task complete.
+
+Table 2. Binary scoring and available evidence. Revisions link to the upstream source used for comparison, or the numbering manifest for Dojo. A snapshot is a local view of evaluator state. A rule record also identifies the verdict and rule set. Passes are shown over tasks.
+
+<table><tr><td>Benchmark</td><td>Revision</td><td>Decision checked</td><td>Record</td><td>Passes</td></tr><tr><td>HumanoidArena</td><td>6847928</td><td>SONIC reward and no fall</td><td>Snapshot</td><td>6/7</td></tr><tr><td>GenieSim 3.0</td><td>6ca11c7</td><td>End-to-end step score</td><td>Snapshot</td><td>8/10</td></tr><tr><td>SIMPLE</td><td>6d10628</td><td>Task success with a lift guard</td><td>Snapshot</td><td>16/22</td></tr><tr><td>LocoManiLab</td><td>306d62d</td><td>Final predicate and no fall</td><td>Snapshot</td><td>7/12</td></tr><tr><td>HumanoidDojo</td><td>687e4fd</td><td>Bound SUCCESS verdict</td><td>Rule record</td><td>3/6</td></tr><tr><td>LocoMan</td><td>1ccfdde</td><td>Checker pass without failure</td><td>Outcome only</td><td>17/36</td></tr><tr><td>HUMANO</td><td>8632138</td><td>Task flag with lift checks</td><td>Snapshot</td><td>4/9</td></tr><tr><td>BiGym2</td><td>b03e66c</td><td>Episode succeeded without a fall</td><td>Snapshot</td><td>7/20</td></tr><tr><td>BEHAVIOR-1K</td><td>7d6718c</td><td>Task success and goal options</td><td>Snapshot</td><td>2/9</td></tr><tr><td>RoboWild</td><td>c947884</td><td>Native success and no fall</td><td>Snapshot</td><td>2/14</td></tr></table>
+
+Matching records. We joined the reset specification, worker outcome, referee decision and summary on benchmark, task and seed. The binary results agreed for every task. In 103 episodes across 8 suites, the last snapshot also matched the final control step and the binary result, including 52 passes. For BEHAVIOR-1K we recomputed whether any complete set of goal predicates held. For GenieSim we checked the last recorded step score used by its end-to-end rule.
+
+Two diferent records. HumanoidDojo retained 6 verdicts, including 3 passes. We matched the public task names to the runtime identifiers and verified the rules file hash, initialization, candidate verdicts and bindings. LocoMan instead calls the upstream checker at each control step and accepts success in the absence of failure. All 17 passes ended within the recorded task deadlines. The archive lacks per-step criteria and the full integration states required by the upstream rescoring tool. The saved joint trajectories alone cannot reconstruct object contacts.
+
+Additional guards. For instantaneous lifts in SIMPLE and HUMANO, the worker requires sustained grasp evidence across 5 control ticks. A brief upward displacement alone can come from knocking an object into the air. The guard can suppress such a success before the worker reports a result. The saved outcome does not identify how many additional tasks would have passed without it.
+
+What agreement establishes. These checks trace the numerator to local executions of benchmark logic. The snapshots and the summary can share a source, so agreement does not test every implementation choice. The run records also lack a populated environment build identifier. We compared the frozen worker code with local upstream checkouts. Diferences in time limits, termination and failure handling afect the scope of the result. We quantify those diferences in the limitations section.
+
+## 5 Main Results and Empirical Analysis
+
+Table 3. Task-weighted results under our local protocol. Logged and net count worker passes before and after the validity check. Rate includes all tasks in a row. Progress, turns and active seconds are task means. Cache is the share of prompt tokens served from cache.
+
+<table><tr><td>Benchmark</td><td>Tasks</td><td>Logged</td><td>Net</td><td>Rate</td><td>Progress</td><td>Turns</td><td>Active (s)</td><td>Cache</td></tr><tr><td>HumanoidArena [10]</td><td>7</td><td>6</td><td>6</td><td>85.7%</td><td>0.857</td><td>20.3</td><td>397</td><td>60.6%</td></tr><tr><td>GenieSim 3.0 [11]</td><td>10</td><td>8</td><td>8</td><td>80.0%</td><td>0.800</td><td>20.0</td><td>620</td><td>50.3%</td></tr><tr><td>SIMPLE [12]</td><td>22</td><td>16</td><td>16</td><td>72.7%</td><td>0.727</td><td>21.9</td><td>536</td><td>54.7%</td></tr><tr><td>LocoManiLab [6]</td><td>12</td><td>7</td><td>7</td><td>58.3%</td><td>0.625</td><td>24.7</td><td>438</td><td>61.0%</td></tr><tr><td>HumanoidDojo [13]</td><td>6</td><td>3</td><td>3</td><td>50.0%</td><td>0.500</td><td>22.8</td><td>478</td><td>64.3%</td></tr><tr><td>LocoMan [14]</td><td>36</td><td>17</td><td>17</td><td>47.2%</td><td>0.486</td><td>24.4</td><td>393</td><td>56.3%</td></tr><tr><td>HUMANO [15]</td><td>9</td><td>4</td><td>4</td><td>44.4%</td><td>0.444</td><td>28.2</td><td>570</td><td>63.7%</td></tr><tr><td>BiGym2 [5]</td><td>20</td><td>7</td><td>7</td><td>35.0%</td><td>0.351</td><td>29.0</td><td>515</td><td>50.7%</td></tr><tr><td>BEHAVIOR-1K [4]</td><td>9</td><td>2</td><td>2</td><td>22.2%</td><td>0.415</td><td>47.0</td><td>1,794</td><td>57.2%</td></tr><tr><td>RoboWild [16]</td><td>14</td><td>2</td><td>2</td><td>14.3%</td><td>0.509</td><td>37.1</td><td>1,782</td><td>55.5%</td></tr><tr><td>All tasks</td><td>145</td><td>72</td><td>72</td><td>49.66%</td><td>0.5509</td><td>27.0</td><td>687</td><td>56.2%</td></tr></table>
+
+The agent recorded 72 passes in 145 tasks (49.66%). The referee removed 0 worker passes and raised 0 suspected reward-hacking flags. The only recorded fall occurred on HumanoidDojo I09. The release diagnostic labeled 8 passes stable and 4 unstable. It was inapplicable to 14 and inconclusive for 46. A pass alone therefore ofers limited evidence about lasting stability.
+
+![](images/94cefb52fddce9cd0beff180d4b461790ce6d21c9b5a6322102474ea56199d1e.jpg)  
+Figure 2. Local pass rates and progress. Dashed lines are pooled task means. Each pass earned full progress, so the gap between paired bars is the contribution of partial credit on non-wins.
+
+Where partial credit accumulates. Only 17 of the 73 non-wins earned positive progress. RoboWild accounts for 65.0% of the progress credited to non-wins. Adding BEHAVIOR-1K raises the share to 87.0%. Most of the gap between the overall pass rate and mean progress thus comes from these suites.
+
+## 5.1 Coordination and partial completion
+
+## A LocoMan
+
+![](images/e1b7a99dab8fe94a395de3c9f0f0c72da347cdd67e26e1065e281d96901f49d6.jpg)
+
+## B RoboWild
+
+![](images/e0d643a5662986772b8cd45c166c4dec256b74e4131acbe9a3fe15dbffde0716.jpg)  
+Figure 3. Each square at left represents a LocoMan task. Teal marks a pass. Each point at right represents a RoboWild episode. Red marks a wall-clock stop. The highest-scoring non-win is the chocolate transfer from the introduction.
+
+LocoMan. The 36 tasks divide evenly among 6 families. Under the same robot profile, the agent passed 6/6 upper-body tasks and 5/6 lower-body tasks. The count fell to 4/6 for postural adaptation and 2/6 for whole-body coordination. Bimanual and long-horizon execution together yielded 0/12. Only one task in those last two families earned any partial credit (0.50).
+
+The pattern motivates a controlled test of synchronized grasping. It cannot isolate coordination from timing, since 3 of the last 12 episodes exhausted their budgets. A controlled comparison would keep the view, approach geometry and available time fixed. LocoMan logged 58 stalled-progress alerts across 13 episodes.
+
+RoboWild. The agent passed 2/14 tasks with mean progress 0.509. Of the 12 non-wins, 10 earned partial credit and 5 reached at least 0.5. The wall clock stopped 2 partial episodes. The agent submitted the other 8. On dexmate\_30\_06, the adapter counted 9/11 true auxiliary conditions (0.818). Several concern the supporting fixture. The chocolate containment and support checks were both false. The score gives equal weight to conditions that can require very diferent amounts of work.
+
+## 5.2 What the agent did with its time
+
+The 3,997 model calls comprise 3,912 responses with a tool, 9 successful responses without one, 12 errors and 64 terminal reviewer calls. Of the emitted tools, 3,756 (96.0%) requested program execution. The prompt encourages programs for multi-stage tasks. Some programs only inspect state. Timed commands appeared in 89/145 episodes (61.4%).
+
+Static parsing succeeded for 3,755 programs. Of these, 910 contained a for or while loop, 855 an if statement or conditional expression, and 399 both. A short program may also call a function that contains a loop. The presence of a branch does not tell us whether it ran.
+
+Active time totaled 27.66 hours, averaging 686.7 seconds per episode with a median of 502.3. Of 130,604,140 prompt tokens, 73,359,655 were cached (56.2%). Measuring latency savings would require a matched run with caching disabled.
+
+The agent invoked programs in every episode, including every non-win. Their prevalence documents how it used the interface. Estimating the benefit of that choice would require a separate direct-action control group.
+
+## 5.3 Physical evidence and terminal predictions
+
+A Use of the interface
+
+<table><tr><td>Emitted tool calls</td><td>3,912</td></tr><tr><td colspan="2">Programs 96.0%</td></tr><tr><td colspan="2">Direct 89 Submit 67</td></tr><tr><td colspan="2">Most frequent primitives</td></tr><tr><td>Native motion</td><td>7,466</td></tr><tr><td>Base navigation</td><td>1,418</td></tr><tr><td>End-effector motion</td><td>318</td></tr><tr><td>Whole-body tracking</td><td>286</td></tr><tr><td>Episodes with timed control</td><td>61.4%</td></tr><tr><td>Cached prompt tokens</td><td>56.2%</td></tr><tr><td>Median turns per task</td><td>27</td></tr><tr><td>Largest prompt</td><td>60,753</td></tr></table>
+
+B Outcomes of 73 non-wins  
+![](images/b546bb995b4269649fff604661d82fd108c432775c753e328a1e8e795f4a388a.jpg)  
+Figure 4. Tool calls, reported primitive counts and prompt usage have diferent units. A program may inspect state or issue several commands. The right panel partitions all non-wins, giving unscored review and falls precedence over budget limits.
+
+What a receipt confirms. Of 5,315 action receipts with an efect label, 634 verified the expected efect, 238 contradicted it, 444 recorded no execution and 3,999 were unknown. Unknown efects (75.2%) limit what can be inferred from successful command dispatch. We count each receipt with an efect label once. Execution status alone does not establish an efect.
+
+Table 4. Terminal predictions against the local binary result, with a pass as the positive class. TPR and FPR denote true- and false-positive rates. A dash means no positive examples. The audit records contain no HumanoidDojo episodes. The 63 audits cover 62 distinct tasks because both attempts at the SIMPLE handof are logged.
+
+<table><tr><td>Benchmark</td><td>Audits</td><td>TP</td><td>FP</td><td>TN</td><td>FN</td><td>TPR</td><td>FPR</td></tr><tr><td>LocoMan</td><td>13</td><td>0</td><td>0</td><td>13</td><td>0</td><td>—</td><td>0.0%</td></tr><tr><td>RoboWild</td><td>12</td><td>2</td><td>0</td><td>10</td><td>0</td><td>100.0%</td><td>0.0%</td></tr><tr><td>LocoManiLab</td><td>11</td><td>6</td><td>2</td><td>2</td><td>1</td><td>85.7%</td><td>50.0%</td></tr><tr><td>BiGym2</td><td>8</td><td>0</td><td>0</td><td>8</td><td>0</td><td>—</td><td>0.0%</td></tr><tr><td>SIMPLE</td><td>7</td><td>0</td><td>0</td><td>7</td><td>0</td><td>—</td><td>0.0%</td></tr><tr><td>BEHAVIOR-1K</td><td>5</td><td>0</td><td>0</td><td>5</td><td>0</td><td>—</td><td>0.0%</td></tr><tr><td>HUMANO</td><td>4</td><td>0</td><td>0</td><td>4</td><td>0</td><td>—</td><td>0.0%</td></tr><tr><td>GenieSim 3.0</td><td>2</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.0%</td><td>0.0%</td></tr><tr><td>HumanoidArena</td><td>1</td><td>0</td><td>0</td><td>1</td><td>0</td><td>—</td><td>0.0%</td></tr><tr><td>Pooled</td><td>63</td><td>9</td><td>2</td><td>51</td><td>1</td><td>90.0%</td><td>3.8%</td></tr></table>
+
+A high pooled accuracy hides local errors. The terminal reviewer judged the final observations without access to the benchmark answer. It agreed with the local result in 95.2% of the 63 calibration records. All errors came from LocoManiLab, where it passed 2 of 4 non-wins (50%). This small denominator makes the suite estimate imprecise. Most pooled examples were negative, so overall agreement can conceal errors on the cases that matter for deciding when to stop. Predictions remained silent and never changed a score.
+
+## 5.4 How the agent reached a goal after a setback
+
+In 25 of 72 passes, no action received a verified efect label. Conversely, 52 of 73 non-wins contained a verified efect. A robot might move its base as intended yet fail to secure the object. In the other direction, a benchmark can observe a goal condition that the robot’s own cameras cannot resolve.
+
+30 passes included a contradicted efect. In 16 of those episodes a later action had a verified efect. A later confirmation can concern a diferent object or motion, so this ordering alone cannot establish recovery. The distinction becomes clearer in a specific episode.
+
+Picking up a red block. On GenieSim, the first arm motion completed but contradicted its expected efect. After unsuccessful attempts to move the wrist into position, the agent proposed a diferent wrist angle and described checking the alignment in the wrist view. A later receipt confirmed gripper actuation. The final benchmark record separately confirmed pickup. The sequence shows the agent revising a plan after a setback. It leaves open whether the same grasp would have worked on the first attempt.
+
+## 5.5 Direct control on LocoMan
+
+An earlier LocoMan pilot evaluated GPT-6.3 Astra with stereo vision and proprioception, without Python, demonstrations or a skill library. We extracted each result from archived reports. The pilot used seed 0 with one trial per task and command type. These runs are separate from the 145 main trials.
+
+Table 5. Direct commands with SONIC providing balance and tracking. The model specified upper-body joint targets or wrist and head poses. Turns count model decisions and steps count simulated control intervals.
+
+<table><tr><td rowspan="2">Task</td><td colspan="3">Joint targets</td><td colspan="3">Pose targets</td></tr><tr><td>Result</td><td>Turns</td><td>Steps</td><td>Result</td><td>Turns</td><td>Steps</td></tr><tr><td>Cylinder to basket</td><td>Pass</td><td>10</td><td>252</td><td>Pass</td><td>16</td><td>525</td></tr><tr><td>Bottle from floor</td><td>Fail</td><td>14</td><td>750</td><td>Fail</td><td>11</td><td>750</td></tr><tr><td>Box to cart</td><td>Fail</td><td>17</td><td>871</td><td>Pass</td><td>12</td><td>484</td></tr></table>
+
+What counted as a pass. The model passed 3 of 6 supported trials. The robot lifted the cylinder to the basket in both conditions. With joint targets the hand still held it at termination. With pose targets release had only begun. The scoring condition was reached before the recording could establish a stable deposit.
+
+Contact and timing. With pose targets, the robot brought the box onto the cart. Its pelvis moved about 36 cm and turned 34 degrees. The hands stayed farther apart than commanded as the box moved with them. Contact could explain this tracking error, although grip forces were unavailable. With joint targets the robot tipped the box. Neither mode lifted the bottle. In the pose trial, the right grasp point reached 7.7 cm above the floor but had risen to 17.1 cm just before partial closure. Reaching low and closing at the right moment were distinct challenges.
+
+Balance without SONIC. The model also commanded the legs directly. The bottle trial recorded collapse after 0.72 s. The other 2 trials ended without scores after a process interruption and a reset request. In all 30 recorded request–motion pairs, the request took longer than the motion. Median durations were 11.27 s and 0.44 s, respectively. Simulation paused during inference, so the observed collapse cannot be attributed to network delay.
+
+## 6 Failure Analysis and the Robot Daily Exam Pilot
+
+## 6.1 Separating a time limit from a motion limit
+
+Of 16 budget-limited episodes, 10 reached a turn limit and 6 reached a time limit. Assigning H10 to unscored review first leaves 15 in the budget categories. These include RoboWild’s 0.818 episode and a BEHAVIOR-1K bedroom task that reached 0.667 after 52 turns. The remaining partial outcomes split at 0.5 progress. Among the remaining zero-progress episodes, 12 had at least 3 matches in either the planning-error or self-collision field. The residual category contains 32 episodes.
+
+A wall-clock limit can interrupt physical execution even when a task has control steps left. The distinction matters for the chocolate transfer. It took 48.40 seconds of simulated motion and 1,868.5 seconds of active time. A longer deadline would allow further attempts, but the final predicate set gives no guarantee that the next grasp would work. The partial episodes that ended by submission raise a separate question about what the agent could see when it decided to stop.
+
+## 6.2 When the controller refuses a motion
+
+BiGym2. A broad search for self-collision matched 116 event records in 14/20 episodes, including 4 passes. The successful plate transfer illustrates why a warning is a poor proxy for task failure. The run notes identify torso–shoulder pairs and a rejected settling motion in dishwasher\_close. A geometric test would need to compare the rejected path with an independently checked collision model, holding the starting pose and command fixed.
+
+BEHAVIOR-1K. The recorded guard stops total 128 across 8/9 episodes. Even the successful refrigerator task logged 6 stops over 50 turns. The lunch-box episode encountered a latched base-tilt fault during settling. The logs also contain 29 receipts reporting coupled shoulder–wrist reachability errors. A new wrist target may help with an infeasible reach. It cannot by itself clear a latched base fault. Treating both responses as a request to try another grasp would hide the diference.
+
+Counting incidents. The run notes list 115 BiGym2 path rejections and 130 BEHAVIOR-1K stops. We could not recover those totals from the structured counters. Alternative counters in the same file give 71 matches for BiGym2 and 86 for BEHAVIOR-1K. A single rejection can appear in more than one log entry. Future recordings should assign the same identifier to a rejected command and its downstream reports.
+
+A program that responds to motion. During a successful BiGym2 top-drawer episode, the agent checked the drawer’s displacement between short backward pulls. The program could stop when the hand lost its hold or the drawer stopped advancing. This is an example of how the agent used visual feedback to decide whether to continue. The trajectory does not establish how a fixed sequence would have performed from the same starting pose.
+
+An unresolved efect. An unknown receipt leaves the agent with a choice. It can obtain a diferent view, test for object motion or continue on the assumption that the grasp held. The first options use time. The last risks carrying an empty hand through a long sequence. The current records show how often uncertainty arises, but cannot tell us which recovery action would have worked from the same state.
+
+Pass  
+Non-win 0.818  
+![](images/b7a37c8d4fe3853e7eefa9bde2d3ca3c9656304fb92d709fac4a509726c28c0e.jpg)
+
+## 6.3 Household requests from simulated residents
+
+Robot Daily Exam (RDE) adds simulated residents, messages and a persistent household scene [17]. The agent receives onboard views, sounds and messages from the simulated household. The 3 day-one episodes below fall outside the main evaluation. They recorded 0 camera fallbacks. All ended with the simulator’s truncated status, including the successful navigation episode.
+
+Table 6. Robot Daily Exam pilot. Done counts rule-verified requests. Robot and active time are in seconds. Sat. is simulated resident satisfaction. Labels follow episode names because the summary’s robot and mode fields are null.
+
+<table><tr><td>Episode</td><td>Requests</td><td>Done</td><td>Turns</td><td>Steps</td><td>Robot</td><td>Active</td><td>Score</td><td>Sat.</td></tr><tr><td>R1 Pro / nav</td><td>1</td><td>1</td><td>23</td><td>928</td><td>46.4</td><td>544.1</td><td>1.0</td><td>0.785</td></tr><tr><td>G1 AMO / nav</td><td>1</td><td>0</td><td>33</td><td>2,593</td><td>129.7</td><td>1,003.1</td><td>0.0</td><td>0.400</td></tr><tr><td>Home / motors</td><td>10</td><td>0</td><td>26</td><td>2,778</td><td>138.9</td><td>2,217.6</td><td>0.0</td><td>0.040</td></tr></table>
+
+R1 Pro completed its request using navigation and end-efector commands. The G1 AMO run left its request unfinished. In the motor-only home episode, the agent made 208 observation requests, issued 155 step commands and reported 10 chore completions. The environment verified 0 completed chores and recorded a dropped object. This distinction between a completion message and a verified request carries over to a setting where a resident can ask for further work.
+
+I LocoMan / Postural adaptation  
+![](images/21cb329bb4ecdec729ffd0c09f8ca30602c54b5919e8e0c654dfefc2880e4bb6.jpg)  
+I BiGym2 / Move two plates
+
+Pass I LocoMan / Bimanual coordination Non-win 0.000  
+![](images/ad4108154076c7a8a6dae5dbd466d3af16cfdbabab94f4ea5ea5ef5edb2d2c2a.jpg)  
+I BiGym2 / Unload dishwasher
+
+![](images/4c5ce3ca96bf78d23e9043a1a0de27077fb261a2f671e66320d3d5dbdc22149e.jpg)  
+Non-win 0.023
+
+BEHAVIOR-1K/ Clear food  
+![](images/a5514c3895c9bfabbd909401260f068d17da7db6f0ecc2b764f51aa897820cad.jpg)  
+I GenieSim / Pour workpiece
+
+![](images/b8a1ab154e5524acf8d7bc799b81def0f613de882f95c7ad3b43b27ae8638d0c.jpg)
+
+![](images/3840b759527be1af631a2525d05b143747291bca130a5df3f772c7f23fe74d48.jpg)  
+I RoboWild / Dexmate 30-06
+
+![](images/7da9cebb61a24bc081d0b4e50c3379f7795cc66bc6a8d3eafed70fc925a35ef2.jpg)
+
+![](images/3022a9f5b6f97ba19bb1b3ae2cda1c13efd939a9c87683c95d14bd8e75a768ad.jpg)  
+I Daily Exam / R1 Pro navigation
+
+![](images/980c459a3eaaa093d2c9f63be7d2b9f9e5673990b92bd4bf4230c4c0c2a6eb44.jpg)  
+Score 1.0
+
+![](images/455117b83dc19c1e936c87b0044bbfa2d29c7b48b4ff12cba9b303e851a347af.jpg)
+
+![](images/df79980adf29f3325efb75a71ff5fcb7aafafe1491b25b2be8d1ab4c41834c55.jpg)
+
+![](images/7a06c78be3c4696ddad8e9a8b2f93506590bd3db9acefc6581d351d8d9247d8d.jpg)  
+Figure 5. Onboard views. The top row shows stereo pairs. The middle rows and lower left show the head and both wrists. Lower right shows two moments from RDE. Labels describe the episode result. The frames illustrate what was visible during execution and need not show the final state.
+
+## 7 Limitations, Future Work and Conclusion
+
+## 7.1 How the local protocol difers from reference evaluations
+
+Table 7. Passes whose first recorded positive snapshot fell beyond the default control horizon. First and last refer to logged control steps. Snapshots are sparse. The exact first instant of success is unknown. The LocoManiLab counts below exclude reset ticks.
+
+<table><tr><td>Benchmark</td><td>Task</td><td>Default limit</td><td>First positive</td><td>Last step</td></tr><tr><td>SIMPLE</td><td>Bend pick and place on sofa</td><td>800</td><td>993</td><td>993</td></tr><tr><td>SIMPLE</td><td>Close door</td><td>450</td><td>671</td><td>671</td></tr><tr><td>SIMPLE</td><td>Handover</td><td>800</td><td>875</td><td>875</td></tr><tr><td>SIMPLE</td><td>Pick and bend place</td><td>1,000</td><td>1,469</td><td>1,469</td></tr><tr><td>SIMPLE</td><td>Tabletop handover</td><td>400</td><td>738</td><td>738</td></tr><tr><td>SIMPLE</td><td>Xmove pick</td><td>800</td><td>1,023</td><td>1,023</td></tr><tr><td>LocoManiLab</td><td>Apple into box</td><td>502</td><td>636</td><td>702</td></tr><tr><td>LocoManiLab</td><td>Open drawer</td><td>539</td><td>878</td><td>913</td></tr><tr><td>LocoManiLab</td><td>Open oven</td><td>478</td><td>847</td><td>1,002</td></tr><tr><td>LocoManiLab</td><td>Pick apple and turn to trash</td><td>681</td><td>1,214</td><td>1,253</td></tr></table>
+
+Time limits. On SIMPLE, 6 of 16 passes first appear after the default horizon. For example, closing the door took 671 steps under a local limit of 1,200, compared with a default of 450. LocoManiLab’s reference loop stops at the first success and counts settling steps. Our worker checks the final predicate after resetting the clock. In 4 of 7 passes the first positive snapshot already exceeded the default even before adding reset time. Conversely, the OpenFridge predicate held at step 656 and failed at step 754. The local run counts as a loss.
+
+Terminal checks. On HUMANO, all 4 passes have positive task flags. The reference evaluator can veto wall collisions, a check missing from the local control path. We cannot tell whether it would have fired. On RoboWild, both passes used 1 settling step before grading. The upstream harness uses 10. One of these passes, dexmate\_32\_01, also showed movement after release. On GenieSim, pick\_specific\_object received a positive end-to-end score at submission before native termination. These diferences rule out a direct conversion to a reference-protocol score.
+
+## 7.2 Scope and next experiments
+
+The experiment uses one seed per task. BiGym2’s reference protocol, for example, uses 100 episodes per task and checkpoint, starting at seed 620,000. Our 9 BEHAVIOR-1K episodes use training scenes. We cannot estimate variation across seeds, hardware performance or the causal advantage of writing programs. RDE covers only the first day.
+
+A matched evaluation should preserve reference deadlines, failure checks and settling windows, and save enough state to rescore each episode. To study the interface itself, we would compare direct commands with programs on paired scenes and measure time spent observing, moving and recovering from failed grasps.
+
+Conclusion. The agent recorded 72/145 passes under the local protocol. The direct-control trials show that the model could coordinate contact and transport with support for balance. The failures expose a gap between reaching a position and acting at the right moment. Across suites, separating physical efects from terminal judgments makes that gap visible even when the binary outcomes agree.
+
+## References
+
+[1] Michael Ahn, Anthony Brohan, Noah Brown, et al. Do As I Can, Not As I Say: Grounding Language in Robotic Afordances. arXiv:2204.01691, 2022.
+
+[2] Jacky Liang, Wenlong Huang, Fei Xia, et al. Code as Policies: Language Model Programs for Embodied Control. arXiv:2209.07753, 2022.
+
+[3] Mengzhao Jia, Yang Lin, Xixin Zhang, Zhihan Zhang, and Meng Jiang. Agent as Policy for Robotic Manipulation. arXiv:2609.12541, 2026.
+
+[4] Chengshu Li, Ruohan Zhang, Josiah Wong, et al. BEHAVIOR-1K: A Human-Centered, Embodied AI Benchmark with 1,000 Everyday Activities and Realistic Simulation. arXiv:2403.09227, 2024.
+
+[5] Zexi Zhang, Zecheng Zhu, Zidong Chen, Zulkhuu Tuya, and Stephen James. BiGym 2.0: Benchmarking Learned and Agent-Developed Policies for Humanoid Household Manipulation. arXiv:2610.07594, 2026.
+
+[6] Dewei Wang, Jinrui Han, Jiyuan Shi, et al. LocoManiLab: A Unified Testbed for Data, Policies, Controllers, and Deployment in Humanoid Loco-Manipulation. arXiv:2610.30876, 2026.
+
+[7] Yifei Yao, Yude Zou, Guanbo Jiao, et al. Profiling a Frontier Agent with EBench: From Direct Control to Harness with Policy. arXiv:2610.35832, 2026.
+
+[8] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, et al. Voyager: An Open-Ended Embodied Agent with Large Language Models. arXiv:2305.16291, 2023.
+
+[9] Runyu Lu, Yubo Wu, Ethan Kou, et al. ASPIRE: Agentic /Skills Discovery for Robotics. arXiv:2607.00272, 2026.
+
+[10] Taowen Wang, Zikang Xie, Bin Yang, et al. HumanoidArena: Benchmarking Egocentric Hierarchical Whole-body Learning. arXiv:2606.17833, 2026.
+
+[11] Chenghao Yin, Da Huang, Di Yang, et al. Genie Sim 3.0: A High-Fidelity Comprehensive Simulation Platform for Humanoid Robot. arXiv:2601.02078, 2026.
+
+[12] Songlin Wei, Zhenhao Ni, Jie Liu, et al. SIMPLE: Simulation-Based Policy Learning and Evaluation for Humanoid Loco-manipulation. arXiv:2606.08278, 2026.
+
+[13] Erxin Guo, Jiaxu Kang, Yucheng Huang, et al. HumanoidDojo: A Comprehensive Humanoid Loco-Manipulation Benchmark for Whole-Body Coordination and Long-Horizon Tasks. arXiv:2612.11989, 2026.
+
+[14] Tengjie Zhu, Guanzhu Ren, Tianshuo Yang, et al. LocoMan: A Large-Scale Dataset and Benchmark for Whole-Body Humanoid Loco-Manipulation. arXiv:2612.01678, 2026.
+
+[15] Jiajun Fu, Shuanghao Bai, Youyi Kou, et al. HUMANO: A Large-Scale Benchmark for Generalist Humanoid Loco-Manipulation. arXiv:2611.41337, 2026.
+
+[16] XLANG LAB, Yimo Cai, Delin Chen, et al. RoboWild: Can Frontier Models Generalize to Robot Use in the Wild? Technical report, 2026.
+
+[17] Jiaji Deng, Hao Chen, Yue Wu, Zhaoyang Liu, and Bolin Ding. Robot Daily Exam: Benchmarking Self-Improving Robot-Use Agents in Daily Work. arXiv:2612.15352, 2026.

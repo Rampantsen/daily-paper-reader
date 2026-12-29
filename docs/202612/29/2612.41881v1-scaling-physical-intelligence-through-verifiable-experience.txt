@@ -1,0 +1,892 @@
+# Scaling Physical Intelligence through Verifiable Experience
+
+Synthoid.ai Physical Intelligence Research Team
+
+Project Page: https://www.synthoid.cn/verifiable-experience-rsi/
+
+Abstract: Deploying physical intelligence in the real world faces a practical dilemma. End-to-end policies demand massive demonstration data whenever tasks change, whereas running frontier models live in the control loop introduces latency and recurring API bills that are untenable for customers. We address both bottlenecks by front-loading frontier-model exploration into parallel simulation. By scaling verifiable experience ofline, our system turns open-ended model reasoning into reliable local policies that run on-device with lightweight perception models, requiring zero cloud inference at deployment. To ensure this simulated experience transfers to the real world, we introduce a closed-loop Recursive Self-Improvement (RSI) pipeline. It first reconstructs physics-calibrated simulation scenes from real captures. Within these scenes, an agent evolves policies using only hardware-available sensors under injected noise, blocking privileged simulator shortcuts. Converged policies then deploy Zero-Shot onto physical hardware without rewrites. In turn, real-world rollouts form a closed experience loop that enables the agent to continuously self-improve the system. What generalizes in this paradigm is the self-improving loop itself, not a single universal policy: given any verifiable environment, the same RSI engine rapidly discovers high-performing controllers without demonstrations. It reaches 100.0% on LIBERO (87.7% on LIBERO-Plus, 87.6% on LIBERO-PRO 1.0, and 79.3% on Pro 2.0), 80.08% on NVIDIA RoboLab-120, 86.6% on RoboDojo, and 94.80% on RoboTwin 2.0— and extends directly beyond robotics to autonomous driving, scoring 95.84 PDMS on NAVSIM v1 and 56.98 Combined EPDMS on NAVSIM v2. In this report, we detail the complete RSI architecture, verification protocols, and empirical insights behind these evolved policies.
+
+![](images/cbc61fc3407a0e278392c984dff02015c0d3f0af5f610dac2e857df3aad65b77.jpg)  
+Figure 1. Closed-loop RSI overview, hierarchical pyramid, and method generality. a, Three-stage verifiable-experience loop (cloud-free at inference, data-free). b, Coupled Policy, Skill, and Meta-RSI pyramid over � . c, Frontier-normalized comparison vs. live Dec-21-2026 oficial leaderboards (Δ in pp/pt; <sup>\*</sup>cloud SOTA; NAVSIM shows Track D test-selected scores; full sources in Section 4)
+
+## Contents
+
+This report presents our end-to-end verifiable-experience Recursive Self-Improvement (RSI) pipeline for inference-time cloud-free physical intelligence. Sec. 1 motivates why ofline code evolution solves the data vs.-API dilemma. Sec. 2 details our unified methodology spanning Real2Sim, Sim-as-Real tree search, and zero-edit Sim2Real deployment. Sec. 3 and Sec. 4 present the benchmark protocols, live Dec-2026 leaderboard comparisons, autonomous driving evaluation, physical robot deployment, and runtime latency analyses. Sec. 5 and Sec. 6 review related work and outline our future roadmap, followed by Authors and Team Contributions, references, and supplementary experimental setups, extended leaderboards, policy anatomy case studies, and evolution dynamics in Appendices A–C.
+
+1 Introduction 3   
+2 Method 5   
+2.1 Scalability & RSI Overview . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 5   
+2.2 Real2Sim . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 6   
+2.3 Sim-as-Real & Policy Evolution 8   
+2.4 Sim2Real & Experience Feedback Loop 10   
+3 Experimental Setup 11   
+3.1 Evaluated Capabilities and Experimental Design 12   
+3.2 Environments, Baselines, and Unified Protocol 12   
+4 Results 13   
+4.1 Self-Evolution Chronicles and Emerged Capabilities 13   
+4.2 Robotic Manipulation Benchmarks 14   
+4.3 Beyond Robotics: Autonomous Driving Planning on NAVSIM v1/v2 16   
+4.4 Physical Robot Deployment 17   
+4.5 Ablation Studies, Cost Amortization, and Deployment Latency 17   
+5 Related Work 19   
+6 Conclusion and Future Work 20   
+6.1 Limitations 21   
+6.2 Future Work 21   
+Authors and Team Contributions 22   
+References 23   
+A Experimental Setup, Sensor Firewall, and Clean-Room Harness 27   
+B Extended Benchmark Leaderboards, Ablations, and Runtime Provenance 30   
+C Evolved On-Device Policy Anatomy, Case Study, and Evolution Dynamics 36
+
+![](images/b09059476fd3f851254c0841c264bfc51f4431750d818381b82e48d77eb334b4.jpg)
+
+## 1 Introduction
+
+Recent frontier vision-language models—including Claude Fable 5 [1], GPT-Ada [2], Gemini Robotics 1.5 [3], and embodied agentic systems [4, 5]—have demonstrated striking Zero-Shot competence in physical environments, reasoning continuously over live camera feeds on real robots, diagnosing errors on the fly, and iteratively correcting their own actions until complex tasks succeed. In parallel, end-to-end Vision Language-Action (VLA) and World-Action Model (WAM) architectures [6–16] have made strong progress on fine-grained contact skills and long-horizon manipulation by coupling visual dynamics directly to continuous motor actions. Yet when moved from laboratory demos into real-world deployment, both paradigms en counter prohibitive barriers: VLA and WAM policies require costly demonstration collection and retraining whenever tasks shift, whereas keeping a frontier model live inside the control loop introduces multi-second latency and recurring API bills that are unacceptable in production (Figure 2).
+
+Why do frontier models exhibit such surprising efectiveness on physical robots despite operating over discrete tokens? We argue that the core reason is simple: broad world knowledge, paired with continuous interaction and environmental feedback, allows physical control to be factored into suficiently coarse-grained representations. When reaching for a cup, a human never specifies in one shot how many millimeters the hand must travel along each coordinate axis; similarly, a frontier model can approach roughly, observe the updated view, and complete the grasp through coarse directional adjustments—slightly left, a little lower. Closed-loop feedback thus projects continuous mechanics into a text-operable decision space, allowing the emergent reasoning capabilities of text to transfer naturally into physical embodiment.
+
+![](images/138a9cea885134d490543b8582fd9525f4fbddb80f492818161dd4a1c07355bf.jpg)  
+Figure 2. Comparison of physical deployment paradigms. a, Ofline preparation versus online runtime across end-to-end learning, direct cloud control, and our RSI pipeline (cloud-free at deployment). b, Deploymen cost scaling and runtime operational profile
+
+A parallel trajectory in video generation reinforces why structured text—and executable code in particular—is so powerful. Visual generation progressed from early frame-level pixel difusion, which sufered from temporal drift, to large spacetime Difusion Transformers such as Sora [17] that act as implicit visual world simulators, and most recently toward programmatic, code-driven video and 3D scene synthesis where geometry, camera motion, and temporal logic are governed directly by code. Across these stages, code-based text representations consistently deliver deterministic precision, compositional editability, and broad generalization that pure black-box generation struggles to match. Embodied AI needs this controlla bility and human readability even more acutely, because physical execution demands behavior that is safer to verify and directly steerable by humans.
+
+Facing the deployment dilemma of embodied AI—and drawing on these successful lessons from adjacent domains—we propose our macro technical route (Figure 3): using simulation to scale continuous interaction experience and feedback as data, so text and executable code serve as the core representation for physical in telligence. Our closed-loop Recursive Self-Improvement (RSI) pipeline front-loads frontier-model exploration into parallel verifiable simulation and deploys converged policies Zero-Shot on local hardware with lightweight on-device perception models and zero cloud inference. Our system reconstructs physics-calibrated simulation scenes from real captures (Real2Sim), evolves policies and reusable skills strictly through hardware-available sensors under injected noise (Sim-as-Real), and executes Zero-Shot on physical hardware (Sim2Real), where real-world rollouts close an experience loop that lets the agent continuously self-improve the simulator and/or the policy. We validate this single route across LIBERO and three OOD suites [18–20], NVIDIA RoboLab-120 [21], RoboDojo [22], RoboTwin 2.0 [23], NAVSIM v1/v2 autonomous driving [24], and physical robot hardware.
+
+![](images/80203b8d709cdfbd6bbcb9fd4285f4270f6cf8107be98c9b442d29390b84edfe.jpg)  
+Figure 3. Unified Code-Based RSI System Loop. a, Ofline RSI harness connecting parallel simulation, video evaluation, memory, and export gating. b, Three-stage pipeline with upward root-cause failure attribution.
+
+Core Contributions. Our main contributions are fourfold:
+
+1. Scaling Verifiable Experience as a New Paradigm: We front-load frontier-model exploration into parallel simulation, turning interaction feedback into readable, cloud-free code policies that run on-device with lightweight perception models and zero demonstrations.
+
+2. Automated End-to-End Pipeline Slashing Deployment Time and Cost: Our fully automated pipeline links real-to-sim reconstruction, realistic in-simulation evolution, and Zero-Shot hardware deployment with experience feedback—dramatically shortening deployment cycles while eliminating recurring cloud API costs.
+
+3. Eficient Closed-Loop RSI Engine and Policies: Within this paradigm, we design a fast, shortcutfree RSI loop that jointly evolves policies, reusable skills, and its own search harness—producing compact, reliable closed-loop controllers for real-time on-device execution.
+
+4. Cross-Domain Transfer and Foundational Potential: Beyond robotic manipulation, we find that our methodology also performs strongly when transferred across domains to verifiable autonomous driving benchmarks (NAVSIM v1/v2), providing encouraging evidence of its broader generality and ofering a promising foundational paradigm for bringing intelligence into the physical world.
+
+Report Organization. Section 2 details our methodology across our scalability and RSI overview (Section 2.1), Real2Sim (Section 2.2), Sim-as-Real evolution (Section 2.3), and Sim2Real feedback (Section 2.4). Section 3 defines protocols and metrics; Section 4 presents benchmark, driving, hardware, and ablation results; Sections 5–6 cover related work, limitations, and our cross-world scaling roadmap; and Appen dices A–C archive experimental setups, extended leaderboards, on-device policy case studies, and evolution dynamics.
+
+## 2 Method
+
+## 2.1 Scalability & RSI Overview
+
+The Challenge of Scaling Physical Intelligence. To scale physical intelligence, existing routes face two practical bottlenecks (Figure 4b, top). First, VLA and WAM routes fail to scale cleanly in real-world data collection, remaining bound to human labor and the 1× physical-time wall: because closed-loop robotic contact data cannot be scraped from the web, expanding to new scenes or tasks demands proportional human data collection on physical hardware. Second, existing simulation routes scale incompletely: building and calibrating simulation assets still relies heavily on manual modeling and parameter tuning, and bridging the Sim2Real gap typically still requires real-world deployment tuning and human data to patch simulator inaccuracies.
+
+Vertical Scale-Up via Pipeline-Wide Code RSI. To bypass both bottlenecks, we explore a closed-loop route that expresses both simulation world construction (�) and policy development (�) as executable code inside verifiable environments (Figure 4b, bottom). In this setup, parallel, resettable simulation replaces 1× manual data collection with ofline compute; frontier coding models automate much of the 3D asset assembly, physics parameter adjustment, and iterative policy refinement that conventionally require manual tuning; and real-world failure traces route backward to patch upstream world or policy code without human demonstration co-training. We frame this finding conservatively. Our current RSI loop is fundamentally vertical: it rapidly scales up performance within a given verifiable task or environment, yet being able to scale up does not automatically imply horizontal scale-out across open-ended, unmodeled regimes, nor guarantee the broader efectiveness of scaling once reliable verification is absent—both of which remain open, unstudied questions. What our results do show is that across concrete real-robot tasks and diverse verifiable benchmarks in manipulation and autonomous driving, this closed-loop mechanism consistently and rapidly produces strong, deployable local policies.
+
+![](images/ccf7fd15638e4baf32372be06b618870058a3a43f03306b6437374a5c0aebc33.jpg)
+
+![](images/523ae8b0867f6fc5d6a218697642be36638af4688fd8a11327603634fbc8e5d0.jpg)  
+Figure 4. Rapid vertical scale-up via pipeline-wide code RSI. a, Optimizing a policy inside a fixed simulator reduces only $\Delta _ { \mathrm { p o l i c y } }$ and stalls at an uncalibrated $\Delta _ { \mathrm { w o r l d } }$ ceiling, whereas updating both world and policy code contracts both axes toward $( W ^ { \star } , \pi ^ { \star } )$ . b, Replacing 1× human data collection and manual simulation tuning with a closed code loop.
+
+Unified Verifiable World and System State Formalism. To make this vertical scale-up operational in diferent physical environments without task-specific re-engineering, we first formalize what constitutes a verifiable world and which system components remain locked versus open to self-improvement. Each verifiable physical environment � is exposed through a standardized seven-component world specification:
+
+$$
+W _ {i} = \left(S _ {i}, O _ {i}, A _ {i}, T _ {i}, V _ {i}, D _ {i}, C _ {i}\right),\tag{1}
+$$
+
+where $S _ { i }$ denotes latent simulator state (sealed from runtime policies), $O _ { i }$ is the hardware-equivalent observation space, $A _ { i }$ is the control action space, � governs rigid and articulated transition physics, $V _ { i }$ is an automated task verifier, $D _ { i }$ extracts post-episode diagnostic traces, and $C _ { i }$ specifies perturbation regimes and execution budgets across uniform episode lifecycle stages. Built atop this specification, the complete self-evolving system state at ofline generation � is captured by an eight-component tuple:
+
+$$
+M _ {t} = \big (\{W _ {i} \} _ {t}, I, V _ {0}, F, \Pi_ {\text { local }}, K _ {t}, H _ {t}, L _ {t} \big),\tag{2}
+$$
+
+where $\{ W _ { i } \} _ { i }$ is the verifiable world pool bound by uniform runtime interface $I ; V _ { 0 }$ is the immutable verifi cation kernel enforcing independent task scoring, runtime-versus-ofline privilege isolation, deterministic replay, and sealed blind holdouts; $F = \left( F _ { \mathrm { f r o n t i e r } } , F _ { \mathrm { l o c a l } } \right)$ pairs the weight-frozen ofline frontier model with lightweight on-device models and planning/control tools $( \mathrm { e . g . }$ , segmentation or compact vision-language models alongside kinematic, motion-planning, and trajectory-control solvers); and $\Pi _ { \mathrm { l o c a l } }$ is the space of standalone deployable policies operating with zero online cloud calls. Crucially, keeping $V _ { 0 }$ and base model weights $F$ strictly frozen confines all self-improvement to inspectable, version-controlled code and memory artifacts: editable world programs $\{ W _ { i } \} _ { t }$ , active task policy $\pi _ { t } \in \Pi _ { \mathrm { l o c a l } }$ , the reusable skill library $K _ { t }$ , the evolutionary acquisition harness $H _ { t }$ , and the traceable experience ledger $L _ { t }$
+
+Two-Gap Decomposition and Pipeline-Wide RSI Loop. These tuples make explicit why selfimprovement must span the entire pipeline rather than policy code alone. When a local policy $\pi _ { t } \in \Pi _ { \mathrm { l o c a l } }$ evolved inside simulated world $W _ { t } \in \{ W _ { i } \} _ { i }$ <sub>�</sub> is deployed into physical reality $W ^ { \star }$ , its real-world performance gap relative to $J ^ { \star } = \operatorname* { m a x } _ { \pi ^ { \prime } \in \Pi _ { \mathrm { l o c a l } } } J ( \pi ^ { \prime } ; W ^ { \star } )$ decomposes into two coupled residuals:
+
+$$
+J ^ {\star} - J (\pi_ {t}; W ^ {\star}) \leq \underbrace {\left| J (\pi_ {t} ; W _ {t}) - J (\pi_ {t} ; W ^ {\star}) \right|} _ {\Delta_ {\text {world}} (W _ {t}): \text {World Gap}} + \underbrace {\left(\max _ {\pi^ {\prime} \in \Pi_ {\text {local}}} J (\pi^ {\prime} ; W _ {t}) - J (\pi_ {t} ; W _ {t})\right)} _ {\Delta_ {\text {policy}} (\pi_ {t} | W _ {t}): \text {Policy Gap}}.\tag{3}
+$$
+
+Optimizing $\pi _ { t }$ inside a static simulator contracts only $\Delta _ { \mathrm { p o l i c y } }$ and stalls whenever $\Delta _ { \mathrm { w o r l d } } ( W _ { t } )$ is large (Figure 4a). Because all mutable components of $M _ { t }$ are executable programs gated by $V _ { 0 }$ , our pipeline advances world, policy, skills, harness, and memory within one closed-loop update:
+
+$$
+\big (W _ {t + 1}, \pi_ {t + 1}, K _ {t + 1}, H _ {t + 1}, L _ {t + 1} \big) = \mathcal {F} _ {V _ {0}, F} \big (M _ {t}; \mathcal {E} _ {t} ^ {\mathrm{sim}}, \mathcal {E} _ {t} ^ {\mathrm{real}} \big),\tag{4}
+$$
+
+driven by simulation rollout diagnostics $\mathcal { E } _ { t } ^ { \mathrm { s i m } }$ (from $D _ { i } )$ and physical deployment traces $\mathcal { E } _ { t } ^ { \mathrm { r e a l } }$ . Real2Sim (Section 2.2) constructs and refines editable 3D scenes, digital cousins, and dynamics parameters $W _ { t }$ to contract $\Delta _ { \mathrm { w o r l d } } ;$ Sim-as-Real (Section 2.3) evolves $( \pi _ { t } , K _ { t } , H _ { t } )$ strictly over noisy hardware-equivalent observations $O _ { i }$ to contract $\Delta _ { \mathrm { p o l i c y } } ;$ ; and Sim2Real (Section 2.4) runs $\pi _ { t }$ Zero-Shot on local hardware in $W ^ { \star }$ , logging failure traces into $L _ { t }$ and routing repairs backward through $\mathcal { F } _ { V _ { 0 } , F }$ to patch $W _ { t }$ when reality mismatches dominate or $( \pi _ { t } , K _ { t } )$ when control errors dominate. In real workspaces without a native simulator, this loop updates $W _ { t }$ and $\pi _ { t }$ end to end from raw captures; on established manipulation and autonomous driving benchmarks, $W _ { t }$ specializes to a hardware-equivalent, anti-shortcut interface $( O _ { i } , V _ { i } , D _ { i } , C _ { i } )$ around the native simulator so the same policy evolution engine applies directly in diferent domains.
+
+## 2.2 Real2Sim
+
+For physical workspaces without a native simulator, our Real2Sim stage adopts the skill-guided agentic world-building pipeline and toolset of Real2Worlds2Real [25], distilling its most essential modules while placing primary emphasis on code-level editability so constructed worlds $W _ { t }$ can be locally patched both during construction and under upward Sim2Real feedback (Figures 5–6).
+
+## 2.2.1 Skill-Guided Tool Orchestration and Editable World Construction
+
+Rather than running a rigid one-way reconstruction script, a coding agent guided by built-in world-building workflows (digital twin, cousin expansion, physics calibration) and continually distilled reusable skills adaptively invokes eight core tool modules on demand (Figure 5a): SAM3 instance segmentation, COLMAP and VGGT camera poses and 3D priors, Blender Python parametric modeling, CoACD concave collision fitting and UV/PBR baking, 3DGS background splatting, OpenUSD/URDF scene assembly, PhysX/Newton simulation, and visual/motion alignment checks. Orchestrating these modules turns sparse RGB/RGB-D observations and an optional interaction clip into an editable digital twin across four core steps (Figure 5b):
+
+1. Scene separation and metric poses (SAM3, COLMAP, VGGT): isolates movable objects from the static room and recovers metric camera extrinsics and the gravity-aligned support plane;
+
+2. Editable object scripts (Blender Python, CoACD, PBR): authors interactive and articulated objects as explicit, editable Python scripts with open concave collision parts rather than scan-only triangle soups [26, 27] or cavity-sealing convex hulls [28, 29];
+
+3. Hybrid 3DGS + editable OpenUSD world $W _ { t } { : }$ pairs photorealistic 3DGS surroundings (removing dynamic object splats) with parameterized OpenUSD/URDF assets inside one inspectable scene graph;
+
+4. Visual and physics execution gate (PhysX, Newton, visual overlay): checks multi-view rendering alignment alongside gravity settling, joint travel, and mating clearance.
+
+Because interactive objects and layouts live as modular code while upstream poses and backgrounds stay cached, any visual discrepancy or contact jam triggers a localized patch on only the failing Python/USD asset, and validated repair procedures are distilled into reusable skills for subsequent scenes [25].
+
+![](images/a04ed776b1fa278413cc002e99486e0bcf1884a12f8553559f9d79a1e5772713.jpg)  
+Figure 5. Skill-guided Real2Sim tool orchestration and editable world construction. a, Following Real2Worlds2Real [25], a coding agent guided by built-in workflows and distilled skills selects from eight core tool modules on demand, with editable code modules highlighted in blue. b, Four core stages compile real captures into an editable hybrid 3DGS/OpenUSD world $W _ { t } ,$ where visual or contact failures patch only the faulty asset script without rebuilding cached upstream poses.
+
+## 2.2.2 Functional-Invariant Digital Cousins and Physics Calibration
+
+To prevent policies from overfitting to a single reconstructed tabletop, the agent expands the verified twin $W _ { t }$ into a family of executable digital cousins $\{ W _ { t } ^ { ( m ) } \}$ (Figure 6a). It locks task-critical functional invariants in code—joint connectivity, receptacle cavities, mating clearances, stable support, and collision-free robot IK—while varying object geometry and materials alongside tabletop layouts, backgrounds, lighting, and distractor clutter, retaining only scenes that pass visual and simulation checks.
+
+Geometric variation is paired with video-grounded physics calibration rather than solver defaults or ungrounded VLM guesses (Figure 6b). Initialized from volume-density priors $( m = \rho V )$ , counterfactual PhysX/Newton trials align simulated trajectories against tracked real interaction clips across rigid, articulated, and deformable parameters $\phi = ( \mu , m , d , k )$ :
+
+$$
+\phi^ {*} = \arg \min _ {\phi} \sum_ {i} d \left(\tau_ {i} ^ {\text { real }}, \tau_ {i} ^ {\text { sim }} (\phi)\right) + \lambda R (\phi),\tag{5}
+$$
+
+under plausibility bounds $R ( \phi )$ enforcing analytical friction limits and zero static penetration. Two interfaces bind the resulting editable worlds into our global RSI operator $\mathcal { F } _ { V _ { 0 } , F } \left( \mathrm { E q . ~ 4 } \right)$ : collision meshes and privileged states are sealed behind the runtime sensor firewall before Sim-as-Real evolution (Section 2.3), while asset clearances and $\phi ^ { * }$ remain directly editable whenever physical Sim2Real traces attribute a failure to world mismatch (Section 2.4).
+
+![](images/b79a44aa4dbe80765c7eb9beee43599f48abcedc4f3fa458051fdaae4e535c01.jpg)  
+Figure 6. Functional-invariant digital cousin expansion and counterfactual physics calibration. a, One verified workspace capture expands across locked afordance invariants into diverse object, material, lighting, and clutter digital cousins $\{ W _ { t } ^ { ( m ) } \}$ . b, Matched real-vs.-sim interaction clips and counterfactual PhysX/Newton sweeps calibrate ${ \boldsymbol { \phi } } ^ { * } = ( \mu , m , d , k )$ via trajectory residuals and support upward Sim2Real world repair.
+
+## 2.3 Sim-as-Real & Policy Evolution
+
+Atop verifiable world specification $W _ { i }$ and immutable verification kernel $V _ { 0 } .$ , ofline capability acquisition organizes self-improvement across three coupled RSI tiers:
+
+1. Policy RSI $\left( \pi _ { q , r + 1 } = \mathrm { S e a r c h } _ { H _ { t } } ( \pi _ { q , r } , E _ { q , r } , K _ { t } , b _ { r } ) \right)$ , refining executable task-level control programs under simulation budget $b _ { r } ;$
+
+2. Skill RSI $( K _ { t + 1 } = \mathrm { R e g i s t e r } ( K _ { t } ,$ Abstract $( E _ { t } , \Pi _ { t } ) , V _ { \mathrm { s k i l l } } ) )$ , distilling and verifying reusable cross-task perceptual, planning, and recovery operators into a cumulative library $K _ { t } ;$ and
+
+3. Meta-RSI, evolving the acquisition harness $H _ { t } = ( G _ { t } , A _ { t } , X _ { t } , R _ { t } , U _ { t } , Q _ { t } )$ across candidate generation, root-cause failure analysis, experiment design, memory retrieval, budget scheduling, and skill abstraction.
+
+To ensure simulation-evolved capabilities transfer Zero-Shot to reality without a post-hoc rewrite, all three tiers operate across an asymmetric Sim-as-Real boundary (Figure 7a). During online rollout step �, candidate policy $\pi \in \Pi _ { \mathrm { l o c a l } }$ observes only perturbed hardware-equivalent inputs $\tilde { o } _ { t } = \Phi _ { \mathrm { r e a l } } ( s _ { t } ) + \epsilon _ { t } \left( \epsilon _ { t } \sim \mathcal { D } _ { \mathrm { r e a l } } \right)$ and outputs $a _ { t } = \pi ( \tilde { o } _ { t } )$ with zero cloud calls; only after the episode terminates does a weight-frozen ofline frontier model inspect full simulator diagnostics $D ( \tau ) = \Psi _ { \mathrm { d i a g } } ( \tau ) \perp \pi$ to guide subsequent search without exposing latent state $s _ { t }$ or $D ( \tau )$ to �:
+
+$$
+\pi^ {*} = \arg \max _ {\pi \in \Pi_ {\mathrm{local}}} \mathbb {E} _ {\epsilon \sim \mathcal {D} _ {\mathrm{real}}} \big [ \mathcal {V} (\mathcal {W} _ {\epsilon}, \pi) \big ], \quad \mathrm{s.t.} \mathrm{Calls} _ {\mathrm{Frontier}} (\pi) = 0, \mathrm{Latency} _ {\mathrm{ctrl}} (\pi) \leq \Delta t _ {\mathrm{max}}.\tag{6}
+$$
+
+<table><tr><td colspan="4">Notation Summary for Three-Tier RSI and Program-Space Tree Search</td></tr><tr><td> $\pi_{q,r}, K_t, H_t$ </td><td>Task policy, skill library, search harness</td><td> $\mathcal{T}_k = (\mathcal{V}_k, \mathcal{E}_k)$ </td><td>Evolutionary search tree / DAG</td></tr><tr><td> $E_{q,r}, b_r, V_{\text{skill}}$ </td><td>Counterexamples, budget, skill verifier</td><td> $v_i = (\pi_i, H_i, \mathcal{G}_i)$ </td><td>Node: program, harness state, gated score</td></tr><tr><td> $s_t, \tilde{o}_t, a_t$ </td><td>Latent state, noisy input, action  $\pi(\tilde{o}_t)$ </td><td> $\mathcal{M}, \mathcal{X}$ </td><td>Diagnostic mutation &amp; crossover operators</td></tr><tr><td> $\Phi_{\text{real}}, \epsilon_t, D(\tau)$ </td><td>Sensor map, perturbation, post-ep. trace</td><td> $F(\pi), \mathcal{G}(\pi)$ </td><td>Robust fitness &amp; hard-gated score</td></tr></table>
+
+## 2.3.1 What Evolves vs. What Stays Locked
+
+Separating honest physical capability from simulator reward hacking requires drawing a sharp line between a minimal locked floor and an open-ended mutable program space (Figure 7b). Inside $V _ { 0 }$ , we lock strictly three read-only invariants: (1) evaluation integrity (immutable task verifiers � and sealed write-only blind holdouts); (2) the asymmetric runtime sensor firewall (pre-flight static syntax checks blocking any reference to latent simulator state $s _ { t } ,$ ofline collision meshes, or internal reward flags inside $\pi ( \tilde { o } _ { t } )$ , while wrappers inject realistic sensor and actuation perturbations $\epsilon _ { t } \sim \mathcal { D } _ { \mathrm { r e a l } } ;$ ; Appendix A.2, Tables 2–3); and (3) reversible lineage (isolated node snapshots in $\mathcal { T } _ { k }$ supporting deterministic replay and atomic rollback).
+
+## a Asymmetric Sim-as-Real firewall
+
+![](images/bc5f0622c0050e99f57c9b3f0c88cc241dda12865364c6a3ad722ce55856fbbc.jpg)
+
+b Locked kernel & cascaded promotion  
+![](images/996e2b0f378193e0a1bf036171237e47899c6dff85db715fccd99f30d6b964db.jpg)  
+Figure 7. Asymmetric Sim-as-Real firewall and cascaded promotion. ${ \mathbf { a } } ,$ Online execution exposes only noisy hardware-equivalent inputs ${ \tilde { o } } _ { t }$ to standalone local policy $\pi ( \tilde { o } _ { t } )$ (composing local models and planners at zero cloud cost), whereas full post-episode diagnostics $D ( \tau )$ feed the ofline frontier proposer to emit $\pi ^ { \prime }$ . b, Immutable kernel $V _ { 0 }$ locks verifiers, sensor gates, and blind holdouts while free RSI evolves $( \pi , K _ { t } , H _ { t } )$ through hard gates.
+
+Crucially, $V _ { 0 }$ locks only external validity—what constitutes an honest task score and a legal hardwareequivalent policy—and never locks how search itself is conducted. Outside those three invariants, evolution spans all three tiers of executable artifacts:
+
+• Task policy programs $( \pi \in \Pi _ { \mathbf { l o c a l } } )$ : white-box control code that freely selects, parameterizes, and orchestrates lightweight models and motion-control planners as callable on-device tools—such as open vocabulary segmentation and 3D perception models, compact local vision-language models, analytical or numerical inverse-kinematics (IK) solvers, collision-free motion planners (e.g., cuRobo or sampling-based planners), grasp synthesizers, closed-loop recovery guards, and MPC or impedance trajectory controllers;
+
+• Reusable skill library $( K _ { t } ) \colon$ : generalized, regression-tested geometric, planning, and closed-loop verification subroutines shared across tasks (concrete manipulation primitives distilled into $K _ { t }$ during our benchmark runs are detailed in Appendix C.1);
+
+• Search harness $( H _ { t } )$ : failure-diagnosis critics, proposal and crossover operators, progressive rollout budget schedulers, caching hooks, and branch-selection strategies.
+
+## 2.3.2 Preserving Diversity with Fast, Low-Cost Convergence
+
+Open-ended code evolution faces a classic tension between premature diversity collapse—where greedy single-branch edits get trapped in local optima whenever fixing one failure mode regresses another—and prohibitive evaluation cost when testing large populations of blind mutations across full rollout suites. We reconcile structural diversity with fast, low-cost convergence through a diagnostic-guided program-space tree / DAG search over frozen foundation-model weights [30–32] (Figure 8, Algorithm 1).
+
+Maintaining Diversity. Rather than mutating only the most recent candidate, frontier selection chooses parent node(s) $v _ { p } = \arg \operatorname* { m a x } _ { v \in \mathcal { V } } \left\lceil \mathcal { G } ( v ) + c \Phi _ { \exp } ( v ) \right\rceil$ balancing verified performance $\mathcal { G } ( v )$ with structural and failure-cluster exploration $\Phi _ { \mathrm { e x p } } ( v )$ , keeping distinct perception and motion-planning hypotheses alive in parallel. When sibling branches solve complementary sub-problems, multi-parent crossover $\pi ^ { \prime } = \mathcal { X } ( v _ { a } , v _ { b } )$ merges their verified modules into a single DAG node without rediscovering orthogonal fixes sequentially.
+
+Driving Fast, Low-Cost Convergence. Three coupled mechanisms keep search sample- and computeeficient:
+
+1. Root-cause diagnostic expansion: replacing blind syntactic perturbations, $\pi ^ { \prime } = \mathcal { M } ( \pi _ { p } , D ( \tau _ { p } ) , K _ { t } )$ targets specific physical failure mechanisms isolated from post-episode traces $D ( \tau _ { p } )$ , sharply reducing wasted candidate proposals;
+
+2. Cascaded early-pruning verification: candidates pass sequentially from zero-GPU clean-room syntax checks and low-budget smoke trials to full perturbed suites under three hard pass-fail vetoes—clean-room compliance $( \mathrm { A S T } ( \pi ) = 0 )$ , smooth contact quality $( \mathrm { P Q G } ( \pi ) = 1 )$ , and causal sensor-to-action video verification (VideoAudit(�) = 1):
+
+$$
+\mathcal {G} (\pi) = \mathbb {I} \bigl [ \mathrm{AST} (\pi) = 0 \bigr ] \cdot \mathbb {I} \bigl [ \mathrm{PQG} (\pi) = 1 \bigr ] \cdot \mathbb {I} \bigl [ \mathrm{VideoAudit} (\pi) = 1 \bigr ] \cdot F (\pi),\tag{7}
+$$
+
+## a Program-space search DAG $\boldsymbol { T } _ { \boldsymbol { k } }$
+
+![](images/8efffac947f658fbffcd09c0c3a8dfe6cc04ac2e02d99f30df4ad3d283c678c7.jpg)
+
+## b Algorithmic formulation
+
+<div class="mineru-algorithm" style="white-space: pre-wrap; font-family:monospace;">
+Promoted Frontier Pruned (×) Optimal $\pi^{*}$
+
+v0
+v2
+v3
+v4
+ΔG
+Skills $K_{t} \to K_{t+1}$
+
+x v1
+v2
+v3
+v4
+X
+v5
+v6
+π*
+Algorithm 1 Diagnostic-Guided Program Tree Search
+
+Input: Seed $\pi_{0}$, perturbed world $W_{\varepsilon}$, skill library $K_{0}$, budget R
+Init: Search DAG T ← {v0}, counterexamples E0 ← ∅
+
+1: for k = 0, ..., R - 1 do
+2: Select: $v_{p} \leftarrow \arg\max_{v \in V} [G(v) + c \cdot \Phi_{\exp}(v)]$
+3: Expand: $\pi' \leftarrow M(\pi_{p}, D(\tau_{p}), K_{t})$ or $X(v_{a}, v_{b})$
+4: Verify: Evaluate gated score G($\pi'$) in $W_{\varepsilon}$ (Eq. 7)
+5: if G($\pi'$) &gt; G($\pi_{p}$) then Tk ← Tk ∪ {v'}; Kt+1 ← Distill(Kt, π')
+6: else Prune v'; Et+1 ← Et ∪ {τ'}
+7: return π* = $\arg\max_{v \in V} G(v)$ ▷ contracts Pvalid ▷ compresses L(g)
+</div>
+
+Figure 8. Diagnostic-guided evolutionary tree search in program space. ${ \mathbf { a } } ,$ Program-space search DAG $\mathcal { T } _ { k }$ illustrating frontier selection, diagnostic mutation ${ \mathcal { M } } ,$ sibling crossover $x ,$ early pruning $( \times )$ , and skill distillation $K _ { t }  K _ { t + 1 }$ . b, Algorithmic formulation (Algorithm 1) summarizing selection, expansion, hard-gated verification, counterexample contraction, and library compression.
+
+pruning broken or regressing branches $( \mathcal { G } ( \pi ^ { \prime } ) \leq \mathcal { G } ( \pi _ { p } ) )$ early at a small fraction of full evaluation cost (concrete funnel budgets and multi-GPU serving details in Appendix A.2);
+
+3. Monotonic space contraction and library compression: recording falsifying rollouts $E _ { t } \subseteq E _ { t + 1 }$ monotonically contracts admissible program space $\mathcal { P } ^ { \mathrm { v a l i d } } ( E _ { t + 1 } ) \subseteq \mathcal { P } ^ { \mathrm { v a l i d } } ( E _ { t } ) \ [ 3 1 , 3 3 ]$ so refuted failure modes are not re-explored, while registering verified skills $K _ { t } \subseteq K _ { t + 1 }$ compresses minimal task-program description length $L _ { K _ { t + 1 } } ( g ) \le L _ { K _ { t } } ( g ) ~ [ 3 4 - 3 6 ]$ , allowing later rounds to compose proven building blocks rather than synthesizing policies from scratch.
+
+Bi-Level Evolution of the Search Scafold. Every operational rule inside Algorithm 1—the exploration bonus $\Phi _ { \mathrm { e x p } }$ , expansion operators (ℳ, �) in $G _ { t }$ , diagnostic critics $A _ { t }$ , progressive budget allocator $U _ { t } .$ , and memory retrieval $R _ { t }$ —is parameterized by $H _ { t }$ and snapshotted inside each node $v _ { i } = ( \pi _ { i } , H _ { i } , \mathcal { G } _ { i } )$ . Search therefore operates bi-level [37, 38]: Policy and Skill RSI search within the current harness $H _ { t }$ , while Meta-RSI draws on search-wide telemetry (branch stagnation, smoke-stage false rejections, diagnostic blind spots, or execution contention) to rewrite Search $. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .$ itself. Because $H _ { t }$ has zero write access to $V _ { 0 }$ rate-limited harness patches cannot inflate scores by relaxing verifiers or peeking at blind holdouts; they survive paired validation if and only if they yield higher verified $\mathcal { G }$ per unit simulation budget or higher runtime stability under the unchanged kernel $V _ { 0 } .$ , making Algorithm 1 an evolvable scafold rather than a fixed ceiling.
+
+## 2.4 Sim2Real & Experience Feedback Loop
+
+Once ofline acquisition converges inside perturbed verifiable worlds, the deployment stage exports the promoted standalone program $\pi ^ { * } \in \Pi _ { \mathrm { l o c a l } }$ directly onto on-device compute to operate in physical reality $W ^ { \star }$ , while routing real-world execution traces $\mathcal { E } _ { t } ^ { \mathrm { r e a l } }$ back into our pipeline-wide RSI operator $\mathcal { F } _ { V _ { 0 } , F }$ (Eq. 4; Figure 9).
+
+## 2.4.1 Zero-Edit On-Device Deployment
+
+Because $\pi ^ { * }$ is evolved from iteration zero strictly over noisy hardware-equivalent observations ${ \tilde { o } } _ { t }$ behind the runtime sensor firewall (Section 2.3) and invokes only on-device perception models and motion/control planners as local tools, transferring from simulation to physical hardware requires zero modifications to policy logic and zero online cloud API calls $( \mathrm { C a l l s } _ { \mathrm { F r o n t i e r } } ( \pi ^ { * } ) = 0 ;$ ; Figure 9a). At the hardware boundary, a thin host adapter separates policy intelligence from low-level motor drivers and enforces an independent physical safety envelope—joint and workspace limits, velocity-smoothed command stepping, and drop-proof interrupt damping—regardless of upstream policy outputs (concrete runtime architecture, hardware adapter implementation, and kinematic video self-audit details are documented in Appendix C.1).
+
+![](images/921e9ad5d8de76454cc045fa7ade1b2df13a04fe9b2a7fa57a486a1d2146f77d.jpg)  
+Figure 9. Zero-edit on-device deployment and dual-path experience attribution. ${ \mathbf { a } } ,$ Converged local policy $\pi ^ { * } \in \Pi _ { \mathrm { l o c a l } }$ drives physical hardware $W ^ { \star }$ through a thin safety-only adapter with zero policy edits and zero cloud API calls, logging real traces $\mathcal { E } _ { t } ^ { \mathrm { r e a l } }$ into ledger $L _ { t }$ . b, Comparing physical failures against simulated stress rollouts routes repairs along Eq. 3 either to patch editable world $W _ { t + 1 }$ (Section 2.2) or to evolve $( \pi _ { t + 1 } , K _ { t + 1 } )$ (Section 2.3).
+
+## 2.4.2 Experience Rollback and Dual-Path Attribution
+
+Even when ofline evolution contracts the modeled performance residual $\Delta J _ { t } = J ^ { \star } - J ( \pi _ { t } ; W ^ { \star } ) ~ ( \mathrm { E q . ~ 3 } )$ suficiently close to zero across simulated stress regimes, real-world deployment can still encounter unforeseen conditions and unexpected gaps. Rather than treating deployment as a static one-way export or relying on manual ad-hoc debugging, our system closes the loop through automated frontier-agent attribution and continual refinement. Whenever an on-robot trial in $W ^ { \star }$ fails or exhibits degraded contact quality, synchronized multi-view observations, joint tracking residuals, and safety-guard triggers are recorded as a structured trace $\mathcal { E } _ { t } ^ { \mathrm { r e a l } }$ in experience ledger $L _ { t } .$ . Ofline, the frontier agent compares $\mathcal { E } _ { t } ^ { \mathrm { r e a l } }$ against matched simulated stress rollouts $\mathcal { E } _ { t } ^ { \mathrm { s i m } }$ to route repairs along the two terms of our Two-Gap decomposition (Eq. 3; Figure 9b):
+
+1. World-gap attribution $( \Delta _ { \mathrm { w o r l d } }$ dominates — simulator mismatch): when $\pi ^ { * }$ succeeds consistently across simulated perturbation suites yet fails systematically on physical hardware—exposing an unmodeled clearance jam, surface friction discrepancy, or unhandled sensor dropout—further policy search inside an inaccurate world is futile. Attribution routes backward to Real2Sim (Section 2.2), patching the editable scene script or re-calibrating dynamics $\phi ^ { * }$ in $W _ { t } \to W _ { t + 1 }$ (and updating $\mathcal { D } _ { \mathrm { r e a l } }$ if needed) before re-verifying policies;
+
+2. Policy-gap attribution $( \Delta _ { \mathbf { p o l i c y } }$ dominates — control fragility): conversely, when simulated geometry and contact dynamics agree with physical observations yet $\pi ^ { * }$ falters on an unvisited clutter configuration, occlusion angle, or external disturbance, attribution routes backward to Si R l (Section 2.3), converting $\mathcal { E } _ { t } ^ { \mathrm { r e a l } }$ into a falsifying counterexample in $E _ { t + 1 }$ so tree search hardens $( \pi _ { t + 1 } , K _ { t + 1 } )$
+
+Every real-world deployment thus runs standalone at zero cloud inference cost, while any unexpected reality gap encountered in the field is automatically attributed and absorbed ofline into either a more faithful editable simulator $W _ { t + 1 }$ or a stronger local policy and skill library $( \pi _ { t + 1 } , K _ { t + 1 } )$ .
+
+## 3 Experimental Setup
+
+Section 2 argued that front-loading frontier-model search into verifiable simulation converts open-ended reasoning into fast, demonstration-free, deployment-time cloud-free local policies. Rather than evaluating a single robot or benchmark in isolation, our empirical study is organized to systematically investigate five core capabilities—testing what physical competencies emerge from verifiable experience alone, how reliably they generalize across perturbations, embodiments, and domains, and whether ofline compilation resolves the runtime latency-and-cost bottleneck of foundation models. Section 3.1 outlines these five capability questions and how each is experimentally tested, while Section 3.2 summarizes our evaluation environments, baseline families, and unified fair-comparison protocol (a consolidated environment summary table, full per-benchmark split specifications, compute hardware configurations, and internal readiness diagnostics are archived in Appendices A.1 and B.3).
+
+## 3.1 Evaluated Capabilities and Experimental Design
+
+To evaluate both the strengths and boundaries of our framework in a structured manner, we design five targeted experimental probes that map directly to Sections 4.1–4.5:
+
+1. Zero-Demonstration Policy Synthesis and Compute Scaling (Section 4.1): Can ofline search over verifiable rollouts synthesize competitive local policies from scratch with zero human demonstrations, and how does capability scale with active compute? Starting from minimal clean-room seeds behind the sensor firewall, we run the exact same three-tier RSI loop across manipulation and driving benchmarks, recording branching candidate trajectories, cascaded pruning eficiency, and root-cause failure attributions against measured active ofline GPU-hours.
+
+2. Contact-Rich Precision and Multi-Stage Manipulation (Section 4.2): Can compiled local code-and-tool policies handle millimeter contact tolerances, articulated mechanisms, long horizons, and dual-arm coordination? We freeze converged local policies $( \pi ^ { * } \in \Pi _ { \mathrm { l o c a l } } )$ and evaluate them without subsampling across four standardized manipulation suites spanning single-arm tabletop and recessed-shelf tasks (LIBERO and NVIDIA RoboLab-120) as well as coordinated dual-arm tasks (RoboDojo and RoboTwin 2.0).
+
+3. Out-of-Distribution (OOD) Generalization and Perturbation Robustness (Section 4.2): Does evolving under noisy, privilege-free observations produce genuine 3D geometric and semantic invariance rather than memorized trajectories? We test frozen policies across unseen initial states, camera viewpoints, lighting, distractor clutter, and dynamic runtime shifts (LIBERO-Plus, LIBERO-PRO 1.0/2.0, the RoboTwin 2.0 randomized split, and RoboDojo clutter and blind splits), explicitly separating zero-shot OOD transfer, sealed blind holdouts, and full frozen evaluations.
+
+4. Cross-Domain Method Generality and Zero-Edit Hardware Transfer (Sections 4.3–4.4): Does the RSI methodology itself generalize beyond robotic manipulation, and do evolved policies deploy Zero-Shot onto real hardware? First, carrying over zero manipulation code, we apply the identical causal RSI loop to autonomous driving planning on non-reactive NAVSIM v1 and reactive 3DGS-based NAVSIM v2. Second, we deploy converged manipulation policies onto a physical 7-DoF RGB-D workcell through a thin safety-only adapter with zero policy edits and zero cloud calls, validating hardware execution and upward residual attribution
+
+5. Mechanism Contributions, Deployment Latency, and Cost Amortization (Section 4.5): Which emerged mechanisms drive accuracy, and how does our deployment state compare in runtime latency and cumulative cost under transparent hardware protocols? We perform controlled single-mechanism ablations, evaluate suite-wide per-episode neural inference time $( T _ { \mathrm { i n f e r / e p } } )$ , step-amortized latency $( \bar { \Delta { t } } _ { \mathrm { s t e p } } )$ , and control-loop blocking pauses $( \Delta t _ { \mathrm { c a l l } } )$ against chunked VLAs and multi-turn Robot-Use Agents $\mathrm { ( R U A s ) }$ with explicit GPU testbed disclosure and call-count scaling analysis, and compute ofline-vs.-cloud break-even volume $N ^ { * }$
+
+## 3.2 Environments, Baselines, and Unified Protocol
+
+Evaluation Environments and Clean-Room Protocol. Our experiments span five standardized verifiable simulation suites—LIBERO and its three OOD suites [18–20] (24,200 episodes), NVIDIA RoboLab-120 [21] (1,200 ten-seed episodes), RoboDojo [22] (6,300 three-seed episodes), RoboTwin 2.0 [23] (10,000 hundred-seed episodes), and NAVSIM v1/v2 [24, 39] (18,058 trafic scenes)—together with a physical 7-DoF RGB-D robot workcell (summarized in Appendix A.1, Table 1). Across all six environments, every experiment enforces four invariant rules: (i) zero demonstration data; (ii) deployment-time cloud-free execution, where exported policies $\pi ^ { * } \in \Pi _ { \mathrm { l o c a l } }$ run standalone on a single local GPU co-hosting compact open-vocabulary perception models and motion-planning tools; (iii) strict sensor-firewall isolation, prohibiting runtime access to ground-truth object poses, ofline CAD meshes, simulator termination flags, or future trafic trajectories $( t > t _ { 0 } )$ ; and (iv) three-way split isolation, restricting iterative search to small development cohorts while withholding sealed blind holdouts and locking checkpoints prior to full-scale evaluations (on-device VRAM budgets, parallel evaluation server specifications, and per-suite split rules appear in Appendix A.1).
+
+External Baseline Families and Metrics. We benchmark converged local policies against two primary external paradigms: (1) demonstration-trained local models, spanning end-to-end VLAs, World-Action Models (WAMs), difusion/imitation policies, and driving transformers trained on thousands of domain trajectories $[ 7 - 1 0 , 1 6 , 4 0 - 4 8 ] ;$ and (2) runtime-reasoning agents, including online cloud frontier agents and multi-turn local or streaming Robot-Use Agents (RUAs) that invoke language models inside the live control loop [49–52], alongside live December 2026 oficial leaderboard leaders. Section 4 reports oficial domain metrics across all suites—episodic success rate (%) on manipulation benchmarks, Predictive Driver Model Score (PDMS) [24] on NAVSIM v1, and two-stage multiplicative Combined EPDMS [39] on reactive NAVSIM v2—paired with active ofline search GPU-hours, unified per-episode and step-equivalent runtime inference latency (Eq. 8), and cost break-even volume $N ^ { * }$ (internal physical-contact and retention diagnostics are documented in Appendix B.3).
+
+## 4 Results
+
+We evaluate our RSI pipeline under the clean-room protocols and inference-time cloud-free constraints defined in Section 3. Section 4.1 examines ofline self-evolution dynamics and active compute scaling; Section 4.2 compares converged manipulation policies against demonstration-trained models and online agents across four manipulation ecosystems (complete numerical tables appear in Appendix B.2); Section 4.3 evaluates cross-domain autonomous driving planning on NAVSIM v1 and v2 (Appendix B.2); Section 4.4 reports zero-edit physical robot deployment; and Section 4.5 analyzes mechanism ablations, cost amortization, and unified deployment-time inference latency.
+
+## 4.1 Self-Evolution Chronicles and Emerged Capabilities
+
+Figures 10–11 trace how one invariant three-tier harness evolves task policies, reusable skills, and Meta-RSI infrastructure across all five simulation suites, strictly separating small development cohorts, sealed blind holdouts $( 1 7 / 1 7 = 1 0 0 . 0 \%$ on RoboDojo and $5 4 / 5 6 = 9 6 . 4 \%$ on Blind $\mathrm { L I B E R O  – P l u s } \big )$ , and frozen fullbenchmark evaluations (converged perception-and-planning stacks are summarized in Appendix B.1, Table 4). Because parallel rollout workers execute bursty verification funnels rather than running continuously across calendar days, Figure 10 plots capability directly against measured active GPU-hours with idle intervals excluded.
+
+![](images/79aab327e5a8687f281a0c0e8f45aec69b0274c2b3894f39032767776c7067bb.jpg)
+
+b  
+![](images/2b7b9213d1cdd2af1af17f8762423ae366333ecf753e1ecbf44c715580e26000.jpg)
+
+![](images/6e4b3d9013f205d2e306249321c6e5c09be6054d45a97af8e0ab3d6a393745a3.jpg)
+
+d  
+![](images/384512697235784d6c59958476120e80eb5d1c6ce115c6bd80bc3faeafc7bbbb.jpg)
+
+f  
+![](images/2382641554904e42b943436aea238e1c126590c2c93f999fc68fc0985c9378ea.jpg)
+
+![](images/29fee54ddbfc1dd3b2cb58159e8b1adc9bd8e3fddb3943796afc046cac386173.jpg)  
+Promoted RSI trunk Converged champion (Ours) Pruned / falsified fork Meta-RSI / reactive v2 Active search GPU-h Frozen eval GPU-h
+
+Figure 10. Branching RSI trajectories across all five benchmarks vs. active GPU-hours. a–e, Promoted trunks, pruned forks (hollow circles), Meta-RSI/crossover merges, and converged champion $( / / \cdots ;$ axis breaks). f, Active ofline search vs. frozen full-evaluation GPU-hours.
+
+Across the five domains (Figure 10f), active ofline search consumes 90–209 GPU-hours per benchmark (90 h on RoboTwin 2.0, 97 h on NAVSIM v1/v2, 176 h on RoboLab-120, 184 h across LIBERO and its three
+
+OOD suites, and 209 h on RoboDojo), followed by 22–276 GPU-hours for full frozen verification. Every domain follows a consistent three-phase trajectory: rapid initial gains as closed-loop 3D grounding (pairing local Qwen3-VL-4B semantic parsing with SAM3 RGB-D segmentation and kinematic planners) replaces brittle open-loop heuristics; pruned ofshoot branches or brief contraction dips whenever shortcut-reliant mutations fail causality, video-audit, or OOD gates; and steady Pareto convergence to frozen local champions reaching 87.1% on RoboDojo, 100.0% Standard / 85.2% four-suite average on LIBERO, 80.08% ten-seed accuracy on RoboLab-120, 94.80% on RoboTwin 2.0, and 95.84 PDMS / 56.98 EPDMS on NAVSIM v1/v2
+
+![](images/9d470aa21e987a0e3f2133fa9a9e3a4f76f64e8c5cb12b3c5931deb1f6d812e7.jpg)
+
+![](images/53bd6c0f4768eaf1284e9ae82922c2447ca71c21cfbd1e4166336da3ee2ec94b.jpg)  
+Figure 11. Cascaded verification funnel and root-cause failure attribution. a, Three-stage verification funnel (25 → 12 → 3 stage runs), saving ∼ 81% brute-force GPU-hours. b, Empirical distribution of root-cause failure diagnoses driving code mutations.
+
+Verification Funnel and Failure Attribution (Figure 11). Cascaded pruning keeps ofline branching tractable: Stage 1 smoke and causality checks account for 62.5% of stage executions and discard broken mutations within seconds, leaving only 7.5% of candidates for full multi-seed Stage 3 sweeps and saving roughly 81% of brute-force GPU-hours (Figure 11a). Post-episode failure diagnostics concentrate mutations on the dominant physical bottlenecks—articulation kinematics (36.1%), 3D mask-to-point-cloud grounding (27.8%), and approach or rim clearance (16.7%; Figure 11b, with event-driven local VLM role separation in Appendix C.1 and early-pruning / dip-to-emergence dynamics in Appendix C.3).
+
+## 4.2 Robotic Manipulation Benchmarks
+
+Figures 12–14 compare our zero-demonstration, deployment-time cloud-free policies against demonstration trained VLAs/WAMs and online foundation agents across all four manipulation benchmarks (full leaderboard tables appear in Appendix B.2, Tables 5–7).
+
+RoboDojo (Figure 12a). Across 6,300 oficial three-seed episodes spanning 54 dual-arm configurations (Table 5; per-task three-seed reliability and step-budget distributions in Appendix B.2, Figure 19), our converged local policy v11 achieves 86.6% five-dimension macro accuracy (87.1% 54-task mean, with 30/54 tasks ≥ 90% and 100.0% on the 17-task blind holdout). This exceeds end-to-end VLAs—including GR00T N1.7 [10] (1.3%), � [9] (6.9%), WALL-OSS (35.0%), and PhysBrain-1.5-VLA-3B (45.8%)—by more than 40 pp, outperforms the online cloud agent NVIDIA SOLVE\* (75.0%) by +11.6 pp and the live five-dimension leader Q0-Preview (68.9%) by +17.7 pp, and matches the top cloud w/o-Open agent HexaShell\* (87.3% vs. 87.5%, surpassing HyperBrain-RSI\* at 86.1% [22]) with zero runtime cloud calls.
+
+NVIDIA RoboLab-120 (Figure 12c). Under pure-language ten-seed evaluation across 1,200 episodes (Table 6, Panel B), our local policy v16 reaches 80.08 ± 2.24%. Without demonstration data or cloud calls, it outperforms the top local VLA/WAM TG-WGI-RSI (61.0%, +19.1 pp), FLUX-mimic-x (54.6%, +25.5 pp), FLUX 3 Action (42.9%, +37.2 pp), post-trained local RUAs (PyRUA-Coder 1.0 at 61.2% [50] and Fast-RUA at 50.8% [49]), and third-ranked online cloud agent Astranomy Agentic (74.8%, +5.3 pp), trailing only online cloud agents AMP1 (86.0%) and silos-0 (89.2%).
+
+a RoboDojo 3-seed vs. external baselines (6,300 eps)
+
+![](images/5da03496d44a44ee3b22dc02c487c7a134201f8d2fc519959ce3bd9b768633a0.jpg)
+
+![](images/c056e5bb685b64329e56942395acbc2089ad241b18689321e48b1872b7e672ff.jpg)
+
+![](images/1703a97de3251e3dec22306947bd31dced71162003165be2b8f7f1a0e836fcfe.jpg)  
+Figure 12. External baseline comparisons across manipulation benchmarks. a, RoboDojo (6,300 eps) vs. VLAs and agents. b, LIBERO OOD (24,200 eps, 0 demos) vs. 2k-demo VLAs. c, RoboLab-120 ten-seed evaluation (80.08%) vs. oficial leaderboard.
+
+![](images/abd33454275e980dd0cf1449f77868a686b53350dcdcb5cfab348d88e919fcb4.jpg)
+
+b  
+![](images/4771fe419377a91e7ec3e66ed0be247e24c4afd6da727c0b8f9c57fd11ee71dd.jpg)  
+Figure 13. Three-tier LIBERO rigor progression and 7-category OOD breakdown (0 demos). a, Tier 1 zero-shot (v9), Tier 2 dev + 54/56 blind (v304), and Tier 3 frozen 24,200-ep scale (100.0% Std) vs. 2k-demo VLAs b, LIBERO-Plus 7-category accuracy (10,030 eps).
+
+LIBERO and Three OOD Perturbation Suites (Figures 12b and 13). Supervised VLAs trained on 2,000 demonstrations approach saturation on Standard LIBERO—reaching 99.1% for SimpleVLA-RL [43], 98.6% for UniMPA [44], and 97.1% for OpenVLA-OFT [7] (Table 6, Panel A)—yet drop sharply under OOD perturbations (69.6% for OpenVLA-OFT on Plus and 72.0% for ASPIRE on PRO [53]). Evolved on Standard tasks alone, our Tier 1 zero-shot policy (v9) already surpasses OpenVLA-OFT on Plus (72.6%) and $\pi _ { 0 . 5 }$ on PRO 1.0 (60.5%). At full frozen scale across all 24,200 oficial episodes (Tier 3, v304, zero demonstrations), our policy achieves 100.0% (2,000/2,000) on Standard LIBERO (+0.9 pp over SimpleVLA-RL), 87.7% on LIBERO-Plus (+2.4 pp over UniMPA and +18.1 pp over OpenVLA-OFT), 87.6% on LIBERO-PRO 1.0 (+15.6 pp over ASPIRE), and 79.3% on dynamic Pro 2.0 (85.2% four-suite overall; 96.4% on sealed Blind Plus). As Figure 13b shows, explicit 3D hand-eye geometry and wrist close-up checks preserve 98.9% accuracy under robot initial-state shifts (+61.7 pp over OpenVLA-OFT) and 89.1% under viewpoint shifts (+29.4 pp).
+
+RoboTwin 2.0 (Figure 14). Across 50 tasks ×100 seeds (10,000 episodes; Table 7), our zero-demonstration local policy reaches 96.08% on clean layouts, 93.52% under strong domain randomization, and 94.80% overall (97.3% randomization retention, holding 95.96%/93.04% across 90 unseen seeds per task). This ranks first among all 39 oficial leaderboard models, surpassing $\pi _ { 0 . 5 }$ by +36.5 pp, top board-evaluated CloudRobo-WM (88.98%) by $+ 5 . 8 \mathrm { p p }$ , first-place Noe-0-Preview (90.87%, trained on 2,419 demonstrations) by +3.9 pp (+6.1 pp randomized), and HWM-0 (91.35% [16]) by +3.5 pp. Paired 41-task ablations (Figure 14b) confirm that open-vocabulary SAM3 grounding lifts randomized accuracy by +42.2 pp (50.5% → 92.7%).
+
+![](images/d2468be6393472e56795f30e766c18b9100225032b0685abb80936ac8e077975.jpg)
+
+![](images/28736beba4e8628302388b52cc80e5b326c5348996f58706d8e8a755f2b61338.jpg)  
+Figure 14. Zero-demonstration evaluation on RoboTwin 2.0 [23] (50 tasks, 10,000 eps). a, Clean, 50-task average, and randomized accuracy vs. top 39-model leaderboard entries (0 demos, cloud-free at inference). b, Paired SAM3 3D grounding ablation (41 tasks ×10 seeds).
+
+## 4.3 Beyond Robotics: Autonomous Driving Planning on NAVSIM $\mathbf { v 1 } / \mathbf { v 2 }$
+
+Evaluating autonomous driving planning on NAVSIM v1 and v2 [24, 39] directly tests cross-domain method generality (Figure 15; complete submetrics in Appendix B.2, Table 8). Sharing zero manipulation policy code, the exact same causal RSI loop—blocking future leakage $( t > t _ { 0 } )$ via static and zeroed-sensor causality gates, diagnosing failures counterfactually, pruning candidates in stages, and exporting standalone local planners—steadily improves closed-loop driving performance across both suites
+
+![](images/d1296d73c925675c79ac4e315740dc816502a148189fd129543606e7d9597268.jpg)
+
+![](images/ed720ee4dc377264ee30386367d7edf97d3ec6dc2f856c02a7022f74e224be53.jpg)  
+Figure 15. Autonomous driving planning and evolution on NAVSIM v1 and v2 [24]. a, NAVSIM v1 (12,146 scenes) PDMS vs. baselines (95.84 > Human 94.8). b, Evolution across v1 (52 gens) and reactive v2 (154 gens).
+
+Over 52 generations on NAVSIM v1 (12,146 scenes), Track D policy V1-v71 improves to 95.84 PDMS (+3.81 over our v20 baseline at 266 ms local GPU latency and zero cloud calls), surpassing DriveZero (95.3 [54]), DriveTTO (95.54 [48]), and logged Human driving (94.8), while trailing public leaderboard leader QuillDrive (97.86) by 2.02 points. Over 154 generations on reactive two-stage NAVSIM v2 (5,912 real and 3DGS scenes [39]), Track D policy V2-v174 climbs +17.06 points over v20 to 56.98 Combined EPDMS (Stage 1 87.94, Stage 2 64.61, 229 ms Stage-1 latency)—outperforming AGC’25 winner GTRS-E (49.4 [47]) by +7.58 and privileged PDM-Closed (51.3) by +5.68, matching DriveTTO (57.10 [48]), and trailing public leader AMC-Zel (71.75) by 14.77 points, with Stage-2 extended comfort (38.6%) remaining the primary bottleneck. Because Track D selects checkpoints using test scores without public submission, these positions indicate score comparisons rather than oficial ranks; under strict blind pre-test locking, Track C (C-v17) achieves 91.64 PDMS on v1 and 39.77 Combined EPDMS on ${ \mathrm { v } } 2 .$
+
+## 4.4 Physical Robot Deployment
+
+Prior to hardware execution, ofline evolution hardens candidate policies against injected depth noise, calibration drift, communication delay, and payload droop (Dev-20 hardening curves and internal contact diagnostics appear in Appendix B.3, Figure 20 and Table 10). Exported local policies $( \pi ^ { * } \in \Pi _ { \mathrm { l o c a l } } )$ deploy directly onto our physical 7-DoF RGB-D workcell through the thin safety-only host adapter with zero policy edits and zero runtime cloud API calls, across precision insertion, receptacle binning, and cluttered tabletop manipulation tasks. Hardware rollouts directly validate our upward dual-path attribution loop (Section 2.4.2), separating policy-observability residuals $( \Delta _ { \mathrm { p o l i c y } }$ , such as grip-latch hysteresis and rim-speckle filtering) from world-fidelity residuals $( \Delta _ { \mathrm { w o r l d } }$ , such as local socket clearance and surface friction); ongoing multi-task hardware rollout videos and quantitative physical deployment updates are continuously published on our Project Page.
+
+## 4.5 Ablation Studies, Cost Amortization, and Deployment Latency
+
+Controlled Mechanism Ablations and Operational Reliability (Figure 16). Figure 16a ranks controlled single-component ablations across our evolved local stack (full metrics in Appendix B.3, Table 9). Removing open-vocabulary SAM3 segmentation under RoboTwin 2.0 domain randomization (−42.2 pp) and closed-loop latency-and-droop settling (−41.2 pp) causes the steepest degradation, followed by 2.0 mm surface-contour and non-prehensile primitives (−40.8 pp on RoboLab-120) and zero-mesh expectation gates (−33.3 pp on dynamic LIBERO-Pro 2.0), whereas omitting behavioral video self-auditing costs −3.1 pp while running 9.3× slower across the 54-task RoboDojo suite (3,306 s vs. 354 s; suite-wide perception caching, Plan-First horizon scheduling, and 11.9 GB single-GPU BF16 VRAM profiles appear in Appendix C.1, Figure 22). At the same time, contact-guarded execution eliminates physics solver crashes $( 1 3  0 / 6 { , } 3 0 0$ episodes; Figure 16b), holds winning trajectories to a 0.49× median step-budget ratio (0.49% timeouts; Figure 19), and retains 98.9% performance under heavy distractor clutter $( 8 8 . 8 \%  8 7 . 8 \%$ ; Figure 16c).
+
+![](images/7b0de0f18eeb65b03fd29c2ab368d6279e1665dc208e5579affb232177a54857.jpg)
+
+![](images/dc3a214e17a2ab94b144b1f695a169a47ea4f10874cbd10b1b2059b4e0c22439.jpg)
+
+![](images/c8b068e85411d0c58b6e56748a3019407df77bb42c1256806ee507af00058534.jpg)  
+Figure 16. Controlled mechanism ablation deltas, crash elimination, and clutter retention. a, Ranked success-rate drops (Δpp). b, Physics solver crash $( 1 3  0 / 6 , 3 0 0 )$ and timeout elimination. $\mathbf { c } ,$ Heavy-clutter retention (98.9%).
+
+Ofline Search Cost Amortization. Across all five simulation benchmarks, active ofline search requires 90–209 GPU-hours per suite (∼ \$108–\$209 in cloud-equivalent compute, ∼ \$150 median), after which exported local policies execute with zero runtime cloud API calls $\left( \mathfrak { H } 0 . 0 0 / \mathrm { e p } \right)$ . Compared against online cloud frontier agents incurring \$0.75–\$1.50 per episode, one-time ofline evolution reaches cost break-even at $N ^ { * } \approx 1 0 0 – 2 0 0$ deployed episodes and reduces cumulative cost by more than 99% across 100,000 trials (formal derivation and suite-by-suite amortization curves in Appendix B.3, Eq. 11 and Figure 21).
+
+Unified Runtime Inference and Cross-Hardware Comparability Analysis (Figure 17). Translating foundation-model reasoning into a low-latency, cloud-free deployment state requires careful measurement across distinct control architectures and hardware testbeds. First, VLAs, Robot-Use Agents (RUAs), and our compiled local policies invoke neural models at diferent temporal granularities—every � control steps for VLAs, every multi-step code-generation turn for RUAs, and at most once at $t = 0$ plus sparse phase transitions for our policies—so comparing raw per-step VLA latency directly against single-turn RUA latency would conflate incompatible decision units. We therefore normalize all three paradigms onto a common denominator using suite-level Episode Neural Inference Time $( T _ { \mathrm { i n f e r / e p } } )$ , Step-Amortized Equivalent Latency $( \bar { \Delta } t _ { \mathrm { s t e p } } = T _ { \mathrm { i n f e r / e p } } / N _ { \mathrm { s t e p s } } )$ , and Mid-Episode Control Blocking Pause $( \Delta t _ { \mathrm { c a l l } } )$ :
+
+$$
+\begin{array}{r l r} & T _ {\mathrm{infer/ep}} ^ {\mathrm{VLA}} = \frac {N _ {\mathrm{steps}}}{K} \Delta t _ {\mathrm{chunk}}, & T _ {\mathrm{infer/ep}} ^ {\mathrm{RUA}} = N _ {\mathrm{turns}} \Delta t _ {\mathrm{turn}}, \\ & T _ {\mathrm{infer/ep}} ^ {\mathrm{Ours}} = T _ {\mathrm{VLM} (t = 0)} + T _ {\mathrm{SAM3}}, & \bar {\Delta} t _ {\mathrm{step}} = \frac {T _ {\mathrm{infer/ep}}}{N _ {\mathrm{steps}}}. \end{array}\tag{8}
+$$
+
+Second, because published VLA and RUA papers benchmark inference on distinct native accelerators rather than a single unified machine, rigorous comparison requires disclosing every testbed SKU and separating hardware variation from architectural scaling (exact paper citations, formulas, and GPU SKUs appear in Appendix B.4, Table 11). In Figure 17, our points report full-suite statistics profiled on a single local workstation GPU—1 × NVIDIA RTX 6000D (84 GB) for LIBERO $( n = 2 , 0 0 0$ Standard $/ \ 1 0 { , } 0 3 0$ Plus episodes), RoboLab-120 $( n = 1 2 0$ tasks / 1,200 ten-seed episodes), and NAVSIM $( n = 1 8 , 0 5 8$ scenes), and 1 × NVIDIA RTX PRO 6000 (96 GB) for RoboDojo $( n = 6 , 2 7 8$ completed episodes across all 54 tasks)— whereas external baselines reflect oficial single-GPU or cloud testbeds $( 1 \times \mathrm { A 1 0 0 } \ 8 0 \mathrm { G B }$ for VLAs [7]; 1 × RTX 4090 for 27B PyRUA-Coder 1.0 [50]; 1 × RTX 5090 for PEAR; local 27B GPU for Fast-RUA [49]; and Cloud API / SSE for GPT-6 Astra and StreamRUA [52]).
+
+Because single-GPU BF16 memory bandwidth across A100, RTX 4090, RTX 5090, RTX 6000D, and RTX PRO 6000 spans roughly a $1 \times - 2 . 2 \times$ envelope $\left( 1 . 0 { - } 2 . 0 \mathrm { T B } / \mathrm { s } \right)$ , sub-2× wall-clock diferences reflect hardware heterogeneity, whereas the 3 ×–50× multi-stage gaps in Figure 17 arise from hardware-independent neural call scaling:
+
+1. Supervised VLAs (1 × A100, 2,000 demonstrations): On Standard LIBERO $( N _ { \mathrm { { m e d } } } = 2 2 7 ~ \mathrm { { s t e p s } ) }$ unchunked 7B OpenVLA (� = 1, 239.6 ms/step) consumes 54.4 s/ep (76.5% Standard, 15.6% Plus). Action-chunked OpenVLA-OFT (� = 8, 28 calls, $3 . 1 8 \mathrm { s } / \mathrm { e p } )$ and 3.3B $\pi _ { 0 } ~ ( K = 2 5$ , 9 calls, 0.78 s/ep) [7] remain faster in raw neural time than our SAM3-grounded policy on $1 \times \mathrm { R T X }$ 6000D (5.01 s/ep median), confirming that our advantage over supervised VLAs is zero-demonstration synthesis and +18.1–35.9 pp OOD retention rather than raw single-pass neural speed (Figure 17a,c).
+
+2. Multi-Turn Robot-Use Agents (1×RTX 4090 / 5090 / Cloud API): Autoregressive turn counts grow linearly with horizon complexity. On 1 × RTX 4090, 27B PyRUA-Coder 1.0 (0.91 s/turn [50]) expands from 11.0 turns on LIBERO (10.05 s/ep, 88.5%) to 46.7 turns on RoboLab-120 $( 4 2 . 5 \mathrm { s } / \mathrm { e p } .$ , 7.2k generated tokens, 61.2%) and 57.1 turns on RoboDojo (52.0 s/ep, 8.8k tokens, 34.1%), while Long-CoT PEAR on $1 \times \mathrm { R T X }$ 5090 escalates from $2 1 7 \mathrm { s } / \mathrm { e p }$ to 643– ${ 7 2 4 \mathrm { s } } / { \mathrm { e p } }$ and every live turn freezes closed-loop control for 291–1,000 ms (Figure 17b–d).
+
+3. Ofline-Compiled Local RSI (Ours, 1 × RTX 6000D / PRO 6000, 0 demos, cloud-free): Compiling open-ended reasoning ofline bounds runtime neural calls to at most one $t = 0$ local 4B VLM parse (0 VLM calls on LIBERO; 1.0 call taking 4.87 s on RoboLab-120) plus event-driven 3.4 GB SAM3 segmentation. Across entire evaluation suites, neural compute remains nearly horizon-invariant— $5 . 0 1 \mathrm { s } / \mathrm { e p }$ median on LIBERO (20.3 ms/step; 100.0% Standard, 87.7% Plus), 6.60 s/ep suite median on RoboDojo (23.0 ms/step, 87.1%), 14.51 s/ep mean neural time on RoboLab-120 (80.08%; 43.87 s ten-seed median total episode wall-clock), and 229–266 ms per 4.0 s NAVSIM plan—while deterministic inner-loop 3D and kinematic feedback ticks continuously at < 1.0 ms on local CPU (a concrete single-task execution timeline is examined separately in Appendix C.2).
+
+![](images/e87818f308f5de423ff723d0c42cfd2ed3c5f10ea9b83693040c90e3975a2100.jpg)
+
+b  
+![](images/0b23390959a30a5c731824be695209272e9201ad06acd80d1485c6cdadd41110.jpg)
+
+![](images/b283b4b47d99d415baf3b27f815da11ea9ce30677a440394f3b68c0713e12dce.jpg)
+
+![](images/106eb56f5102d60ef41484dba451ab822e3781db814af9ade39eefb2409b3a1e.jpg)  
+Figure 17. Hardware-transparent suite-level runtime inference comparison across paradigms. Every marker and bar explicitly labels its measured hardware SKU or API tier. a, LIBERO accuracy vs. episode neural inference time $T _ { \mathrm { i n f e r / e p } }$ and step-amortized latency $\bar { \Delta } t _ { \mathrm { s t e p } } ~ ( N _ { \mathrm { m e d } } = 2 2 7$ steps) [7, 19, 49, 50, 52]. b, Multi-stage scaling across full-suite RoboDojo $( n = 6 , 2 7 8 )$ and RoboLab-120 $( n = 1 , 2 0 0 )$ [49, 50]. c,d, Suite-level neural inference time and mid-episode control blocking pause with explicit hardware SKUs (full provenance in Table 11).
+
+## 5 Related Work
+
+Visuomotor Imitation and Vision-Language-Action Models. Large-scale behavior cloning and generative action modeling have substantially advanced continuous robot control. Trajectory-difusion and action-chunking architectures such as ACT [55] and Difusion Policy [40], together with vision-languageaction (VLA) foundation models including RT-2 [6], Octo [56], OpenVLA [41], OpenVLA-OFT [7], � [8], $\pi _ { 0 } – \mathrm { F A S T ~ [ 5 7 ] } , \pi _ { 0 . 5 } ~ [ 9 ]$ , and GR00T N1 [10], avoid online cloud LLM latency at deployment by compiling perception-to-action mappings directly into local neural weights. A similar trend shapes autonomous driving planning on benchmarks such as NAVSIM [24], where end-to-end sensorimotor transformers and multi-target proposal scorers—including TransFuser [58], UniAD [45], PARA-Drive [59], and Hydra-MDP [46]—achieve sub-100 ms onboard inference. Despite their runtime eficiency, purely neural policies typically demand substantial in-domain demonstration data or post-training adaptation (or demonstration multiplication [60]) when contact tolerances, viewpoints, or embodiments shift [19, 20], remain vulnerable to compounding exposure bias over multi-stage horizons, and ofer limited white-box diagnosability when contact fails. Our pipeline preserves the inference-time cloud-free, zero-API-cost real-time execution profile of local policies while removing demonstration-data requirements by evolving inspectable geometric and closed-loop control code ofline through verifiable experience (Section 2.3), operating with zero runtime privileged-state access and no base-model fine-tuning on simulator ground truth.
+
+Foundation Models as Online Agents and Code Policies. Representing physical behavior as executable code provides natural compositionality, explicit state tracking, and geometric precision. Early embodied language-model systems—including SayCan [61], Code as Policies [62], ProgPrompt [63], VoxPoser [64], and ReKep [5]—showed that frontier models can translate open-ended instructions into Python control routines, 3D value maps, and relational keypoint constraints paired with GPU motion planners [65]. However, one-shot open-loop code generation breaks under real-world depth holes, communication latency, and millimeter insertion clearances, whereas keeping a large VLM online inside the live control loop adds multi-second pauses, safety risks during trial-and-error recovery, and an ongoing cloud API bill on every episode; even recent post-trained and streaming Robot-Use Agents (RUAs)—such as Fast-RUA [49], PyRUA-Coder 1.0 [50], FlashRUA [51], and StreamRUA [52]—still rely on live autoregressive code-generation or spotter turns (291–1,000 ms) during task execution. We resolve this dilemma by front-loading frontier-model reasoning into across-episode ofline program evolution inside parallel verifiable simulation (Section 2.3) and exporting a standalone local runtime for within-episode closed-loop adaptation (Section 2.4), where a local 4B perceptual reader handles � = 0 visual grounding while evolved 3D point-cloud and kinematic primitives run closed-loop control at < 1 ms per inner tick and zero online API cost.
+
+Real-to-Sim World Construction and Digital Cousins. Closing the sim-to-real loop requires simulated worlds that combine visual realism [66], functional millimeter-scale contact geometry, calibrated dynamics, and scene diversity. Reconstruction-centric digital twins—such as RialTo [26], SplatSim [67], PolaRiS [27], RE3Sim [68], GSWorld [69], and deformable twins like PhysTwin [70]—recover high-fidelity replicas of individual scenes, yet typically rely on fiducial rigs, manual articulation authoring, or default rigid-body pa rameters. Generative scene and digital-cousin pipelines—including RoboGen [71], Holodeck [72], ACDC [28], WorldComposer [73], and SimFoundry [29]—expand layout diversity automatically, but one-way scripts and convex mesh hulls often seal task-critical cavities or smooth gear teeth while leaving physics uncalibrated. Recent staged-agent Real2Sim pipelines [74, 75] add visual or rollout critics within fixed stage graphs, while Real2Worlds2Real [25] introduces skill-guided tool orchestration to build editable twins, functiona cousins, and calibrated physics with procedural skill distillation. Building on code-based parametric world construction (Section 2.2), our pipeline unifies world code $C _ { \mathrm { s i m } }$ and policy code $C _ { \pi }$ inside one dual-loop repository (Section 2.4.2), enforces a pre-flight sensor firewall with injected real-world errors from iteration zero (Section 2.3.1), purges performative wrappers via video self-auditing, and validates the same closed-loop architecture across manipulation [18, 23], zero-edit physical robot deployment, and autonomous driving [24]
+
+Program Synthesis, Library Learning, and Evolutionary Self-Improvement. Our method builds on classical and modern work in evolutionary program search, counterexample-guided synthesis, and library learning. Genetic Programming [30] established population-based search over executable programs, while counterexample-guided inductive synthesis (CEGIS) [33] formalized iterative refinement against falsifying execution traces. DreamCoder [34] introduced wake-sleep library learning that compresses program description length over reusable abstractions, and PowerPlay [35] formalized continual capability expansion without regression on prior tasks. With modern language models, Reflexion [76] showed across-episode improvement via verbal episodic memory without weight updates, FunSearch [31] and AlphaEvolve [32] paired LLM program mutation with automated evaluators for mathematical and algorithmic discovery, Voyager [36] accumulated executable skill libraries in symbolic game worlds, and Eureka [77] and DrEureka [78] evolved reinforcement-learning reward functions and domain-randomization schedules in physics simulators. Unlike open-ended goal-invention systems [35, 36] that invent their own curricula, our ofline program evolution solves externally specified physical tasks under strict contact-quality checks; and unlike unconstrained recursive improvers such as STOP [37] and the Darwin Gödel Machine [38], our coupled Policy RSI, Skill RSI, and rate-limited Meta-RSI layers $\left( C _ { \pi } , K _ { t } , H _ { t } \right)$ operate strictly behind an immutable verification kernel $V _ { 0 } ,$ clean-room sensor firewalls, and three-view video self-auditing.
+
+## 6 Conclusion and Future Work
+
+Our core takeaway is straightforward. Generality in physical intelligence does not mean expecting a policy evolved on Benchmark 1 to run directly on an unrelated Benchmark 2, nor does it require large-scale demonstration datasets or keeping a slow, expensive cloud model inside the live control loop. Instead, our methodology itself is general across physical domains: inside any verifiable environment, the exact same self-improving loop—blocking simulator shortcuts, diagnosing failures from verifiable rollouts, evolving and pruning candidate code at scale, and exporting standalone local policies—converges to high-reliability controllers across four robotic manipulation ecosystems (LIBERO across three rigor tiers up to 100.0% [2,000/2,000] on oficial Standard LIBERO, 85.19% across 24,200 episodes, and $5 4 / 5 6 = 9 6 . 4 3 \%$ blind holdout; RoboLab-120 v16 at 80.08% across 1,200 ten-seed episodes; RoboDojo at 86.6% macro / 87.1% 54-config mean across 6,300 episodes; and RoboTwin 2.0 at 96.08% clean / 93.52% randomized [#1 across
+
+10,000 episodes]) as well as non-robotic autonomous driving planning (NAVSIM v1 95.84 PDMS > Human 94.8; reactive NAVSIM v2 56.98 Combined EPDMS), while transferring Zero-Shot onto physical robot hardware with zero runtime cloud calls. By detailing the complete RSI architecture, clean-room verification protocols, and empirical failure-attribution analyses, this report establishes a practical foundation for deployment-time cloud-free physical intelligence across verifiable environments.
+
+## 6.1 Limitations
+
+Despite strong performance across verifiable simulation benchmarks and initial hardware deployment, our current system exhibits three practical limitations that motivate our next phase of research:
+
+1. Search Eficiency on Long-Horizon and Fine-Grained Tasks: On long-horizon multi-stage tasks and fine-grained, high-precision manipulation, our in-simulation RSI search is not yet suficiently sample and compute-eficient. Credit-assigning compounding errors across extended horizons and isolating subtle contact failures still require substantial parallel rollout budgets and iterative evolution rounds.
+
+2. Capability Ceiling of Pre-Built Perception and Motion-Control Toolkits: Currently, our in-simulation RSI relies heavily on of-the-shelf perception models and low-level motion-control packages as frozen callable modules. Because these external toolkits carry inherent capability ceilings, evolved Sim-as-Real policies remain bounded by the upper limit of composing existing tools. In future work, we plan to incorporate selective gradient backpropagation to optimize these relatively self-contained modules in-domain, lifting component-level ceilings and further improving real-world engineering deployment stability.
+
+3. Deployment-Time Verification Reliability on Physical Hardware: During physical robot deployment, environment verification—such as judging whether a task has genuinely succeeded—still depends in part on lightweight local VLMs, which can sufer from occasional misjudgments. Moving forward, we will continue addressing concrete deployment-stage challenges within this paradigm, including using frontier models in simulation to pre-develop code-based verifiers that combine robot proprioceptive states with programmatic perceptual checks ahead of hardware deployment.
+
+## 6.2 Future Work
+
+Building on these observations and our closed-loop scaling framework, our future research focuses on four primary directions:
+
+1. Co-Evolving System 0 Control and Perception Inside the RSI Loop: Because foundational lowlevel modules (System 0—underlying motion-control primitives and perception models) directly govern the capability upper bound of high-level RSI synthesis, keeping them frozen limits achievable contact precision. We plan to bring System 0 motion-control and perception layers directly into the closed-loop RSI cycle itself, while incorporating selective gradient backpropagation to adapt and strengthen low-level perception modules in-domain.
+
+2. Automated Real-World Verifiable Environment Pipelines: Scaling self-improvement directly on physical hardware requires automated, trustworthy real-world verification. We will strengthen an automated pipeline for constructing verifiable physical environments—combining vision-language models as semantic verifiers with real-robot execution data to synthesize code-based, hardware-executable verifiable environments that run reliably during physical deployment.
+
+3. Faster, Higher-Fidelity Simulation Reconstruction Toward Online Policies: We will push toward substantially faster and more accurate real-to-sim (Real2Sim) scene and physics reconstruction. Once physical reconstruction becomes suficiently fast and accurate on the fly, even direct trajectory and data replay generated inside simulation can transfer Zero-Shot onto real hardware—transforming the overall system from an ofline policy-compilation pipeline into a genuinely online policy engine.
+
+4. Cross-Domain Experience Reuse and Deployment-State Scaling Signals: Moving beyond purely vertical exploration within isolated environments, we will continually investigate cross-domain reuse and generality of accumulated experience, reusable skills, and evolved policies, while searching for true robot deployment-state scaling signals under this paradigm (extending the pre-registered cross-world freeze-gate and experiential power-law protocol formalized in Appendix C.4, Eqs. 12–15).
+
+# Authors and Team Contributions
+
+Synthoid.ai Physical Intelligence Research Team
+
+Wei Chen<sup>+</sup>, Ruihao Xiao<sup>+</sup>, Rufeng Xiao, Zihan Yang, Aoxiang Gong, Boran Zhang, Jae Kyu Choi, Jieqi Chen, Jiayu Wu, Xinhai Sun<sup>+,</sup> <sup>\*</sup>
+
+<sup>+</sup>Project Lead <sup>\*</sup>Corresponding Author
+
+• Project Leadership and System Direction: Wei Chen<sup>+</sup>, Ruihao Xiao<sup>+</sup>, and Xinhai Sun<sup>+,</sup> <sup>\*</sup> led overall research direction, closed-loop RSI architecture design, clean-room verification standards, and technical report writing.
+
+• Core Research and Engineering Execution: Wei Chen, Ruihao Xiao, Rufeng Xiao, Zihan Yang, Aoxiang Gong, Boran Zhang, Jae Kyu Choi, Jieqi Chen, Jiayu Wu, and Xinhai Sun jointly developed and verified the editable Real2Sim world-construction pipeline, the parallel Sim-as-Real evolution engine across robotic manipulation and autonomous driving benchmarks, the standalone on-device local runtime (Π<sub>local</sub>), and Sim2Real physical hardware deployment.
+
+## References
+
+[1] Anthropic. Claude Fable 5 and 5.2: Long-horizon autonomous and embodied agents. Anthropic System Card and Robotics Technical Release, 2026.
+
+[2] OpenAI. GPT-Ada: Frontier reasoning for physical engineering and embodied robotics. OpenAI Voyager Program Technical Release, 2026.
+
+[3] Gemini Robotics Team. Gemini Robotics 1.5: Pushing the frontier of generalist robots with advanced embodied reasoning, thinking, and motion transfer. arXiv preprint arXiv:2510.03342, 2025.
+
+[4] Xuning Yang, Ashna Khetan, and Shun Zhang. Astranomy: The study of GPT-6 Astra as a native robot policy. NVIDIA Seattle Robotics Lab Technical Report, 2026.
+
+[5] Wenlong Huang, Chen Wang, Yunzhu Li, Ruohan Zhang, and Li Fei-Fei. ReKep: Spatio-temporal reasoning of relational keypoint constraints for robotic manipulation. In Conference on Robot Learning (CoRL), 2024.
+
+[6] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Xi Chen, Krzysztof Choromanski, et al. RT-2: Vision-language-action models transfer web knowledge to robotic control. arXiv preprint arXiv:2307.15818, 2023.
+
+[7] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-tuning vision-language-action models: Optimizing speed and success. arXiv preprint arXiv:2502.19645, 2025.
+
+[8] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, et al. � : A vision-language-action flow model for general robot control. arXiv preprint arXiv:2410.24164, 2024.
+
+[9] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, et al. �<sub>0.5</sub>: A vision-language-action model with open-world generalization. arXiv preprint arXiv:2504.16054, 2025.
+
+[10] NVIDIA GEAR Team. GR00T N1: An open foundation model for generalist humanoid robots. arXiv preprint arXiv:2503.14734, 2025.
+
+[11] Wei Wu, Fan Lu, Yunnan Wang, Shuai Yang, Shi Liu, Fangjing Wang, Qian Zhu, He Sun, Yong Wang, Shuailei Ma, Yiyu Ren, Kejia Zhang, Hui Yu, Jingmei Zhao, Shuai Zhou, Zhenqi Qiu, Houlong Xiong, Ziyu Wang, Zechen Wang, Ran Cheng, Yong-Lu Li, Yongtao Huang, Xing Zhu, Yujun Shen, and Kecheng Zheng. A pragmatic VLA foundation model. arXiv preprint arXiv:2601.18692, 2026.
+
+[12] Wei Wu, Fangjing Wang, Fan Lu, He Sun, Shi Liu, Yunnan Wang, Yibin Yan, Yong Wang, Shuailei Ma, Xinyang Wang, Yibin Liu, Shuai Yang, Tianxiang Zhou, Kejia Zhang, Lei Zhou, Cheng Su, Nan Xue, Bin Tan, Han Zhang, Youchao Zhang, Fei Liao, Xing Zhu, Yujun Shen, and Kecheng Zheng. From foundation to application: Improving VLA models in practice. arXiv preprint arXiv:2607.06403, 2026.
+
+[13] Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin Wang, Fei Han, Mingrui Yu, Zelin Gao, Nan Xue, Xing Zhu, Yujun Shen, and Yinghao Xu. Causal world modeling for robot control. arXiv preprint arXiv:2601.21998, 2026.
+
+[14] Siyin Wang, Junhao Shi, Zhaoyang Fu, Xinzhe He, Feihong Liu, Chenchen Yang, Yikang Zhou, Zhaoye Fei, Jingjing Gong, Jinlan Fu, Mike Zheng Shou, Xuanjing Huang, Xipeng Qiu, and Yu-Gang Jiang. World action models: The next frontier in embodied AI. arXiv preprint arXiv:2605.12090, 2026.
+
+[15] Wei Huang, Bohan Zhang, Chenzhi Liu, Isabella Liu, Shuai Yang, Weian Mao, Luozhou Wang, Yicheng Xiao, Weifeng Lin, Qixin Hu, Bryan Chu, Sifei Liu, Linxi Fan, Xiaojuan Qi, Song Han, and Yukang Chen. Long-WAM: Scaling the context of world-action models. arXiv preprint arXiv:2610.10528, 2026.
+
+[16] Xinjiang Wang, Xia Chen, Zhihao Sun, Taojun Ding, Wenhao Hu, Tingyang Xiao, Wei Feng, Yuhan Guo, Haoyi Jiang, Yu Zhong, et al. HWM-0 technical report: Scaling robot learning through unified world modeling. arXiv preprint arXiv:2612.24933, 2026.
+
+[17] Tim Brooks, Bill Peebles, Connor Holmes, Will DePue, Yufei Guo, Li Jing, David Schnurr, Joe Taylor, Troy Luhman, Eric Luhman, Clarence Ng, Ricky Wang, and Aditya Ramesh. Video generation models as world simulators. OpenAI Technical Report, 2024.
+
+[18] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking knowledge transfer for lifelong robot learning. In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+
+[19] Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai, Pengfang Qian, Li Ji, Xinzhe He, Shiduo Zhang, Zhaoye Fei, Jinlan Fu, Jingjing Gong, and Xipeng Qiu. LIBERO-Plus: In-depth robustness analysis of vision-language-action models. arXiv preprint arXiv:2510.13626, 2025.
+
+[20] Xueyang Zhou, Yangming Xu, Guiyao Tie, Yongchao Chen, Guowen Zhang, Duanfeng Chu, Pan Zhou, and Lichao Sun. LIBERO-PRO: Towards robust and fair evaluation of vision-language-action models beyond memorization. arXiv preprint arXiv:2510.03827, 2025.
+
+[21] Xuning Yang, Rishit Dagli, Alex Zook, Hugo Hadfield, Ankit Goyal, Stan Birchfield, Fabio Ramos, and Jonathan Tremblay. RoboLab: A high-fidelity simulation benchmark for analysis of task generalist policies. arXiv preprint arXiv:2604.09860, 2026.
+
+[22] RoboDojo Team. RoboDojo: A unified sim-and-real benchmark for comprehensive evaluation of generalist robot manipulation policies. arXiv preprint arXiv:2607.04434, 2026.
+
+[23] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge, Zhenyu Gu, et al. RoboTwin 2.0: A scalable data generator and benchmark with strong domain randomization for robust bimanual robotic manipulation. arXiv preprint arXiv:2506.18088, 2025.
+
+[24] Daniel Dauner, Marcel Hallgarten, Tianyu Li, Xinshuo Weng, Zhiyu Huang, Zetong Yang, Hongyang Li, Igor Gilitschenski, Boris Ivanovic, Marco Pavone, Andreas Geiger, and Kashyap Chitta. NAVSIM: Data-driven non-reactive autonomous vehicle simulation and benchmarking. In Advances in Neural Information Processing Systems (NeurIPS), 2024.
+
+[25] Jinzhong Gu, Jiakai Chen, Xinyi Cao, Yan Shen, Hangke Sui, Shutian Zheng, et al. Real2Worlds2Real: Scaling self-improving agentic Real2Sim2Real for robot manipulation. arXiv preprint arXiv:2611.31098, 2026.
+
+[26] Marcel Torne, Anthony Simeonov, Zechu Li, April Chan, Tao Chen, Abhishek Gupta, and Pulkit Agrawal. Reconciling reality through simulation: A real-to-sim-to-real approach for robust manipulation. arXiv preprint arXiv:2403.03949, 2024.
+
+[27] Arhan Jain, Mingtong Zhang, Kanav Arora, William Chen, Marcel Torne, Muhammad Zubair Irshad, Sergey Zakharov, Yue Wang, Sergey Levine, Chelsea Finn, et al. PolaRiS: Scalable real-to-sim evaluations for generalist robot policies arXiv preprint arXiv:2512.16881, 2025.
+
+[28] Tianyuan Dai, Josiah Wong, Yunfan Jiang, Chen Wang, Cem Gokmen, Ruohan Zhang, Jiajun Wu, and Li Fei-Fei
+
+Automated creation of digital cousins for robust policy learning. arXiv preprint arXiv:2410.07408, 2024.
+
+[29] Nadun Ranawaka, Josiah Wong, Wei-Lin Pai, Wei-Teng Chu, Tianyuan Dai, Masoud Moghani, Hang Yin, Yunfan Jiang, Wesley Durbano, Brandon Huynh, et al. SimFoundry: Modular and automated scene generation for policy learning and evaluation. arXiv preprint arXiv:2606.28276, 2026.
+
+[30] John R. Koza. Genetic Programming: On the Programming of Computers by Means of Natural Selection. MIT Press, 1992.
+
+[31] Bernardino Romera-Paredes, Mohammadamin Barekatain, Alexander Novikov, Matej Balog, M. Pawan Kumar, Emilien Dupont, Francisco J. R. Ruiz, Jordan S. Ellenberg, Pengming Wang, Omar Fawzi, Pushmeet Kohli, and Alhussein Fawzi. Mathematical discoveries from program search with large language models. Nature, 625:468–475, 2024.
+
+[32] Alexander Novikov, Ngân V˜u, Marvin Eisenberger, Emilien Dupont, Po-Sen Huang, Adam Zsolt Wagner, Sergey Shirobokov, Borislav Kozlovskii, Francisco J. R. Ruiz, Abbas Mehrabian, et al. AlphaEvolve: A coding agent for scientific and algorithmic discovery. arXiv preprint arXiv:2506.13131, 2025.
+
+[33] Armando Solar-Lezama, Liviu Tancau, Rastislav Bodik, Sanjit Seshia, and Vijay Saraswat. Combinatorial sketching for finite programs. In ACM International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS), pages 404–415, 2006.
+
+[34] Kevin Ellis, Catherine Wong, Maxwell Nye, Mathias Sablé-Meyer, Lucas Morales, Luke Hewitt, Luc Cary, Armando Solar-Lezama, and Joshua B. Tenenbaum. DreamCoder: Bootstrapping inductive program synthesis with wake-sleep library learning. In ACM SIGPLAN International Conference on Programming Language Design and Implementation (PLDI), pages 835–850, 2021.
+
+[35] Jürgen Schmidhuber. PowerPlay: Training an increasingly general problem solver by continually searching for the simplest still unsolvable problem. Frontiers in Psychology, 4:313, 2013.
+
+[36] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar Voyager: An open-ended embodied agent with large language models. arXiv preprint arXiv:2305.16291, 2023.
+
+[37] Eric Zelikman, Eliana Lorch, Lester Mackey, and Adam Tauman Kalai. Self-taught optimizer (STOP): Recursively self-improving code generation. arXiv preprint arXiv:2310.02304, 2023.
+
+[38] Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange, and Jef Clune. Darwin Gödel Machine: Open-ended evolution of self-improving agents. In International Conference on Learning Representations (ICLR), 2026.
+
+[39] Wei Cao, Marcel Hallgarten, Tianyu Li, Daniel Dauner, Xunjiang Gu, Caojun Wang, Yakov Miron, Marco Aiello, Hongyang Li, Igor Gilitschenski, Boris Ivanovic, Marco Pavone, Andreas Geiger, and Kashyap Chitta. Pseudo-simulation for autonomous driving. arXiv preprint arXiv:2506.04218, 2025.
+
+[40] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric Cousineau, Benjamin Burchfiel, and Shuran Song. Difusion policy: Visuomotor policy learning via action difusion. In Robotics: Science and Systems (RSS), 2023.
+
+[41] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, et al. OpenVLA: An open-source vision-language-action model. arXiv preprint arXiv:2406.09246, 2024.
+
+[42] Physical Intelligence. � : An action-native multimodal foundation model for long-horizon physical autonomy. Physical Intelligence Technical Report, 2026. Released December 16, 2026.
+
+[43] Haozhan Li, Yuxin Zuo, Jiale Yu, Yuhao Zhang, Zhaohui Yang, Kaiyan Zhang, Xuekai Zhu, Yuchen Zhang, Tianxing Chen, Ganqu Cui, et al. SimpleVLA-RL: Scaling VLA training via reinforcement learning. arXiv preprint arXiv:2509.09674, 2025.
+
+[44] Wei Li, Rui Shao, Jie He, Lingsen Zhang, Ziwei Liu, and Liqiang Nie. UniMPA: A unified memory-prediction-action model via action-grounded transition modeling. arXiv preprint arXiv:2609.11875, 2026.
+
+[45] Yihan Hu, Jiazhi Yang, Li Chen, Keyu Li, Chonghao Sima, Xizhou Zhu, Siqi Chai, Senyao Du, Tianwei Lin, Wenhai Wang, Lewei Lu, Xiaosong Jia, Qiang Liu, Jifeng Dai, Yu Qiao, and Hongyang Li. Planning-oriented autonomous driving In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 17853–17862, 2023.
+
+[46] Zhenxin Li, Kailin Li, Shihao Wang, Shiyi Lan, Zhiding Yu, Yishen Ji, Zhiqi Li, Ziyue Zhu, Jan Kautz, Zuxuan Wu, Yu-Gang Jiang, and José M. Álvarez. Hydra-MDP: End-to-end multimodal planning with multi-target Hydra-distillation arXiv preprint arXiv:2406.06978, 2024.
+
+[47] Zhenxin Li, Wenhao Yao, Zi Wang, Xinglong Sun, Joshua Chen, Nadine Chang, Maying Shen, Zuxuan Wu, Shiyi Lan, and Jose M. Alvarez. Generalized trajectory scoring for end-to-end multimodal planning. arXiv preprint arXiv:2506.06664, 2025.
+
+[48] Xinyao Rao, Zecheng Tang, Zheyuan Lai, Liuxuan Sun, Minjun Yu, Xun Cao, and Wei Li. DriveTTO: Understanding search and selection in test-time trajectory optimization for end-to-end driving. arXiv preprint arXiv:2611.29205, 2026.
+
+[49] Yanjiang Guo, Haodong Yan, Zhide Zhong, Tun Ban, Xiang Ji, Chenxin Liu, Yichen Liu, Qingzhou Lu, Yibo Ma, Chengming Shi, Qingyuan Yang, Puzhen Yuan, Shunkai Zhou, Xiang Zhu, Haoang Li, and Jianyu Chen. Fast-RUA: Post-training a real-time robot-use agent. arXiv preprint arXiv:2612.06021, 2026.
+
+[50] Ruiyang Si, Guodong Lv, Jiayu Huang, Haoqing Wang, Xiaoyi Zhang, Kewei Zhang, Feixiang Ruan, Yintianrun Zhang, Yufan Deng, Yichen Liu, Xu Huang, Ye Huang, Yihao Zhang, Hao Chen, Shukai Gong, Duomin Wang, Haiwen Feng, Xiuyu Li, Zhen Dong, and Daquan Zhou. PyRUA-Coder 1.0: Towards a real-time open-world robot-use agent. arXiv preprint arXiv:2612.17172, 2026.
+
+[51] Lin Yao et al. FlashRUA: Fast and safe robot-use agents via action–stop decoupling. arXiv preprint arXiv:2612.13580, 2026.
+
+[52] Lin Yao, Jian Ma, Junbiao Zhang, Yuanzhe Lan, Nuo Sun, Rui Wang, Xiaohan Yi, and Shizhao Sun. StreamRUA: Full-duplex streaming robot-use agents. arXiv preprint arXiv:2612.26902, 2026.
+
+[53] Runyu Lu, Yubo Wu, Ethan Kou, Haotian Lin, Letian Fu, Wenli Xiao, Ajay Mandlekar, Yinzhen Xu, Guanya Shi, Ken Goldberg, et al. ASPIRE: Agentic skill programming through iterative robot exploration. arXiv preprint arXiv:2607.00272, 2026.
+
+[54] DriveZero Team. DriveZero: Learning autonomous driving beyond human demonstrations. arXiv preprint arXiv:2609.06055, 2026.
+
+[55] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea Finn. Learning fine-grained bimanual manipulation with low-cost hardware. In Robotics: Science and Systems (RSS), 2023.
+
+[56] Octo Model Team. Octo: An open-source generalist robot policy. In Robotics: Science and Systems (RSS), 2024.
+
+[57] Karl Pertsch, Kyle Stachowicz, Brian Ichter, Danny Driess, Suraj Nair, Quan Vuong, Oier Mees, Chelsea Finn, and Sergey Levine. FAST: Eficient action tokenization for vision-language-action models. arXiv preprint arXiv:2501.09747, 2025.
+
+[58] Kashyap Chitta, Aditya Prakash, Bernhard Jaeger, Zehao Yu, Katrin Renz, and Andreas Geiger. TransFuser: Imitation with transformer-based sensor fusion for autonomous driving. IEEE Transactions on Pattern Analysis and Machine Intelligence (TPAMI), 45(11):12878–12895, 2023.
+
+[59] Xinshuo Weng, Boris Ivanovic, Yan Wang, Yue Wang, and Marco Pavone. PARA-Drive: Parallelized architecture for real-time autonomous driving. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 15449–15458, 2024.
+
+[60] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen, Iretiayo Akinola, Yashraj Narang, Linxi Fan, Yuke Zhu, and Dieter Fox. MimicGen: A data generation system for scalable robot learning using human demonstrations. In Conference on Robot Learning (CoRL), 2023.
+
+[61] Michael Ahn, Anthony Brohan, Noah Brown, Yevgen Chebotar, Omar Cortes, Byron David, et al. Do as I can, not as I say: Grounding language in robotic afordances. In Conference on Robot Learning (CoRL), 2022.
+
+[62] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code as policies: Language model programs for embodied control. In IEEE International Conference on Robotics and Automation (ICRA), 2023.
+
+[63] Ishika Singh, Valts Blukis, Arsalan Mousavian, Ankit Goyal, Danfei Xu, Jonathan Tremblay, Dieter Fox, Jesse Thomason, and Animesh Garg. ProgPrompt: Generating situated robot task plans using large language models. In IEEE International Conference on Robotics and Automation (ICRA), 2023.
+
+[64] Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li, Jiajun Wu, and Li Fei-Fei. VoxPoser: Composable 3D value maps for robotic manipulation with language models. In Conference on Robot Learning (CoRL), 2023.
+
+[65] Balakumar Sundaralingam, Siva Kumar Sastry Hari, Adam Fishman, Caelan Garrett, Karl Van Wyk, Valts Blukis, Alexander Millane, Helen Oleynikova, Ankur Handa, Fabio Ramos, et al. cuRobo: Parallelized collision-free minimum-jerk robot motion generation. arXiv preprint arXiv:2310.17274, 2023.
+
+[66] Bernhard Kerbl, Georgios Kopanas, Thomas Leimkühler, and George Drettakis. 3D Gaussian splatting for real-time radiance field rendering. ACM Transactions on Graphics (TOG), 42(4):1–14, 2023.
+
+[67] M. Nomaan Qureshi, Sparsh Garg, Francisco Yandun, David Held, George Kantor, and Abhisesh Silwal. SplatSim: Zero-shot Sim2Real transfer of RGB manipulation policies using Gaussian splatting. In IEEE International Conference on Robotics and Automation (ICRA), pages 6502–6509, 2025.
+
+[68] Xiaoshen Han, Junqiu Yu, Minghuan Liu, Yilun Chen, Xiaoyang Lyu, Yang Tian, Bolun Wang, Weinan Zhang, and Jiangmiao Pang. RE3Sim: Generating high-fidelity simulation data via 3D-photorealistic real-to-sim for robotic manipulation. In IEEE International Conference on Robotics and Automation (ICRA), pages 20781–20788, 2026.
+
+[69] Guangqi Jiang, Haoran Chang, Ri-Zhao Qiu, Yutong Liang, Mazeyu Ji, Jiyue Zhu, Zhao Dong, Xueyan Zou, and Xiaolong Wang. GSWorld: Closed-loop photorealistic simulation suite for robot manipulation. In IEEE International Conference on Robotics and Automation (ICRA), pages 384–391, 2026.
+
+[70] Hanxiao Jiang, Hao-Yu Hsu, Kaifeng Zhang, Hsin-Ni Yu, Shenlong Wang, and Yunzhu Li. PhysTwin: Physics-informed reconstruction and simulation of deformable objects from videos. In IEEE/CVF International Conference on Computer Vision (ICCV), pages 7219–7230, 2025.
+
+[71] Yufei Wang, Zhou Xian, Feng Chen, Tsun-Hsuan Wang, Yian Wang, Katerina Fragkiadaki, Zackory Erickson, David Held and Chuang Gan. RoboGen: Towards unleashing infinite data for automated robot learning via generative simulation. arXiv preprint arXiv:2311.01455, 2023.
+
+[72] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Alvaro Herrasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay Krishna, Lingjie Liu, et al. Holodeck: Language guided generation of 3D embodied AI environments. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 16277–16287, 2024.
+
+[73] Jasper Lu, Zhenhao Shen, Yuanfei Wang, Shugao Liu, Shengqiang Xu, Shawn Xie, Jingkai Xu, Feng Jiang, Jade Yang, Chen Xie, et al. From seeing to simulating: Generative high-fidelity simulation with digital cousins for generalizable robot learning and evaluation. arXiv preprint arXiv:2604.15805, 2026.
+
+[74] Guanxiong Chen, Qianjun Xia, Jiawei Peng, Heng Zhang, Pengyu Jing, Bole Ma, Justin Qian, Yixian Cheng, Ziyi Jiao, Bingyang Zhou, et al. Agentic Real2Sim: Physics-based world modeling with vision-language agents. arXiv preprint arXiv:2607.19190.2026
+
+[75] Bowei Li. Yuner Zhang, and Changliu Liu. ARSTAG: An agentic Real2Sim2Real system for task-specific robot data generation. arXiv preprint arXiv:2609.24563, 2026.
+
+[76] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Language agents with verbal reinforcement learning. In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+
+[77] Yecheng Jason Ma, William Liang, Guanzhi Wang, De-An Huang, Osbert Bastani, Dinesh Jayaraman, Yuke Zhu, Linxi Fan, and Anima Anandkumar. Eureka: Human-level reward design via coding large language models. In International Conference on Learning Representations (ICLR), 2024.
+
+[78] Yecheng Jason Ma, William Liang, Hung-Ju Wang, Sam Wang, Yuke Zhu, Linxi Fan, Osbert Bastani, and Dinesh Jayaraman. DrEureka: Language model guided sim-to-real transfer. In Robotics: Science and Systems (RSS), 2024.
+
+[79] Bowen Wen, Wei Yang, Jan Kautz, and Stan Birchfield. FoundationPose: Unified 6D pose estimation and tracking of novel objects. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 17868–17879, 2024.
+
+[80] Tianheng Wang, Zhou Xie, Heng Jia, Jianhua Xu, Tong Zhang, and Kaicheng Yu. An action is worth one patch: Unified world-action modeling with PatchWAM. arXiv preprint arXiv:2609.25961, 2026.
+
+## Appendix
+
+This appendix organizes supplementary technical specifications, extended quantitative leaderboards, and on device policy anatomy and evolution dynamics in the exact logical order of our closed-loop RSI methodology and empirical evaluation. Appendix A specifies our experimental environments, anti-overfitting split isolation, compute hardware (Sec. A.1), runtime sensor-firewall audit, perturbation schedule, and clean-room verification harness (Sec. A.2). Appendix B archives the final converged on-device policy stacks (Sec. B.1), full leaderboard tables across robotic manipulation and autonomous driving (Sec. B.2), controlled component ablations, real-error hardening, internal readiness diagnostics, and ofline compute amortization (Sec. B.3), together with exact literature provenance and cross-hardware comparability rules for all runtime latency comparisons (Sec. B.4). Finally, Appendix C analyzes the pure on-device runtime compute profile and emerged manipulation primitives (Sec. C.1), walks through a concrete evolved policy case study on fragile egg-and-basket manipulation (Sec. C.2), examines automated early pruning and contraction-to-emergence dynamics (Sec. C.3), and derives our pre-registered protocol for horizontal cross-world transfer (Sec. C.4).
+
+A Experimental Setup, Sensor Firewall, and Clean-Room Harness 27  
+A.1 Evaluation Environments, Split Isolation, and Compute Hardware . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . A.2 Sim-to-Real Information Boundary, Perturbation Schedule, and Clean-Room Harness . . . 28   
+B Extended Benchmark Leaderboards, Ablations, and Runtime Provenance 30  
+B.1 Final Converged Cross-Domain Policy Stacks and Meta-RSI Summary . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . B.2 Robotic Manipulation and Autonomous Driving Detailed Leaderboards. 30  
+B.3 Controlled Component Ablations, Real-Error Hardening, and Cost Amortization. 33  
+B.4 Baseline Runtime Latency Provenance and Cross-Hardware Comparability. 34   
+C Evolved On-Device Policy Anatomy, Case Study, and Evolution Dynamics 36  
+C.1 On-Device Runtime Compute Profile and Emerged Manipulation Primitives. 36  
+C.2 Concrete Policy Case Study: Fragile Egg-and-Basket Manipulation. 37  
+C.3 Evolutionary Search Dynamics: Early Pruning, Contraction Dips, and Emergence. 38  
+C.4 Pre-Registered Protocol for Cross-World Transfer and Experiential Scaling. 39
+
+## A Experimental Setup, Sensor Firewall, and Clean-Room Harness
+
+## A.1 Evaluation Environments, Split Isolation, and Compute Hardware
+
+Table 1 summarizes the six evaluation environments used in Section 3, their embodiment domains, primary capability probes, hardware-equivalent runtime observation channels �˜ , and oficial evaluation scales.
+
+Table 1. Summary of evaluation environments, probed capabilities, and oficial evaluation scale. Every environment enforces zero human demonstration data, zero privileged simulator states at runtime, and zero deployment-time cloud API calls.
+
+<table><tr><td>Environment</td><td>Domain &amp; Embodiment</td><td>Primary Capabilities Probed</td><td>Runtime Input  $\tilde{o}_t$ </td><td>Official Evaluation Scale</td></tr><tr><td>LIBERO &amp; 3 OOD Suites [18-20]</td><td>Single-arm tabletop (Franka)</td><td>Zero-shot OOD transfer, 7-axis viewpoint/init shifts &amp; dynamic shifts</td><td>Multi-view RGB-D, proprio, language</td><td>24,200 episodes (40 tasks across 4 suites)</td></tr><tr><td>NVIDIA RoboLab-120 [21]</td><td>Single-arm tabletop &amp; shelf</td><td>Broad task diversity, articulated shelves &amp; pure-language grounding</td><td>RGB-D, proprio, raw language</td><td>1,200 episodes (120 tasks ×10 seeds)</td></tr><tr><td>RoboDojo [22]</td><td>Dual-arm contact-rich</td><td>Precision insertion, memory, long-horizon &amp; heavy-clutter retention</td><td>3-view RGB-D, proprio, language</td><td>6,300 episodes (54 configs, 3 seeds)</td></tr><tr><td>RoboTwin 2.0 [23]</td><td>Dual-arm ALOHA-AgileX</td><td>Coordinated dual-arm control &amp; strong visual/layout randomization</td><td>Multi-view RGB-D, proprio, language</td><td>10,000 episodes (50 tasks ×100 seeds)</td></tr><tr><td>NAVSIM v1 / v2 [24, 39]</td><td>Autonomous driving (on-road)</td><td>Cross-domain method transfer &amp; reactive closed-loop traffic planning</td><td>Multi-camera &amp; causal ego state ( $t \leq t_0$ )</td><td>12,146 v1 / 5,912 v2 traffic scenes</td></tr><tr><td>Physical Robot Cell</td><td>7-DoF arm + RGB-D rig</td><td>Zero-edit on-device transfer &amp; upward real-to-sim residual attribution</td><td>Overhead &amp; wrist RGB-D, joint state</td><td>Physical hardware trials (Cloud-free)</td></tr></table>
+
+## Per-Environment Task Structure and Anti-Overfitting Split Isolation.
+
+• LIBERO and Three OOD Perturbation Suites [18–20]: Single-arm Franka tabletop manipulation across spatial, object, goal, and multi-stage tasks (2,000 oficial Standard episodes across 40 tasks, 50 initializations per task), paired with three OOD suites (22,200 OOD episodes; 24,200 total): LIBERO Plus (10,030 episodes across seven perturbation axes: robot initial states, camera viewpoints, lighting, background textures, object layouts, language rephrasings, and sensor noise), LIBERO-PRO 1.0 (2,000 compositional task, object, and spatial shift episodes), and LIBERO-Pro 2.0 (10,170 dynamic runtime shift episodes). To prevent test-set leakage, we isolate three rigor tiers: Tier 1 True Zero-Shot OOD transfer (v9, evolved on Standard tasks alone with zero OOD exposure), Tier 2 small-split multi-OOD development (827 episodes) audited on 56 untouched sealed Blind Plus tasks (v304), and Tier 3 ful frozen evaluation across all 24,200 oficial episodes.
+
+• NVIDIA RoboLab-120 [21]: GPU-simulated tabletop and recessed-shelf manipulation spanning 120 tasks across simple (64 tasks), moderate (39 tasks), and complex (17 tasks) tiers (1,200 oficial episodes across 10 random seeds), covering container packing, planar pushing, articulated shelf extraction, stacking, and object reorientation from raw natural-language instructions alone (zero task-ID lookup tables and zero simulator termination flags). We distinguish our primary 10-seed frozen evaluation (v16, 961/1,200 = 80.08 ± 2.24%) from single-seed seed = 0 development verification (v9, 120/120) and the separate 3-seed Dev-20 error-hardening cohort (v30, 60 episodes per regime).
+
+• RoboDojo [22]: Contact-rich dual-arm manipulation over 54 configurations (6,300 oficial three-seed episodes) across five capability dimensions—Precision, Generalization, Memory, Open-World, and Long-Horizon—supplemented by 17 sealed blind holdout configurations and 24 paired clean-versus-heavy-clutter configurations (1,800 paired episodes).
+
+• RoboTwin 2.0 [23]: Dual-arm manipulation on an ALOHA-AgileX embodiment across 50 tasks (10,000 oficial episodes: 100 seeds per task split evenly between 5,000 clean tabletop trials and 5,000 domain-randomized trials varying clutter distractors, surface textures, lighting, and table heights). Ofline evolution accesses only 10 development seeds per task, reserving 90 strictly unseen evaluation seeds per task (9,000 unseen episodes).
+
+• NAVSIM v1 and v2 [24, 39]: Real-world autonomous driving trajectory planning over a 4.0 s horizon from causal multi-camera and ego-state inputs $( t \leq t _ { 0 } )$ . NAVSIM v1 (navtest, 12,146 scenes) evaluates non-reactive closed-loop PDMS against logged trafic, whereas NAVSIM v2 (navhard, 5,912 scenes: 450 real $\mathrm { l o g s + 5 , 4 6 2 }$ synthetic 3DGS scenes) evaluates two-stage multiplicative Combined EPDMS under reactive background trafic. We report both blind-locked checkpoints (Track C, C-v17, locked before full test execution) and test-selected checkpoint comparisons (Track D, V1-v71 and $\mathrm { V } 2 \mathrm { - v } 1 7 4$ , reported strictly as score comparisons rather than oficial leaderboard ranks).
+
+• Physical Robot Workcell: A 7-DoF manipulation workcell equipped with calibrated overhead and wrist-mounted RGB-D cameras, executing exported $\Pi _ { \mathrm { l o c a l } }$ policies through a thin safety-only host adapter across precision insertion, receptacle binning, and cluttered tabletop tasks with zero policy edits and zero cloud calls.
+
+On-Device Runtime Footprint, Ofline Compute Servers, and Baseline Scope. Ofline candidate generation, failure diagnosis, and tree search are orchestrated by a frontier model, whereas every exported deployment policy $\pi ^ { * } \in \Pi _ { \mathrm { l o c a l } }$ executes standalone on a single local GPU co-hosting lightweight open vocabulary perception models (Qwen3-VL-4B at 8.5 GB BF16 VRAM and SAM3 at 3.4 GB BF16 VRAM; 11.9 GB total footprint) alongside local kinematic, grasp-synthesis, and motion-planning libraries. Parallel ofline rollouts and full multi-seed verification sweeps run on Linux nodes equipped with dual-socket Intel Xeon Platinum 8473C CPUs (208 hardware threads) paired with NVIDIA RTX PRO 6000 Blackwell GPUs (96 GB VRAM, 2 TB system ${ \mathrm { R A M } } ;$ used for RoboDojo) and NVIDIA RTX 6000D GPUs (84 GB VRAM, 256 GB system RAM; used for LIBERO, RoboLab-120, RoboTwin 2.0, and NAVSIM $\mathrm { v } 1 / \mathrm { v } 2 )$ . External comparisons combine peer-reviewed baseline checkpoints with live oficial December 2026 public leaderboard entries (Appendix B); Physical Intelligence’s closed-weight December 2026 $\pi _ { 1 }$ release [42] reports only an internal 6 min 53 s (413 s) 50%-progress horizon on proprietary hardware prompts rather than public LIBERO, RoboTwin 2.0, or RoboDojo scores, leaving $\pi _ { 0 . 5 }$ [9] as the latest publicly benchmarked �-series baseline.
+
+## A.2 Sim-to-Real Information Boundary, Perturbation Schedule, and Clean-Room Harness
+
+To prevent policies from exploiting non-deployable simulator shortcuts (Section 2.3.1), Table 2 audits all thirteen simulator and hardware observation channels across our manipulation suites, while Table 3 defines the injected real-world error distribution $\mathcal { D } _ { \mathrm { r e a l } }$ across clean, nominal, and harsh regimes.
+
+Table 2. Sim-to-Real information boundary audit across four manipulation benchmarks. Pre-flight checks block privileged simulator state $s _ { t }$ from the runtime policy $\pi ( \tilde { o } _ { t } )$ , while preserving post-episode traces $D ( \tau )$ strictly for ofline diagnosis.
+
+<table><tr><td>Simulator / Hardware Information Channel (13 Audited)</td><td>LIBERO</td><td>RoboLab-120</td><td>RoboDojo</td><td>RoboTwin 2.0</td><td>Runtime Policy  $\pi(\tilde{o}_{t})$ </td></tr><tr><td colspan="6">I. Banned Simulator Shortcuts (Blocked from  $\pi(\tilde{o}_{t})$ ; Read-Only in Post-Episode Diagnostics D( $\tau$ )</td></tr><tr><td>1. Ground-truth 6-DoF object poses &amp; 3D bounding boxes</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Blocked ( $\times$ )</td></tr><tr><td>2. Offline 3D CAD object meshes in live pose tracking [79]</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Blocked ( $\times$ )</td></tr><tr><td>3. Live simulator success or episode-termination flags</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Blocked ( $\times$ )</td></tr><tr><td>4. Task-identifier &amp; scene-name plan lookup tables</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Blocked ( $\times$ )</td></tr><tr><td>5. Hardcoded table heights &amp; brittle color thresholds</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Exposed</td><td>Blocked ( $\times$ )</td></tr><tr><td colspan="6">II. Degraded Hardware Channels (Perturbed via  $\tilde{o}_{t} = \Phi_{real}(s_{t}) + \epsilon_{t}$ ; Table 3)</td></tr><tr><td>6. RGB-D depth maps (sensor noise + missing specular pixels)</td><td>Ideal / Noisy</td><td>Ideal</td><td>Ideal</td><td>Ideal / DR</td><td>Perturbed ( $\sim +\epsilon$ )</td></tr><tr><td>7. Camera extrinsics (calibration drift + live wrist kinematics)</td><td>Fixed</td><td>Fixed</td><td>Fixed</td><td>Fixed / DR</td><td>Perturbed ( $\sim +\epsilon$ )</td></tr><tr><td>8. Sensing-and-control communication delay</td><td>0 ms</td><td>0 ms</td><td>0–40 ms</td><td>0 ms</td><td>Perturbed ( $\sim +\epsilon$ )</td></tr><tr><td>9. Arm &amp; gripper droop under payload weight</td><td>Unmodeled</td><td>Unmodeled</td><td>Modeled</td><td>Unmodeled</td><td>Perturbed ( $\sim +\epsilon$ )</td></tr><tr><td colspan="6">III. Clean Hardware-Native Channels (Available Unchanged in  $\tilde{o}_{t}$ )</td></tr><tr><td>10. Multi-view RGB camera streams (overhead + wrist views)</td><td>Native</td><td>Native</td><td>Native</td><td>Native</td><td>Allowed ( $\checkmark$ )</td></tr><tr><td>11. Robot kinematic model (forward &amp; inverse kinematics)</td><td>Native</td><td>Native</td><td>Native</td><td>Native</td><td>Allowed ( $\checkmark$ )</td></tr><tr><td>12. Joint angles, velocities, &amp; gripper jaw width</td><td>Native</td><td>Native</td><td>Native</td><td>Native</td><td>Allowed ( $\checkmark$ )</td></tr><tr><td>13. Raw natural-language task instruction</td><td>Native</td><td>Native</td><td>Native</td><td>Native</td><td>Allowed ( $\checkmark$ )</td></tr></table>
+
+Figure 18 illustrates the three architectural safeguards that keep multi-hundred-round evolution fast and free of evaluator leakage:
+
+1. Piecewise adaptive scoring and three-stage verification funnel: Inside the hard-gated acceptance score �(�) (Eq. 7), continuous fitness $F ( \pi )$ shifts selection weight from clean task completion $J _ { \mathrm { c l e a n } }$ onto
+
+Table 3. Injected real-world error distribution $\mathcal { D } _ { \mathbf { r e a l } }$ and piecewise robust fitness weights. Policies evolve across clean, nominal, and harsh error regimes during ofline search so transfer gaps close prior to hardware execution.
+
+<table><tr><td>Perturbed Hardware Channel / Selection Weight</td><td>Clean Regime</td><td>Nominal Real-Error</td><td>Harsh Real-Error</td></tr><tr><td>Depth sensor noise / missing specular pixels</td><td>0.0 mm / 0%</td><td>±2.5 mm / 4%</td><td>±4.5 mm / 8%</td></tr><tr><td>Camera calibration drift (position / angle)</td><td>0.0 mm / 0.0°</td><td>2.0 mm / 0.5°</td><td>4.0 mm / 1.0°</td></tr><tr><td>Control communication delay / payload droop</td><td>0 ms / 0.0 mm</td><td>60 ms / 2.5 mm</td><td>120 ms / 5.0 mm</td></tr><tr><td>Early-stage fitness weight in  $F(\pi)$  ( $J_{clean} < \tau_c$ )</td><td>0.50</td><td>0.50</td><td>0.00</td></tr><tr><td>Mature-stage fitness weight in  $F(\pi)$  ( $J_{clean} \geq \tau_c$ )</td><td>0.20</td><td>0.50</td><td>0.30</td></tr></table>
+
+perturbed regimes $( J _ { \mathrm { n o m } } , J _ { \mathrm { h a r s h } } )$ once clean competence reaches threshold $\tau _ { c } :$
+
+$$
+F (\pi) = \left\{ \begin{array}{l l} 0. 5 0 J _ {\mathrm{clean}} (\pi) + 0. 5 0 J _ {\mathrm{nom}} (\pi), & J _ {\mathrm{clean}} (\pi) <   \tau_ {c}, \\ 0. 2 0 J _ {\mathrm{clean}} (\pi) + 0. 5 0 J _ {\mathrm{nom}} (\pi) + 0. 3 0 J _ {\mathrm{harsh}} (\pi), & J _ {\mathrm{clean}} (\pi) \geq \tau_ {c}. \end{array} \right.\tag{9}
+$$
+
+Pre-flight static syntax checks veto any candidate referencing simulator state $s _ { t } ;$ Stage 1 smoke checks prune 62.5% of candidates in seconds and Stage 2 perturbed screens prune another 30.0%, advancing only the top 7.5% to full paired-seed Stage 3 evaluation.
+
+2. Decoupled parallel workers and frame-level perception memoization: Parallel rollout workers query a shared co-resident local perception service without reloading weights per episode, while frame-level caching eliminates 73% of redundant segmentation calls during iterative replays (9.3× faster verification; Figure 18a).
+
+3. Immutable kernel $V _ { 0 }$ and three-split isolation: Rate-limited Meta-RSI harness upgrades $( \leq 1$ per three rounds) operate strictly outside locked kernel $V _ { 0 }$ (Figure 18b), while development selection $( \mathcal { G } ( \pi ) )$ , post-episode diagnostics $( D ( \tau ) \perp \pi )$ , and write-only blind holdouts remain isolated (Figure 18c).
+
+![](images/f26488776fbd6b487061e6d189a60816c6823d594b91df3e6df4d8d9f03728fe.jpg)  
+Figure 18. Architectural safeguards of the clean-room evaluation harness. a, Decoupled parallel simulation workers, shared local perception service, and frame-level memoization (9.3× speedup). $\mathbf { b } ,$ Immutable verification kernel � governing Policy/Skill RSI and rate-limited Meta-RSI. $\mathbf { c } ,$ Three-split isolation separating development selection, ofline diagnostics $D ( \tau )$ , and sealed write-only blind holdouts.
+
+## B Extended Benchmark Leaderboards, Ablations, and Runtime Provenance
+
+## B.1 Final Converged Cross-Domain Policy Stacks and Meta-RSI Summary
+
+Table 4 documents the final converged local perception, planning, and control stacks $( \pi ^ { * } \in \Pi _ { \mathrm { l o c a l } } )$ verified directly from our frozen evaluation rollouts across all five benchmark suites, alongside the Meta-RSI harness upgrades discovered autonomously during ofline search.
+
+Table 4. Final converged on-device policy stacks and autonomous Meta-RSI upgrades across all five benchmarks. Every exported policy executes standalone on a single local GPU with zero deployment-time cloud API calls.
+
+<table><tr><td>Benchmark Suite</td><td>Final Converged Local Policy Stack ( $\pi^{*} \in \Pi_{local}$ )</td><td>Autonomous Harness Fixes (Meta-RSI)</td><td>Deployment-Time Cloud-Free Profile</td></tr><tr><td>LIBERO &amp; OOD Suites(v304: 24,200 episodes)</td><td>Deterministic language goal parser (0 runtime VLM calls) + frame-cached 3-view SAM3 3D RGB-D point-cloud debiasing and close-range wrist expectation checks</td><td>Strict runtime-vs.-simulator isolation, wrist-view scan memoization (-75% scan steps), and online control-delay estimation (668 → 460 steps)</td><td>100.0% Std (2,000/2k), 85.19% 4-suite; 5.01 s/ep (20.3 ms/step) median compute (0 cloud calls)</td></tr><tr><td>NVIDIA RoboLab-120(v16: 1,200 eps, 10 seeds)</td><td>Single t = 0 local Qwen3-VL-4B semantic JSON target/receptacle parse + SAM3 wrist/gaze RGB-D segmentation + GraspGen, 2.0 mm contour grasping, motion planner, and tilt-loading</td><td>Per-worker isolated file output (-20% parallel worker crashes) and deterministic cross-process random seeding</td><td>v16: 961/1,200 (80.08%, 10 seeds); 14.51 s/ep mean policy compute (4.87 s t=0 VLM; 0 cloud calls)</td></tr><tr><td>RoboDojo(v11: 6,300 episodes)</td><td>Single t = 0 local Qwen3-VL-4B semantic parse + cached 3-view SAM3 3D antipodal grasping, single-pass Plan-First multi-object scheduler across 19 skills, and closed-loop delay/droop settling</td><td>OpenGL camera-axis projection repair, kinematic 3D overlay de-ghosting for behavioral video audits, and frame-level perception caching</td><td>87.1% 54-cfg (86.6% 5-dim; 17/17 blind); 6.60 s/ep (23.0 ms/step) median compute (0 cloud calls)</td></tr><tr><td>RoboTwin 2.0(R7: 50 tasks, 10,000 eps)</td><td>Co-resident open-vocabulary SAM3 3D point-cloud OBB grounding (+42.2 pp randomized gain over depth clustering) + phase-locked dual-arm ALOHA-AgileX coordination</td><td>Zero-regression 100-seed exact-parity funnel gates and paired SAM3-vs.-depth diagnostic sweeps</td><td>96.08% clean / 93.52% rand (94.80% avg; 90 unseen seeds 95.96/93.04%; 0 cloud calls)</td></tr><tr><td>NAVSIM v1 / v2(12,146 / 5,912 scenes)</td><td>Causal multi-camera perception ( $t \leq t_0$ ) + multi-modal trajectory proposal generator scored by decoupled kinematic, drivable-area, TTC, and comfort critics</td><td>Pre-flight causality gate blocking future-trajectory leaks ( $t > t_0$ ) and zeroed-sensor test preventing blind ego extrapolation</td><td>266 ms (v1) / 229 ms (v2 Stage-1) per 4.0 s plan (95.84 PDMS / 56.98 EPDMS; 0 cloud calls)</td></tr></table>
+
+## B.2 Robotic Manipulation and Autonomous Driving Detailed Leaderboards
+
+Tables 5–8 archive the complete numerical leaderboard comparisons corresponding to Sections 4.2–4.3 (Figures 12–15), accompanied by the per-task reliability and step-budget distribution across all 54 RoboDojo configurations in Figure 19.
+
+Table 5. RoboDojo oficial three-seed manipulation benchmark (6,300 episodes, 54 configurations). Comparing end-to-end VLAs, online foundation agents, our early ofline-CAD prototype, and our converged zero-CAD policy v11 (17/17 = 100.0% blind holdout, deployment-time cloud-free).
+
+<table><tr><td>Method</td><td>Paradigm</td><td>Offline CAD</td><td>Cloud Calls</td><td>Precision</td><td>General.</td><td>Memory</td><td>Open</td><td>Long-Horiz.</td><td>5-Dim Macro</td><td>54-Cfg Macro</td></tr><tr><td>GR00T N1.7 [10]</td><td>End-to-End VLA</td><td>No</td><td>0</td><td>0.7</td><td>1.2</td><td>0.9</td><td>0.2</td><td>3.6</td><td>1.3</td><td>-</td></tr><tr><td> $\pi_{0.5}$  [9]</td><td>End-to-End VLA</td><td>No</td><td>0</td><td>5.5</td><td>8.2</td><td>4.7</td><td>1.7</td><td>14.7</td><td>6.9</td><td>-</td></tr><tr><td>WALL-OSS</td><td>End-to-End VLA</td><td>No</td><td>0</td><td>29.1</td><td>37.9</td><td>56.0</td><td>19.6</td><td>32.2</td><td>35.0</td><td>-</td></tr><tr><td>PyRUA-Lean</td><td>Foundation Agent</td><td>No</td><td>&gt;0</td><td>38.2</td><td>43.2</td><td>68.3</td><td>58.2</td><td>43.8</td><td>50.4</td><td>-</td></tr><tr><td>Q0-Preview (Qoo Tech) [22]</td><td>Live 5-Dim #1</td><td>No</td><td>&gt;0</td><td>-</td><td>-</td><td>-</td><td>75.0</td><td>-</td><td>68.9 (5-dim)</td><td>-</td></tr><tr><td>NVIDIA SOLVE*</td><td>Foundation Agent</td><td>No</td><td>&gt;0</td><td>81.5</td><td>63.1</td><td>94.3</td><td>72.8</td><td>61.0</td><td>75.0</td><td>-</td></tr><tr><td>HERON-WorldRUA [22]</td><td>Live Agent #4</td><td>No</td><td>&gt;0</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>82.8 (w/o Open)</td><td>-</td></tr><tr><td>KnowinAgent-Uni Lite [22]</td><td>Live Agent #3</td><td>No</td><td>&gt;0</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>83.7 (w/o Open)</td><td>-</td></tr><tr><td>HyperBrain-RSI [22]</td><td>Live Agent #2</td><td>No</td><td>&gt;0</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>86.1 (w/o Open)</td><td>-</td></tr><tr><td>HexaShell (HexaFuture) [22]</td><td>Live Agent #1</td><td>No</td><td>&gt;0</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>87.5 (w/o Open)</td><td>-</td></tr><tr><td>Phase 1 Prototype (Ours, w/ CAD)</td><td>Sim-Evolved Code</td><td>Yes (51/54)</td><td>0</td><td>86.1</td><td>74.7</td><td>95.4</td><td>79.5</td><td>80.8</td><td>81.9</td><td>80.3</td></tr><tr><td>Ours (RSI v11, Inference Cloud-Free)</td><td>Sim-Evolved Code</td><td>No (0/54)</td><td>0</td><td>90.8</td><td>88.3</td><td>87.5</td><td>84.0</td><td>82.6</td><td>86.6 (87.3*)</td><td>87.1</td></tr><tr><td colspan="11">*Live Dec-21-2026 RoboDojo leaderboard [22]: 5-dim #1 QO-Preview (68.87%, ours +17.7 pp); Local VLA #1 PhysBrain-1.5-VLA-3B (45.78%): w/o-Open #1 HexaShell* (87.52%, ours 87.3%, -0.2 pp).</td></tr></table>
+
+![](images/c0161e9bd4ff65d12adf450e22517670f24a6d1f86e9a2ae569b9751130fe020.jpg)
+
+![](images/f92d7aea0edf21a4a78a0cf90e1c19cd3251adc7b00f00c4c216e8dffe1a5e69.jpg)  
+Figure 19. Per-task three-seed reliability and step-budget eficiency across all 54 RoboDojo configurations (6,300 oficial episodes). a, Ranked three-seed task completion $( 8 7 . 0 7 \pm 1 . 2 0 \%$ macro; 30/54 tasks ≥ 90% and 7/54 at 100.0%). b, Task success rate vs. normalized winning step-budget utilization $\rho _ { \mathrm { s t e p } } ~ ( 0 . 4 9 \times$ suite median, $p _ { 9 0 } = 0 . 6 8 \times , 0$ physics-solver crashes, 22 unstable simulator resets, 31 step-limit timeouts [0.49%]).
+
+Table 6. Three-tier zero-demonstration evaluation on LIBERO (24,200 episodes) and NVIDIA RoboLab-120 (1,200 ten-seed episodes). Panel A: True Zero-Shot OOD (v9), multi-OOD RSI dev + 56 blind (v304), and frozen oficial 24,200-ep scale $( 2 , 0 0 0 / 2 , 0 0 0 = 1 0 0 . 0 \%$ Std LIBERO). Panel B: Pure-language RoboLab-120 v16 10-seed evaluation $( 9 6 1 / 1 , 2 0 0 = 8 0 . 0 8 \% )$ and single-seed dev/val v9 (120/120).
+
+<table><tr><td colspan="8">Panel A: LIBERO and Three OOD Perturbation Suites Across Three Rigor Tiers (827 Dev, 56 Blind Holdout, and 24,200 Full Official Episodes)</td></tr><tr><td>Method / Rigor Tier</td><td>Demo Data</td><td>Offline Mesh</td><td>Std LIBERO</td><td>LIBERO-Plus (OOD)</td><td>LIBERO-PRO 1.0</td><td>LIBERO-Pro 2.0 (Dyn.)</td><td>Evaluation Tier &amp; Exact Denominator</td></tr><tr><td>Diffusion Policy [40]</td><td>2,000</td><td>No</td><td>72.4%</td><td>-</td><td>-</td><td>-</td><td>Supervised ID (2k Demos)</td></tr><tr><td>Octo [56]</td><td>2,000</td><td>No</td><td>75.1%</td><td>-</td><td>-</td><td>-</td><td>Supervised ID (2k Demos)</td></tr><tr><td>OpenVLA [41]</td><td>2,000</td><td>No</td><td>76.5%</td><td>15.6%</td><td> $51.7\%^{\S}$ </td><td>-</td><td>Supervised VLA (2k Demos)</td></tr><tr><td> $\pi_{0}$ -FAST [57]</td><td>2,000</td><td>No</td><td>85.5%</td><td>63.0%</td><td>-</td><td>-</td><td>Supervised VLA (2k Demos)</td></tr><tr><td> $\pi_{0}$  [8]</td><td>2,000</td><td>No</td><td>94.2%</td><td>55.9%</td><td> $44.0\%^{\S}$ </td><td>-</td><td>Supervised VLA (2k Demos)</td></tr><tr><td> $\pi_{0.5}$  [9]</td><td>2,000</td><td>No</td><td>-</td><td>-</td><td> $53.2\%^{\S}$ </td><td>-</td><td>Supervised VLA (2k Demos)</td></tr><tr><td>OpenVLA-OFT [7]</td><td>2,000</td><td>No</td><td>97.1%</td><td>69.6%</td><td>-</td><td>-</td><td>Supervised VLA-OFT (2k Demos)</td></tr><tr><td>ASPIRE [53]</td><td>Agentic</td><td>No</td><td>-</td><td>-</td><td>72.0%</td><td>-</td><td>VLA-LB PRO #1 (0.72, vlaleaderboard.com)</td></tr><tr><td>UniMPA [44]</td><td>2,000</td><td>No</td><td>98.6%</td><td>85.3%</td><td>-</td><td>-</td><td>Plus 7-dim SOTA (no pert. aug.) $^{\ddagger}$ </td></tr><tr><td>SimpleVLA-RL [43]</td><td>Demos+RL</td><td>No</td><td>99.1%</td><td>-</td><td>-</td><td>-</td><td>VLA-LB Std #1 (ICLR 2026)</td></tr><tr><td>Clean-Room Zero-Prior Init (v90)</td><td>0</td><td>No</td><td>35.0%</td><td>-</td><td>-</td><td>-</td><td>40-ep Clean Dev</td></tr><tr><td>Real2Sim Twin Prototype (v8)</td><td>0</td><td>Yes</td><td>97.0%</td><td>95.5%</td><td>86.5%</td><td>77.0%</td><td>851-ep Asset-Assisted Dev</td></tr><tr><td>Ours v9: True Zero-Shot OOD (Std-Only)</td><td>0</td><td>No</td><td>100.0%</td><td>72.6%</td><td>60.5%</td><td>47.8%</td><td>Tier 1: Std-Only → 827-ep Zero-Shot $^{\dagger}$ </td></tr><tr><td>Ours v304: Multi-OOD Dev (827-ep) + 56 Blind</td><td>0</td><td>No</td><td>100.0% (120/120)</td><td> $95.2\% (160/168)^{\dagger}$ </td><td>90.0% (180/200)</td><td>81.1% (275/339)</td><td>Tier 2: 827-ep Dev + 54/56 (96.43%) Blind $^{\ddagger}$ </td></tr><tr><td>Ours v304: Frozen Full Official (24,200-ep)</td><td>0</td><td>No</td><td>100.0% (2,000/2k)</td><td> $87.7\% (8,797/10,030)$ </td><td>87.6% (1,751/2k)</td><td>79.3% (8,068/10,170)</td><td>Tier 3: Official 24,200-ep (85.19% Total) $^{\ddagger}$ </td></tr></table>
+
+<sup>♭</sup>Published OOD Baselines: LIBERO-Plus [19] and LIBERO-PRO 1.0 (4-suite×5-axis mean) [20]; closed-weight � [42] reports internal 6 min 53 s horizon only.  
+Concurrent Dec-2026 Variants: On LIBERO-Plus. PatchWAM [80] reaches 91.8% when trained on augmented perturbation data: on PRO 1.0. K9D-y2 (arXiv:2612,08663) reports 93.8%.  
+tTiers 1. &r 2t y9 evolyes en Std LIRERO eply (0 QOD expesure)+ y304 evolues on 827 ep dey (120 + 168 + 200 + 339) end ceores 54/56 = 96 43% en untoucbed Rlind Plug
+
+<table><tr><td>System / Evaluation Cohort</td><td>Task-ID Table</td><td>Sim-Term Flag</td><td>Cloud Calls</td><td>Episode Timing Note</td><td>Solved / Total</td><td>Success Rate (95% CI $^§$ )</td></tr><tr><td>FLUX 3 Action (#13, Local RFM)</td><td>No (0)</td><td>No (0)</td><td>0</td><td>Local GPU</td><td>515/1,200</td><td>42.92%</td></tr><tr><td>FLUX-mimic-x (#8, Local 7B WAM, 0% sim)</td><td>No (0)</td><td>No (0)</td><td>0</td><td>Local GPU</td><td>1,638/3,000</td><td>54.6%</td></tr><tr><td>TG-WGI-RSI (#6, Local 5B VLA #1)</td><td>No (0)</td><td>No (0)</td><td>0</td><td>Local GPU</td><td>1,830/3,000</td><td>61.0%</td></tr><tr><td>Astronomy Agentic (#3, Cloud LM) [4]</td><td>No (0)</td><td>No (0)</td><td>&gt;0</td><td>Cloud API</td><td>449/600</td><td>74.8% (Orch. 66.5%)</td></tr><tr><td>AMP1 (#2, Cloud Agentic LM) [21]</td><td>No (0)</td><td>No (0)</td><td>&gt;0</td><td>Cloud API</td><td>2,579/3,000</td><td>86.0% (Score 93.5)</td></tr><tr><td>silos-0 (#1 Overall, Cloud Agentic LM) [21]</td><td>No (0)</td><td>No (0)</td><td>&gt;0</td><td>Cloud API</td><td>1,070/1,200</td><td>89.2% (Score 94.4)</td></tr><tr><td>Prior Clean-Room General V6 (Single-Seed)</td><td>No (0)</td><td>No (0)</td><td>0</td><td>-</td><td>57/120</td><td>47.50%</td></tr><tr><td>Prior Unified Frozen v2 (Single-Seed)</td><td>Yes</td><td>Yes</td><td>0</td><td>-</td><td>64/120</td><td>53.33%</td></tr><tr><td>Per-Task Grid-Search Ceiling v2 (Single-Seed)</td><td>Per-Task</td><td>Yes</td><td>0</td><td>-</td><td>106/120</td><td>88.33%</td></tr><tr><td>Ours v9 (Single-Seed Dev/Val, seed = 0)</td><td>No (0)</td><td>No (0)</td><td>0</td><td>14.51 s policy (55.27 s w/ sim)</td><td>120/120</td><td>100.00% ([96.90%, 100.00%])</td></tr><tr><td>Ours (RSI v16, Inference Cloud-Free, 10-Seed $^¶$ )</td><td>No (0)</td><td>No (0)</td><td>0</td><td>43.87 s med. w/ sim (76.41 s mean)</td><td>961 / 1,200</td><td>80.08% ± 2.24% ([77.73%, 82.24%])</td></tr></table>
+
+v16 10-Seed Complexity Breakdown (1,200 eps, per-seed range 76.67%–83.33%, 52/120 tasks at 100%): Simple 85.00% (544/640) · Moderate 79.23% (309/390) · Complex 63.53% (108/170). <sup>S</sup>95% CI (120 tasks for v9; 1,200 trials for v16). <sup>¶</sup>10-seed progression across 1,200 archived episodes: v14 67.83% (814/1,200) → v15 71.00% (852/1,200) → v16 80.08% (961/1,200); 3-seed v30 in Section B.3.
+
+Table 7. Zero-demonstration evaluation on RoboTwin 2.0 [23] (50 ALOHA-AgileX tasks ×100 seeds = 10,000 episodes). Top-5 oficial leaderboard entries (2,419–2,500 demos) plus � vs. our paired SAM3 ablation, 90 unseen seeds, and full 10k evaluation
+
+<table><tr><td>Method</td><td>Training / Demos</td><td>Cloud Calls</td><td>Clean (demo_clean)</td><td>Rand. (demo_rand.)</td><td>Average ↑</td><td>Rand. Retention</td><td>Evaluation Scope / Note</td></tr><tr><td> $\pi_{0.5}$  (Reference VLA) [9]</td><td>Co-Train (2,500)</td><td>0</td><td>70.66%</td><td>46.00%</td><td>58.33%</td><td>65.1%</td><td>Official Board (100 seeds/task)</td></tr><tr><td>#5 Awomo-0.6</td><td>Co-Train (2,500)</td><td>0</td><td>88.16%</td><td>84.78%</td><td>86.47%</td><td>96.2%</td><td>Official Board (100 seeds/task)</td></tr><tr><td>#4 Motubrain 2.0</td><td>Co-Train (2,500, Depth)</td><td>0</td><td>91.42%</td><td>83.16%</td><td>87.29%</td><td>91.0%</td><td>Official Board (100 seeds/task)</td></tr><tr><td>#3 CloudRobo-WM</td><td>Co-Train (2,500)</td><td>0</td><td>95.28%</td><td>82.68%</td><td>88.98%</td><td>86.8%</td><td>Top Board-Evaluated (100 seeds/task)</td></tr><tr><td>#2 HumanWAM-Goal*</td><td>Co-Train (2,500)</td><td>&gt;0*</td><td>92.66%</td><td>86.50%</td><td>89.58%</td><td>93.4%</td><td>Submitter-Reported* (Goal-Image Steered)</td></tr><tr><td>#1 Noe-0-Preview</td><td>Co-Train (2,419)</td><td>0</td><td>94.30%</td><td>87.44%</td><td>90.87%</td><td>92.7%</td><td>Submitter-Reported (100 seeds/task)</td></tr><tr><td>HWM-0 (Dec 2026) [16]</td><td>Unified WAM</td><td>0</td><td>-</td><td>-</td><td>91.35%</td><td>-</td><td>Tech Report 50-Task Avg</td></tr><tr><td>Ours w/o SAM3 (Depth-Cluster Only)</td><td>Sim-Evolved (0)</td><td>0</td><td>71.71%</td><td>50.49%</td><td>61.10%</td><td>70.4%</td><td>Paired 41 Tasks ×10 Seeds (820 eps)</td></tr><tr><td>Ours w/ SAM3 (Matched Ablation)</td><td>Sim-Evolved (0)</td><td>0</td><td>92.68% (+21.0 pp)</td><td>92.68% (+42.2 pp)</td><td>92.68%</td><td>100.0%</td><td>Paired 41 Tasks ×10 Seeds (820 eps)</td></tr><tr><td>Ours (Inference Cloud-Free, Held-Out)</td><td>Sim-Evolved (0)</td><td>0</td><td>95.96%</td><td>93.04%</td><td>94.50%</td><td>97.0%</td><td>50 Tasks ×90 Unseen Seeds (9k eps)</td></tr><tr><td>Ours (Inference Cloud-Free, Full Official)</td><td>Sim-Evolved (0)</td><td>0</td><td>96.08% (44/50 ≥ 90%)</td><td>93.52% (41/50 ≥ 90%)</td><td>94.80% (+3.93)</td><td>97.3%</td><td>50 Tasks ×100 Seeds (10k eps)</td></tr><tr><td colspan="8">*Leaderboard Notes: HumanWAM-Goal* uses external GPT Image 2.5 goal steering; PatchWAM [80] scores 79.14% C2R (96.12% full-augmented demos).</td></tr></table>
+
+Table 8. Cross-domain autonomous driving planning on NAVSIM v1/v2 [24, 39]. Live Dec-21-2026 Hugging Face leaderboard leaders (QuillDrive, AMC\_Zel) and published baselines vs. our blind-locked Track C (C-v17) and test-selected, unsubmitted Track D (V1-v71 on 12,146 navtest scenes; V2-v174 on 5,912 reactive navhard scenes), all deployment-time cloud-free
+
+<table><tr><td>Method</td><td>Modality</td><td>NC ↑</td><td>DAC ↑</td><td>TTC ↑</td><td>Comfort ↑</td><td>EP ↑</td><td>PDMS (v1) / EPDMS (v2) ↑</td><td>Cloud Calls ↓</td><td>Runtime Profile</td></tr><tr><td>UniAD [45]</td><td>Multi-Cam</td><td>97.8</td><td>91.9</td><td>92.9</td><td>100.0</td><td>78.8</td><td>83.4 (v1)</td><td>0</td><td>Local GPU</td></tr><tr><td>PARA-Drive [59]</td><td>Multi-Cam</td><td>97.9</td><td>92.4</td><td>93.0</td><td>99.8</td><td>79.3</td><td>84.0 (v1)</td><td>0</td><td>Local GPU</td></tr><tr><td>TransFuser [58]</td><td>Cam + LiDAR</td><td>97.7</td><td>92.8</td><td>92.8</td><td>100.0</td><td>79.2</td><td>84.0 (v1)</td><td>0</td><td>&lt; 100 ms</td></tr><tr><td>Hydra-MDP ( $V_{8192}$ -W-EP) [46]</td><td>Cam + LiDAR</td><td>98.3</td><td>96.0</td><td>94.6</td><td>100.0</td><td>78.7</td><td>86.5 (v1)</td><td>0</td><td>&lt; 100 ms</td></tr><tr><td>Human (Reference) [24]</td><td>Privileged Log</td><td>100.0</td><td>100.0</td><td>100.0</td><td>99.9</td><td>87.5</td><td>94.8 (v1)</td><td>0</td><td>Logged GT</td></tr><tr><td>GTRS-E (AGC°25 #1) [47]</td><td>Multi-Cam</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>49.4 (v2 navhard)</td><td>0</td><td>Local GPU</td></tr><tr><td>PDM-Closed (navhard) [39]</td><td>GT Perception</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>51.3 (v2 navhard)</td><td>0</td><td>Privileged GT</td></tr><tr><td>DriveZero [54]</td><td>Multi-VFM + RL</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>95.3 (v1 navtest)</td><td>0</td><td>Local GPU</td></tr><tr><td>DriveTTO (Paper #1) [48]</td><td>Multi-Sensor</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>95.54 (v1) / 57.10 (v2)</td><td>0</td><td>Local GPU</td></tr><tr><td>QuillDrive (HF v1 #1) $^{\dagger}$ </td><td>Leaderboard</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>97.86 (v1 navtest)</td><td>-</td><td>Public Board</td></tr><tr><td>AMC_Zel (HF v2 #1) $^{\dagger}$ </td><td>Leaderboard</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>71.75 (v2 navhard)</td><td>-</td><td>Public Board</td></tr><tr><td>Ours Track C (C-v17, Blind-Locked)</td><td>Multi-Cam</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>91.64 (v1) / 39.77 (v2)</td><td>0</td><td>Blind Test (Local)</td></tr><tr><td>Ours Track D (V1-v71, Test-Sel.)*</td><td>Multi-Cam</td><td>99.47</td><td>99.16</td><td>97.65</td><td>99.98</td><td>93.81</td><td>95.84 (v1, -2.02 vs. #1)</td><td>0</td><td>266 ms (Local)</td></tr><tr><td>Ours Track D (V2-v174, Test-Sel.)*</td><td>Multi-Cam</td><td>97.78 / 93.18</td><td>99.78 / 88.93</td><td>97.56 / 90.04</td><td>97.56 / 95.01</td><td>85.29 / 90.80</td><td>56.98 (S1 87.94 / S2 64.61)*</td><td>0</td><td>229 ms (S1 Local)*</td></tr></table>
+
+<sup>†</sup>Oficial Hugging Face Spaces (2026-12-21): AGC2024-P/e2e-driving-navtest (#1 QuillDrive 97.86) and AGC2025/e2e-driving-navhard (#1 AMC\_Zel 71.75). \*Track C vs. Track D Disclosure: Track C (C-y17) locks checkpoints before full blind testing; Track D selects checkpoints using test-set scores with no verified public submission (score-only comparison, not official ranks: v1 between #10/#11, v2 between #15/#16. −14.77 ys. AMC Zel: S2 two-frame ext, comfort 38.55% bottleneck), v2 229 ms = Stage-1 local planning
+
+## B.3 Controlled Component Ablations, Real-Error Hardening, and Cost Amortization
+
+Table 9 archives the complete numerical results of our single-mechanism ablations and physical reliability audits corresponding to Figure 16 (Section 4.5).
+
+Table 9. Controlled component ablations and physical reliability diagnostics. Ranked mechanism drops matching Figure 16 alongside heavy-clutter retention and physics-solver crash elimination.
+
+<table><tr><td>System Variant / Diagnostic Audit</td><td>Evaluation Suite &amp; Scale</td><td>Before → After / Metric</td><td>Delta / Physical Impact</td></tr><tr><td>Converged Local Policy ( $\pi^*$ , Inference Cloud-Free)</td><td>Dojo (6.3k) / RoboTwin (10k) / LIBERO (24.2k, Std 100%) / Lab v16 (1.2k)</td><td>87.1 / 94.8 / 85.2 / 80.1%</td><td> $\rho_{\text{step}} = 0.49$  median, 0 solver crashes (22 reset, 31 timeout)</td></tr><tr><td>w/o Open-Vocabulary SAM3 Segmentation</td><td>RoboTwin 2.0 Paired Ablation (41 tasks ×10 seeds = 820 eps)</td><td>92.7% → 50.5% (Rand.)</td><td>-42.2 pp randomized (-21.0 pp clean: 92.7% → 71.7%)</td></tr><tr><td>w/o Closed-Loop Latency &amp; Droop Settling</td><td>Matched Communication-Latency Suite</td><td>47.1% → 5.9%</td><td>-41.2 pp (premature open-loop release)</td></tr><tr><td>w/o Long-Tail 2.0 mm Contour &amp; Non-Prehensile Ops</td><td>NVIDIA RoboLab-120 (120 pure-language tasks, single-seed dev/val v9)</td><td>100.0% → 59.2%</td><td>-40.8 pp (49/120 geometric &amp; packing tasks fail)</td></tr><tr><td>w/o First-Principles Zero-Mesh OOD Priors &amp; Gates</td><td>LIBERO-Pro 2.0 Dynamic OOD (339 canonical eps)</td><td>81.1% → 47.8%</td><td>-33.3 pp (dynamic &amp; viewpoint OOD collapse)</td></tr><tr><td>w/o Plan-First Horizon Compression</td><td>17 Horizon-Sensitive RoboDojo Tasks (510 official eps)</td><td>88.0% → 75.9%</td><td>-12.2 pp (redundant retreats &amp; step timeouts)</td></tr><tr><td>w/o Dual-Arm Grip-Latching Buffer (\_keep())</td><td>Concurrent Dual-Arm Handoff &amp; Coordination</td><td>9.6% drop rate</td><td>-9.6 pp (cross-arm object slip under dual motion)</td></tr><tr><td>w/o 10× Scale Pareto Stress Hardening</td><td>54 × 30 Hardware-Perturbed Stress (1,620 eps)</td><td>84.7% → 75.9%</td><td>-8.8 pp (26 timeouts, 13 physics-solver crashes)</td></tr><tr><td>w/o Surface-Snapped 3D Antipodal &amp; Slot Frames</td><td>54 × 3 Hardware-Perturbed Suite (162 eps)</td><td>87.7% → 80.9%</td><td>-6.8 pp (4 contact-critical tasks drop to 0%)</td></tr><tr><td>w/o Multimodal Video Self-Audit &amp; Prior Purge</td><td>54 × 3 Hardware-Perturbed Suite (162 eps)</td><td>87.7% → 84.6%</td><td>-3.1 pp, 9.3× slower (3,306 s, 0.0% valid 3D)</td></tr><tr><td>Heavy-Clutter Retention (Clean Base vs. Random)</td><td>24 Paired RoboDojo Configs (1,800 eps: 900 clean + 900 clutter)</td><td>88.78% → 87.78%</td><td>-1.00 pp (98.9% retention vs. ~4.4 pp CAD Phase 1)</td></tr><tr><td>Contact-Guarded Penetration Guardrails</td><td>1,620 Stress (v8→v9→v10) → 6,300 Official (v11)</td><td>13 → 2 → 0 → 0/6,300</td><td>0 physics-solver crashes (22 unstable resets, 31 timeouts)</td></tr><tr><td>Skill-Guided Real2Sim Reference (Recall/Learn)</td><td>Prior Agentic World Construction [25] (cf. Sec. 2.2)</td><td>28.1M → 13.9M tokens</td><td>~ 50.5% reported token reduction [25]</td></tr></table>
+
+Beyond public benchmark metrics (episodic success rate, PDMS, and Combined EPDMS), our evaluation harness monitors three internal systematic diagnostic families across targeted validation cohorts (Table 10): 1. Perturbation, OOD, and Hardware Retention Ratios:
+
+$$
+R _ {\mathrm{noisy}} (\pi) = \frac {J _ {\mathrm{noisy}} (\pi)}{J _ {\mathrm{clean}} (\pi)}, \qquad R _ {\mathrm{OOD}} (\pi) = \frac {J _ {\mathrm{OOD}} (\pi)}{J _ {\mathrm{clean}} (\pi)}, \qquad R _ {\mathrm{real}} (\pi) = \frac {J _ {\mathrm{real}} (\pi)}{J _ {\mathrm{sim}} (\pi)}.\tag{10}
+$$
+
+On the dedicated three-seed RoboLab-120 Dev-20 real-error crucible (v30, 60 episodes per regime under depth noise, calibration drift, control delay, and payload droop from Table 3; Figure 20), ofline evolution lifts task completion from $8 0 . 0 \% \to 9 5 . 0 \%$ clean, $6 5 . 0 \% \to 9 0 . 0 \%$ nominal (+25.0 pp, $R _ { \mathrm { n o i s y } } = 9 4 . 7 \% )$ , and 61 $. 6 7 \% \to 7 3 . 3 3 \%$ harsh (+11.67 pp), compressing the clean-to-nominal drop threefold (15.0 → 5.0 pp).
+
+2. Physical Contact Quality and Horizon Utilization: Instrumented manipulation gates verify pre-release touchdown drop gap (12.0–15.1 mm), vessel/object upright transport tilt $( 7 . 3 ^ { \circ }  – 1 2 . 8 ^ { \circ } )$ , zero physics-solver crashes (0/6,300 episodes; 22 unstable simulator resets, 31 step-limit timeouts [0.49%]), and normalized winning step-budget utilization $\rho _ { \mathrm { s t e p } } = T _ { \mathrm { u s e d } } / T _ { \mathrm { m a x } } \ ( 0 . 4 9 \times$ suite median).
+
+3. Deployment-Time Cloud-Free Verification and Cost Amortization: Exported local policies satisfy $\mathrm { C a l l s } _ { \mathrm { F r o n t i e r } } ( \pi ^ { * } ) = 0$ . Given one-time ofline search cost $C _ { \mathrm { s e a r c h } } > 0$ , per-episode local compute $c _ { \mathrm { l o c a l } } > 0$ , and per-episode online cloud-agent cost �<sub>online</sub> $> c _ { \mathrm { l o c a l } }$ , the amortized per-episode cost after � deployed episodes and break-even volume $N ^ { * }$ satisfy:
+
+$$
+\bar {C} _ {\mathrm{evolve}} (N) = \frac {C _ {\mathrm{search}}}{N} + c _ {\mathrm{local}}, \qquad N ^ {*} = \frac {C _ {\mathrm{search}}}{c _ {\mathrm{online}} - c _ {\mathrm{local}}}.\tag{11}
+$$
+
+As plotted in Figure 21, active ofline search across our five suites consumes 90–209 GPU-hours (∼ \$108–\$209 cloud-equivalent one-time compute, ∼ \$150 suite median), reaching cost break-even against \$0.75–\$1.50/ep online cloud frontier agents at $N ^ { * }$ ≈ 100–200 deployed episodes and saving over 99% across $1 0 ^ { 5 }$ episodes.
+
+Table 10. Internal systematic search, retention, contact-quality, and runtime diagnostics. Auditing ofline funnel eficiency, multi-seed consistency, OOD/noise retention, contact quality, and local deployment overhead.
+
+<table><tr><td>Diagnostic Family / Metric</td><td>Benchmark / Cohort Scope</td><td>Measured Value</td><td>Physical / System Interpretation</td></tr><tr><td>Stage-1 Early-Prune Efficiency</td><td>LIBERO 3-Stage Verification Funnel (40 Candidate Runs)</td><td>62.5% pruned at Stage 1</td><td>Only 7.5% (3/40) require full 2,000-ep Stage-3 eval</td></tr><tr><td>Multi-Seed Consistency (Mean ± SD)</td><td>RoboDojo Official 3-Seed Suite (54 Configs, 6,300 eps)</td><td> $\textbf{87.07} \pm \textbf{1.20\%}$ </td><td>7 / 54 tasks at 100% across all 3 seeds; 30 / 54 ≥ 90%</td></tr><tr><td>RoboLab-120 10-Seed Evaluation (v16)</td><td>Pure-Language 10-Seed Suite (1,200 archived eps)</td><td> $\textbf{80.08} \pm \textbf{2.24\%}$  (961 / 1,200)</td><td>Range 76.67%-83.33%; Simple 85.0%, Mod. 79.2%, Comp. 63.5%</td></tr><tr><td>Pre-Flight Clean-Room Compliance</td><td>Exported Local Policy Codebase (204 Python Files)</td><td>100.0% (0 / 204 leaks)</td><td>Zero privileged poses, CAD meshes, or sim-flag polls</td></tr><tr><td>LIBERO-Plus OOD Retention ( $R_{\text{OOD}}$ , v304)</td><td>10,030 Official OOD vs. 2,000 Std LIBERO (54/56 = 96.4% Blind)</td><td>87.7% (87.71/100.00)</td><td>+18.1 pp vs. 2k-demo OpenVLA-OFT; v9 Zero-Shot 72.6%</td></tr><tr><td>LIBERO-PRO 1.0 Compositional ( $R_{\text{OOD}}$ , v304)</td><td>2,000 Official OOD vs. 2,000 Std LIBERO</td><td>87.6% (87.55/100.00)</td><td>+34.4 pp vs.  $\pi_{0.5}$  (53.2%); v9 True Zero-Shot 60.5%</td></tr><tr><td>LIBERO-Pro 2.0 Dynamic OOD ( $R_{\text{OOD}}$ , v304)</td><td>10,170 Dynamic OOD vs. 2,000 Std LIBERO</td><td>79.3% (79.33/100.00)</td><td>Live runtime object &amp; layout shifts (v9 Zero-Shot 47.8%)</td></tr><tr><td>RoboLab-120 Real-Error Crucible ( $R_{\text{noisy}}$ , v30)</td><td>Separate 3-Seed Error Cohort (90.0% Nom. vs. 95.0% Clean, 60 eps/reg.)</td><td>94.7% (90.0/95.0)</td><td>Harsh 73.33%; depth holes, drift, delay &amp; payload droop</td></tr><tr><td>RoboTwin 2.0 Domain Randomization ( $R_{\text{OOD}}$ )</td><td>5,000 demo_randomized vs. 5,000 demo_clean (50 Tasks ×100 Seeds)</td><td>97.3% (93.52/96.08)</td><td>+6.08 pp rand. vs. #1 Noe-0-Preview (+10.84 vs. CloudRobo-WM)</td></tr><tr><td>RoboDojo Heavy-Clutter Retention ( $R_{\text{noisy}}$ )</td><td>24 Paired Configs (1,800 eps: 900 clean + 900 random clutter)</td><td>98.9% (87.78/88.78)</td><td>-1.00 pp drop vs. -4.4 pp offline-CAD Phase 1</td></tr><tr><td>Pre-Release Touchdown Drop Gap</td><td>LIBERO Multi-Suite Converged v304 Telemetry</td><td>12.0–15.1 mm</td><td>2.5 mm/step contact-guarded zero-drop descent</td></tr><tr><td>Vessel &amp; Bottle Upright Tilt</td><td>LIBERO Multi-Suite Converged v304 Telemetry</td><td> $\textbf{7.3^{\circ}-12.8^{\circ}}$ </td><td>Backward 6-DoF upright transport lock active</td></tr><tr><td>Winning Step-Budget Ratio ( $\rho_{\text{step}}$ )</td><td>RoboDojo Official 3-Seed Suite (6,300 eps)</td><td> $\textbf{0.49\times median (p_{90} = 0.68\times)}$ </td><td>0 / 6,300 solver crashes (22 unstable resets, 31 timeouts [0.49%])</td></tr><tr><td>Single-GPU Local Policy Compute &amp; VRAM</td><td>Co-Resident Qwen3-VL-4B (8.5 GB) + SAM3 (3.4 GB)</td><td>11.9 GB BF16 (5.01–6.60 s/ep)</td><td>Median pure policy compute on LIBERO / RoboDojo; 9.3× cache speedup</td></tr><tr><td>Autonomous Driving Planning Latency</td><td>NAVSIM v1 (12,146) &amp; v2 Stage-1 (5,912) on 1 × RTX 6000D</td><td>266 ms v1 / 229 ms v2 S1</td><td>Full 4.0 s trajectory plan (2 Hz) with zero runtime cloud calls</td></tr><tr><td>Online Cloud API Cost &amp; Breakeven  $N^{*}$ </td><td>All Five Benchmarks &amp; Physical Robot Trials</td><td>Cloud-free (0 calls/ep)</td><td>~ $150 sim cost breaks even at  $N^{*} \approx 100–200$  eps (&gt; 99% saved)</td></tr></table>
+
+![](images/746af1af7906c4cae6cc5b9c22a637d8be011bffc9863b0960712700d4a55e14.jpg)
+
+b  
+![](images/e0fd11cb8055e2053fe7d12c136ea8783c9754c7a3cd095a814a4a29ffdf70e2.jpg)
+
+Figure 20. Simulated real-error hardening on the RoboLab-120 Dev-20 diagnostic cohort. ${ \mathbf { a } } ,$ Clean, nominal, and harsh trajectories (0 privileged leaks). $\mathbf { b } ,$ Three-seed v30 hardening (60 eps/regime) cuts the clean-to nominal drop 3× (15.0 → 5.0 pp).  
+![](images/48b4486175dcd2c75737615cbb18e78f3b9b91b5c54b3334de27e5b8a4387f05.jpg)
+
+![](images/0edcbcfcb5fafc629ee1307f9dca6e50ed695949656c5325392fb87e911d1dc7.jpg)  
+Figure 21. One-time ofline search compute budget across all five suites and deployment cost amortization. ${ \mathbf { a } } ,$ Active ofline search GPU-hours and cloud-equivalent one-time compute cost (∼ \$108–\$209, median ∼ \$150) vs. \$0.00/ep runtime cloud API cost. $\mathbf { b } ,$ Cumulative deployment cost vs. online cloud frontier agents (\$0.75–\$1.50/ep), breaking even at $N ^ { * }$ ≈ 100–200 episodes (Eq. 11).
+
+## B.4 Baseline Runtime Latency Provenance and Cross-Hardware Comparability
+
+To ensure every accuracy–latency comparison in Figure 17 (Section 4.5) is transparent and verifiable, Table 11 lists the exact paper citation, section/table/figure location, measured GPU SKU or API testbed, statistical estimator (median vs. mean and cohort size �), decision-granularity conversion formula, and oficial benchmark score for every external baseline and our converged policies. Because published VLA and RUA baselines report inference timings on distinct native accelerators (1 × NVIDIA A100 80 GB, 1 × RTX 4090 48 GB, 1 × RTX 5090 32 GB, or Cloud APIs) rather than a single shared server, cross paradigm comparisons should account for single-GPU BF16 memory-bandwidth diferences $( \sim 1 . 0 { - 2 . 0 } \mathrm { T B } / \mathrm { s }$ across these workstation and datacenter GPUs) and interpret sub-2× variations conservatively, focusing instead on order-of-magnitude architectural separations driven by neural call-count scaling $( \leq 1$ initial 4B parse vs. 11–57 live 27B autoregressive turns).
+
+Table 11. Exact literature provenance, per-episode total inference conversion $( T _ { \mathrm { i n f e r / e p } } )$ , and step-equivalent latency $( \bar { \Delta } t _ { \mathbf { s t e p } } )$ for Figure 17. Converting VLA chunks $( ( N _ { \mathrm { s t e p s } } / K ) \Delta t _ { \mathrm { c h u n k } } )$ , RUA turns $( N _ { \mathrm { t u r n s } } \Delta t _ { \mathrm { t u r n } } )$ , and our compiled local policies $( T _ { \mathrm { V L M } ( t = 0 ) } + T _ { \mathrm { S A M 3 } } )$ onto a unified per-task and per-step denominator $( N _ { \mathrm { m e d } } = 2 2 7$ steps on Standard LIBERO).
+
+<table><tr><td>System &amp; Paradigm</td><td>Exact Paper Source (Sec. / Table / Fig.)</td><td>Measured GPU</td><td>Single-Call Latency → Unified  $T_{\text{infer/ep}}$  &amp; Equiv.  $\bar{\Delta t_{step}}$ </td><td>Benchmark &amp; Official Score</td></tr><tr><td>OpenVLA [41](Autoregressive VLA)</td><td>Kim et al. [7], Sec. V-C, Tables I-II; Fei et al. [19]</td><td>NVIDIA A100</td><td>239.6 ms/step ( $K=1$ ) ×227 steps ⇒ 54.4 s/ep (239.6 ms/step)</td><td>LIBERO Std 76.5%; LIBERO-Plus 15.6% (2,000 demos)</td></tr><tr><td>OpenVLA-OFT [7](Chunked VLA)</td><td>Kim et al. [7], Sec. V-D, Tables I-II; Fei et al. [19]</td><td>NVIDIA A100</td><td>112.0 ms/chunk ( $K=8$ ) ×(227/8) ⇒ 3.18 s/ep (14.0 ms/step)</td><td>LIBERO Std 97.1%; LIBERO-Plus 69.6% (2,000 demos)</td></tr><tr><td> $π_0$  [8] (Flow-Matching VLA)</td><td>Kim et al. [7], Sec. V-B Table I &amp; Sec. VI Table III (JAX); [19]</td><td>NVIDIA A100</td><td>86.0 ms/chunk ( $K=25$ ) ×(227/25) ⇒ 0.78 s/ep (3.44 ms/step)</td><td>LIBERO Std 94.2%; LIBERO-Plus 55.9% (2,000 demos)</td></tr><tr><td>Diffusion Policy [40](Chunked Diffusion)</td><td>Kim et al. [7], Sec. V-B Table I &amp; Sec. VI Table III</td><td>NVIDIA A100</td><td>90.0 ms/chunk ( $K=24$ ) ×(227/24) ⇒ 0.85 s/ep (3.75 ms/step)</td><td>LIBERO Std 72.4% (2,000 demos)</td></tr><tr><td>GPT-6 Astra (Cloud EEF-as-Action)</td><td>Si et al. [50], Sec. 1 Fig. 1(b,c) &amp; Sec. 4.2 p. 11</td><td>Cloud API</td><td>22.3 s/turn× ~ 15 turns ⇒ ~ 335 s/ep (~ 1,476 ms/step)</td><td>LIBERO Std 77.5%; LIBERO-PRO 73.1%; RoboDojo 22.5%</td></tr><tr><td>PEAR (Long-CoT RUA)</td><td>Si et al. [50], Fig. 1(a,b), Fig. 5(a,b), Sec. 4.1 p. 10</td><td>RTX 5090</td><td>12.9 s/turn; 48k/2,850 = 16.8 turns ⇒ 217 s/ep LIBERO (957 ms/step); 643 s/ep Lab (142k tok); 724 s/ep Dojo (160k tok)</td><td>LIBERO Std 74.4%; RoboLab-120 33.3%; RoboDojo 2.6%</td></tr><tr><td>Fast-RUA [49](Post-Trained 27B RUA)</td><td>Guo et al. [49], Sec. 4.2 Fig. 5(a,b,d) &amp; Sec. 5 Fig. 4(b)</td><td>Local GPU</td><td>~ 1.0 s/turn× ~ 11 turns ⇒ ~ 11.0 s/ep LIBERO (~ 48.5 ms/step); ~ 40 s/ep Lab</td><td>LIBERO Std 88.76%; RoboLab-120 Zero-Shot 50.8%</td></tr><tr><td>PyRUA-Coder 1.0 [50](27B Code-as-Action RUA)</td><td>Si et al. [50], Fig. 1(a-d), Fig. 5(a,b), Sec. 4.1 p. 10 (154 tok/turn), Sec. 4.3</td><td>1× RTX 4090 (48 GB)</td><td>0.91 s/turn; 1.7k/154 = 11.0 turns ⇒ 10.0 s/ep LIBERO (44.3 ms/step); 42.5 s/ep Lab (7.2k tok); 52.0 s/ep Dojo (8.8k tok)</td><td>LIBERO 88.5%; LIBERO-PRO 80.6%; RoboLab-120 61.2%; RoboDojo 34.1%</td></tr><tr><td>FlashRUA [51] (Queue + 7B Spotter RUA)</td><td>Yao et al. [51], Sec. 3.2, Sec. 5.2 p. 15, App. D p. 23</td><td>1× Local GPU (7B)</td><td>700 ms/check local Spotter pause over 50 ms queue (1.6 checks/ep; cloud 7.42 s)</td><td>Tower of Hanoi &amp; LIBERO-PRO Spotter preemption ablations</td></tr><tr><td>StreamRUA [52](Full-Duplex Streaming RUA)</td><td>Yao et al. [52], Sec. 4.2 Tables 2, 3A, 4 &amp; Sec. 4.4 Table 6A</td><td>SSE API + Local OSC</td><td>4.36–5.48 turns/ep ⇒ ~ 4.8–5.5 s/ep planner (25.7–27.1 s total wall; 290.9 ms TTFM, 410 ms ovr.)</td><td>LIBERO Std 67.5% (Table 3A); PRO-80 63.8% (Table 2); pure-RGB Dojo 20.0% (7.2 min wall)</td></tr><tr><td>Ours ( $π^* \in Π_{local}$ , Offline-Compiled RSI)</td><td>First-hand suite telemetry across 27,536 trials/scenes (Sec. 4.5, App. C.1)</td><td>1× RTX 6000D (84 GB) / 1× PRO 6000 (96 GB)</td><td>&lt; 1.0 ms CPU inner tick; 5.01 s/ep med. LIBERO (n=2k, 20.3 ms/step, 6000D); 6.60 s/ep med. Dojo (n=6,278, 23.0 ms/step, PRO 6000); 14.51 s/ep mean Lab policy (n=120, 6000D); 229–266 ms / 4 s NAVSIM (n=18,058, 6000D)</td><td>LIBERO Std 100.0% (Plus 87.7%, PRO 87.6%); RoboDojo 87.1%; RoboLab-120 80.08%; NAVSIM 95.84 / 56.98 (0 demos, 0 cloud calls)</td></tr></table>
+
+## C Evolved On-Device Policy Anatomy, Case Study, and Evolution Dynamics
+
+## C.1 On-Device Runtime Compute Profile and Emerged Manipulation Primitives
+
+When ofline CAD meshes and privileged object poses are sealed behind the runtime sensor firewall, Skill RSI distills a compact library $K _ { t }$ of white-box geometric, grasping, and closed-loop verification subroutines that compose lightweight local perception models with kinematic and motion planners. Figure 22 summarizes the pure on-device policy compute profile (excluding simulator physics stepping so hardware-independent policy overhead is measured directly), single-GPU BF16 VRAM footprint, frame-cached segmentation speedup, and horizon step-budget eficiency across our primary suites, while Table 12 categorizes the four functiona layers of emerged capabilities in $K _ { t }$
+
+![](images/21d06d74605dbdf81a5b3bc437f0a0899bd85c57fc37d20064c9da7e6f0a8755.jpg)
+
+![](images/2b63ed43edef4cf9223d1092496d2dddf6511eda8963418e3b3abc81aecc9480.jpg)
+
+![](images/b0e075e7a61b2a5499a177354cbd995dbe070fe4558e442e88af1ee1feb7c250.jpg)
+
+![](images/75832ef0c589f4b2eb2b754e8a471b8fd681afbb30374fb847a99f90f76d1c9c.jpg)
+
+![](images/e7070e692fb32970a1b8696e72fcb8223cbabb4cc3e95768a86639c19b9e6f96.jpg)  
+Figure 22. Pure on-device policy compute profile, co-resident single-GPU VRAM, frame-cached perception speedup, and horizon scheduling. ${ \mathbf { a } } ,$ Median per-episode on-device policy compute (simulator physics stepping excluded; 0 runtime cloud calls) across RoboDojo $( 6 . 6 0 \mathrm { s / e p } , 2 3 . 0 \mathrm { m s / s t e p }$ median over $n = 6 { , } 2 7 8$ completed episodes on $1 \times \mathrm { R T X }$ PRO 6000), Standard LIBERO (5.01 s/ep, 20.3 ms/step median over $n = 2 , 0 0 0$ episodes with 0 runtime VLM calls on $1 \times \mathrm { R T X 6 0 0 0 D } )$ ), and NAVSIM v1/v2 (0.25 s per 4.0 s plan [229–266 ms] over $n = 1 8 { , } 0 5 8$ scenes on $1 \times \mathrm { R T X 6 0 0 0 D } )$ , alongside the 11.9 GB single-GPU BF16 VRAM footprint. b, Suite-wide frame-cached SAM3 speedup across all 54 RoboDojo tasks $( 3 , 3 0 6 \mathrm { s } \to 3 5 4 \mathrm { s }$ , 9.3× faster, −73% calls, matching 354 $\mathrm { s / 5 4 } = 6 . 5 6 \mathrm { s / e p }$ in Panel a). $\mathbf { c } ,$ RoboDojo Plan-First scheduling gain across 17 long-horizon tasks $( 7 5 . 9 \% \to 8 8 . 0 \% )$ and 6,300-episode step-budget ratio (0.49× median, $p _ { 9 0 } = 0 . 6 8 \times )$
+
+Role Separation Between Event-Driven Local VLM Parsing and High-Frequency Geometric Control. A recurring pitfall of runtime vision-language control is querying an autoregressive model to guess metric 3D coordinates from monocular RGB, solve arithmetic or combinatorial planning in tokens, or block high-frequency servo loops. Across our manipulation suites, Policy and Skill RSI converged on a strict division of labor for the co-resident local 4B VLM (8.5 GB BF16 VRAM, deterministic greedy decoding): (i) the local VLM is invoked strictly in an event-driven, stateless manner at episode start $( t = 0 )$ or discrete stage boundaries to decompose raw instructions into open-vocabulary object targets, contact-part cues, or symbol labels; (ii) the local VLM never emits metric 3D coordinates $[ x , y , z ]$ or joint commands and neve executes inside the $< 1$ ms inner kinematic control loop; and (iii) all metric 3D pose recovery, sub-centimeter mask back-projection, symbolic arithmetic or game search, and closed-loop contact verification execute deterministically in downstream perception and control operators $( K _ { t } )$ .
+
+a Evolved on-device policy pipeline for RoboDojo fragile egg-and-basket manipulation (fill\_egg\_holder)  
+Table 12. Structured taxonomy of emerged on-device manipulation primitives in $\Pi _ { \mathbf { l o c a l } }$ and the thin hardware safety boundary. Summarizing reusable mechanisms distilled into $K _ { t }$ without ofline CAD models or runtime cloud calls.
+
+<table><tr><td>Runtime Layer</td><td>Core Emerged Mechanism in  $K_t$ </td><td>Physical Failure Mode Resolved</td><td>Measured Empirical Impact</td></tr><tr><td>1. CAD-Free 3D Point-Cloud Debiasing</td><td>Depth-gradient silhouette erosion, outlier filtering, 2D XY voxel deduplication, live support-plane fitting, and normal-slice cylinder symmetry completion</td><td>Depth-edge flying pixels pulling centroids toward the camera; foreshortened top-cap bias; occluded back surfaces and specular depth holes</td><td>Lifts valid 3D point-cloud recovery from 0.00% → 99.36% (Table 9)</td></tr><tr><td>2. Surface-Contour &amp; Non-Prehensile Synthesis</td><td>2.0 mm antipodal rim/waist contact snapping, PCA mask splitting for touching twins, non-prehensile tilt-cradle loading for wide objects, and backward place-to-grasp 6-DoF inversion</td><td>Wide objects exceeding gripper span; recessed shelf roof collisions under top-down grasps; linear pulls jamming hinged doors</td><td>+40.8 pp on RoboLab-120; +6.8 pp on contact-critical RoboDojo tasks</td></tr><tr><td>3. Closed-Loop Expectation &amp; Self-Healing Gates</td><td>Single t=0 local VLM semantic parse (zero VLM 3D coordinate guessing), close-range wrist re-centering, test-lift mask-follow check, and contact-guarded zero-drop touchdown</td><td>Viewpoint/initial-state OOD drift; empty-jaw transit after slip; premature open-loop release under control lag; mid-air object drops</td><td>+41.2 pp under control delay; +33.3 pp on dynamic LIBERO-Pro 2.0</td></tr><tr><td>4. Scheduling &amp; Hardware Safety Envelope</td><td>Single-pass Plan-First multi-object ordering, dual-arm grip-latching hysteresis, coordinate-frame calibration, joint/workspace limits, and smoothed velocity damping</td><td>Redundant retreats causing horizon timeouts; inactive-arm drops during dual-arm motion; high-force contact penetration crashes</td><td>+12.2 pp on long-horizon tasks; 0/6,300 physics-solver crashes</td></tr></table>
+
+C.2 Concrete Policy Case Study: Fragile Egg-and-Basket Manipulation
+
+To illustrate concretely what an RSI-evolved standalone local policy $\pi ^ { * } \in \Pi _ { \mathrm { l o c a l } }$ looks like at deployment, Figure 23 inspects the execution pipeline and measured latency breakdown of the converged policy for RoboDojo’s fragile egg-packing task $( \hbar l l \_ e g g \_ h o l d e r )$ , which extracts four fragile eggs from a cluttered woven basket into the four cavities of an egg carton and closes its hinged lid. Whereas end-to-end VLA baselines score 0% due to basket-wall collisions, touching-egg segmentation errors, and crushing forces, our ofline RSI loop converges with zero demonstration data to $7 3 . 3 3 \pm 5 . 7 3 \%$ across all 150 oficial three-seed trials $( 1 1 0 / 1 3 8 = 7 9 . 7 \%$ across completed rollouts) with zero cracked eggs and zero physics-solver crashes.
+
+![](images/adbd4a249cca1f10d51b07694401e1e24431d98aaa9affb1c5440903baf00db9.jpg)  
+Figure 23. Anatomy and runtime latency of the RSI-evolved egg-and-basket policy (fill\_egg\_holder). a, Four-stage local execution pipeline $\left( \Pi _ { \mathrm { l o c a l } } \right)$ . b, Measured episode timeline (13.5 ms/step on representative trial s1\_l28; 17.6 ms/step median across � = 138 completed trials).
+
+Rather than querying a generative language model on every control cycle like runtime RUAs [49, 50, 52], the evolved program compiles task intelligence into four deterministic local stages coupled with lightweight perception tools: (1) at � = 0, it calibrates the live table plane from overhead 3D depth (zero hardcoded heights) and executes a single local 4B VLM parse (930.5 ms) to identify open-vocabulary target nouns for the receptacle and source container; (2) it queries cached overhead SAM3 (275.9 ms + 225.5 ms) to fit a 3D basket-rim circle (� ∈ [65, 155] mm), localize the four 3D carton cavities, sort target slots back-row and far-side first so placed eggs never block subsequent approaches, and route execution to the nearer arm; (3) across the four-egg extraction loop, wrist RGB-D segmentation (282–394 ms) splits touching egg masks, rolls rim-adjacent eggs inward away from the basket wall before computing a 36–42 mm 3D antipodal grasp, and seats each egg under evolved fragile-object force and speed caps (bounded contact force, slot descent $\mathrm { 5 0 m m / s ) }$ while inner URDF IK steps run in < 1 ms; and (4) a 3D point-cloud blob check automatically re-presses or regrasps any askew egg before sweeping the carton lid shut and verifying 95th-percentile point-cloud closure height $( z _ { 9 5 } \leq z _ { \mathrm { r i m } } + 6 0 \mathrm { m m } )$ . On representative 4-egg completion trial s1\_l28 (438 control steps, 24.04 s active runtime), total neural inference sums to 5.92 s (0.93 s VLM [3.9%] +4.85 s across 16 cached SAM3 calls [20.2%] +0.13 s 3D RGB-D [0.5%], with 75.4% pure closed-loop motion), corresponding to 13.5 ms/step (17.6 ms/step median across $n = 1 3 8$ trials—52–57× lower per-decision latency than 910–1,000 ms/turn local RUAs, with zero runtime cloud calls).
+
+## C.3 Evolutionary Search Dynamics: Early Pruning, Contraction Dips, and Emergence
+
+Unlike smooth gradient descent on static demonstration losses, program-space evolution under Algorithm 1 (Section 2.3.2) advances through discrete structural hypotheses governed by the hard-gated objective $\mathcal { G } ( \pi ) \ \left( \mathrm { E q . \ 7 } \right)$ , monotonic counterexample contraction $\mathcal { P } ^ { \mathrm { v a l i d } } ( E _ { t + 1 } ) \subseteq \mathcal { P } ^ { \mathrm { v a l i d } } ( E _ { t } )$ , skill-library distillation $K _ { t }  K _ { t + 1 } ,$ and bi-level harness updates $H _ { t } \to H _ { t + 1 }$ . Below we link these formal mechanisms to the evolutionary trajectories in Figure 10a–d and examine two signature behaviors documented in first-hand experiment logs (Figure 24): (1) automated early pruning of flawed exploratory branches, and (2) temporary contraction dips that precede genuine capability emergence.
+
+1. Automated Early-Branch Pruning $( \mathcal G ( \pi ^ { \prime } ) \le \mathcal G ( \pi _ { p } )$ and Meta-RSI Escalation). Across our manipulation and driving runs, the three-stage verification funnel rejects 92.5% of candidate mutations prior to full multi-seed evaluation (Figure 11a), eliminating three recurring classes of dead-end branches automatically:
+
+• Runtime-latency dead ends (pruned by Latency (�) ≤ Δ� , Eq. 6): During pure-language evolution on NVIDIA RoboLab-120 (209 active search RTX 6000D GPU-h), an exploratory branch queried the local 4B VLM inside the closed-loop visual-servoing cycle rather than once at $t = 0$ . Cumulative neural blocking exhausted the step budget on multi-stage tasks; the branch was automatically rejected in its isolated snapshot, selecting instead for � = 0 JSON compilation and frame-cached SAM3 (cutting 60-episode dev wall-clock from 2,033 s to 1,801 s while lifting 3-seed pass rate from 55.0% to 58.3%, which then seeded 10-seed full-benchmark progression from v14 at 67.83% and v15 at 71.00% to v16 at 80.08 ± 2.24%).
+
+• Clean-overfitting and noise-fragile branches (pruned at Stage 2 by piecewise robust fitness $F ( \pi ) )$ : Greedy mutations frequently inflate clean scores $\left( J _ { \mathrm { c l e a n } } \right)$ by tightening static geometric assumptions that shatter under sensor noise or calibration drift. On RoboLab-120, branch v7c tightened clean-pose centering to lift clean completion from 55.0% to 65.0%, yet collapsed under harsh extrinsics drift $( 7 0 . 0 \%  4 5 . 0 \% )$ ; branch v11f lowered contact-stop force thresholds and triggered lateral kick-out (30.0% harsh); on LIBERO (184 active search RTX 6000D GPU-h), branch v27 widened flat-surface auto-seat tolerance to 68 mm, causing premature mid-air drops (78.0% < 91.2% parent v26); and on RoboTwin 2.0 (90 active search RTX 6000D GPU-h), branch R3A introduced an unguarded dual-arm handover that regressed randomized accuracy $( 8 0 . 8 \%  7 4 . 2 \% )$ . Because $F ( \pi )$ shifts 80% of selection weight onto nominal and harsh regimes once clean competence matures (Table 3), every clean-overfit fork scored $\mathcal { G } ( \pi ^ { \prime } ) < \mathcal { G } ( \pi _ { p } )$ and was pruned before Stage 3.
+
+• Shared infrastructure blind spots (sibling stagnation escalating to Meta-RSI $H _ { t } \to H _ { t + 1 } )$ : When multiple sibling branches fail Stage 1 smoke checks on the identical physical symptom, telemetry exposes a shared harness defect rather than a policy flaw. In RoboDojo Round 1 (198 active search RTX PRO 6000 GPU-h), parallel RGB-D branches projected 3D grasp points above the workspace due to an OpenGL camera-axis convention mismatch $( + Y \ \mathrm { u p } , - Z$ forward), while early 8-GPU RoboLab-120 runs sufered 20.0% (12/60) concurrent output-file contention failures. Rate-limited Meta-RSI patched the shared camera back-projection convention and isolated per-worker output directories (restoring 80.0% → 100.0% worker survival; Figure 24c) under unchanged verifier $V _ { 0 }$
+
+2. Why Contraction Dips Precede Capability Emergence. Whenever a stricter causality gate $( \mathbb { I } [ \mathrm { V i d e o A u d i t } ( \pi ) = 1 ] )$ or an expanded counterexample distribution $\left( E _ { t } \subset E _ { t + 1 } \right)$ invalidates a brittle shortcut, contracting admissible program space $\mathcal { P } ^ { \mathrm { v a l i d } } ( E _ { t + 1 } ) \subset \mathcal { P } ^ { \mathrm { v a l i d } } ( E _ { t } )$ produces an immediate contraction dip before forcing the synthesis of generalizable physical primitives in $K _ { t + 1 } \colon$
+
+![](images/05402a775504b87d9c4b2d9d8dd13fa52fdc0d5f436f3fbddc67675bae084201.jpg)
+
+b  
+![](images/3cdcb9e4b0ea2b0527b840b5094fa26d7cbbc7ff50f4d293faa867c0cdb1a960.jpg)
+
+![](images/60f1073b0fbbdff3cdcbd9ff0289e02d40fb0b2b28c382ca7af3e35ab54b2837.jpg)  
+Figure 24. First-hand pruning, self-falsification dip, and capability-emergence diagnostics. ${ \mathbf { a } } ,$ Behavioral audit purging 52/54 unused perception wrappers in RoboDojo (v6 → v7 contraction dip → v8 true-3D climb). $\mathbf { b } ,$ +5.0 mm causal sensor-shift replay probe confirming 1:1 geometric coupling (+5.00 mm hover shift; 0.0 mm unde zeroed masks). c, Before/after pass rates across log-attributed infrastructure, control-lag, and sloped-cradle repairs.
+
+1. Behavioral Self-Falsification Dip → True-3D Antipodal Grasp Emergence (RoboDojo v6 → v7 → v8; Figure 24a,b): Checkpoint v6 reached 84.6%, yet behavioral video and telemetry auditing revealed that 52/54 tasks invoked VLM wrappers without consuming their outputs and recovered 0.00% (0/1,907) valid 3D segmentation coordinates, relying on static pose and color-heuristic fallbacks. Stripping 100% of static pose priors in v7 caused an honest −3.7 pp dip to 80.9% while restoring 99.36% valid 3D point-cloud recovery and 1.00× causal sensor-to-action coupling (+5.00 mm hover shift under $\mathrm { a + 5 . 0 }$ mm object shift; Figure 24b). Forced to rely purely on live 3D geometry, v8 synthesized 3D surface-contour antipodal contact snapping across all 54 tasks—rebounding +6.8 pp to 87.7% $( 1 7 / 1 7 = 1 0 0 . 0 \%$ blind holdout) while accelerating perception 9.3× (3,306 s → 354 s).
+
+2. 10× Counterexample Expansion Dip → Contact-Guarded & Plan-First Emergence (RoboDojo v8 → v8-10× → v11; Figure 10a): Expanding $E _ { t } \to E _ { t + 1 }$ tenfold from 3 to 30 perturbed layouts per task (1,620 episodes) dropped v8 from 87.7% to 75.9% (−11.8 pp), exposing 26 step-limit timeouts and 13 high-force physics-solver failures. Diagnostic mutations distilled compliant contactguarded descent and dual-arm grip-latching in v9–v10 (84.7%, 0 solver crashes), followed in v11 by single-pass Plan-First scheduling (+12.2 pp on 17 long-horizon tasks, 87.1% across all 6,300 oficial episodes).
+
+3. Sensor-Firewall Reset Dip → Closed-Loop Latency Settling & Sloped-Cradle Emergence (Figure 24c): Sealing ofline CAD meshes and injecting 60 ms communication delay reset an 80.3% prototype to 5.9% at seed v0 (20.0% on RoboLab-120 v0) due to premature open-loop jaw checks during the two-tick lag; counterfactual delay traces immediately drove motion-onset + two-tick stillness grip verification in v1 (+41.2 pp on RoboDojo, +40.0 pp on RoboLab-120). Near the asymptote on LIBERO, diagnosing cylindrical roll-of on the sloped wine-rack cradle (v35, 88.5%) synthesized a +52<sup>∘</sup> pitch-aligned two-rail placement skill, driving Standard LIBERO to 100.0% (2,000/2,000) and scaling to 85.19% across all 24,200 four-suite oficial episodes (v304).
+
+## C.4 Pre-Registered Protocol for Cross-World Transfer and Experiential Scaling
+
+While Section 4 establishes rapid vertical scale-up within individual verifiable worlds and method generality across manipulation and autonomous driving, Section 6.2 highlights an open scientific question: whether horizontal cross-world accumulation exhibits positive compounding when self-evolved upgrades to the search harness $H ^ { * }$ transfer to unseen worlds beyond domain skills $K ^ { * }$ alone. We formalize a two-phase pre-registered protocol to test this hypothesis without target-to-source evaluator leakage:
+
+1. Phase I (Sequential Source Accumulation): Starting from $( H _ { 0 } , K _ { 0 } )$ , the system traverses � source worlds $( \dot { W } ^ { ( 1 ) } , \dots , W ^ { ( M ) } )$ under locked kernel $V _ { 0 }$ , promoting verified updates $( H _ { 0 } , K _ { 0 } )  ( H ^ { * } , K ^ { * } )$ via Eq. (4) while logging cumulative verified episodes $\begin{array} { r } { n = \sum _ { \ell < t } | E _ { \ell } | } \end{array}$
+
+2. Phase II (Hard Freeze Gate and $2 \times 2$ Factorial Isolation): Before entering a disjoint held-out target world $W _ { \mathrm { t g t } }$ , a hard Freeze Gate locks $( H ^ { * } , K ^ { * } )$ and $V _ { 0 }$ (disabling Meta-RSI updates and source memory writes). Each target task $q \in W _ { \mathrm { t g t } }$ is evaluated under identical simulation budget � across four frozen initializations:
+
+$$
+\begin{array}{l} A = (H _ {0}, K _ {0}) \text {(Fresh)}, \\ C = (H ^ {*}, K _ {0}) \text {(Method - Only)}, \end{array} \qquad \begin{array}{l} B _ {\text {init}} = (H _ {0}, K ^ {*}) \text {(Skill - Only)}, \\ D = (H ^ {*}, K ^ {*}) \text {(Full System)}. \end{array}
+$$
+
+Denoting by $U ( \cdot )$ the verified target performance after budget �, linear contrasts isolate pure method-transfer gain $\Delta _ { H } ( K _ { 0 } )$ , pure skill-library gain $\Delta _ { K } ( H _ { 0 } )$ , and interaction synergy $\Delta _ { H K } \colon$
+
+$$
+\Delta_ {H} (K _ {0}) = U (C) - U (A), \qquad \Delta_ {K} (H _ {0}) = U (B _ {\mathrm{init}}) - U (A), \qquad \Delta_ {H K} = U (D) - U (C) - U (B _ {\mathrm{init}}) + U (A).\tag{12}
+$$
+
+For target competence threshold $\tau \in ( 0 , 1 ]$ ] and incumbent policy $\pi _ { b }$ at budget $b \leq B ,$ , the budget-to-threshold $B _ { \tau }$ and fractional compute savings $G _ { \tau }$ achieved by $H ^ { * }$ are:
+
+$$
+B _ {\tau} (H, K; q) = \min \bigl \{b \leq B: J _ {\mathrm{dev}} (\pi_ {b}, q) \geq \tau \bigr \}, \qquad G _ {\tau} (K; q) = 1 - \frac {B _ {\tau} (H ^ {*} , K ; q)}{B _ {\tau} (H _ {0} , K ; q)}.\tag{13}
+$$
+
+Observing $\Delta _ { H } ( K _ { 0 } ) > 0$ and $G _ { \tau } ( K _ { 0 } ; q ) > 0$ when $K _ { 0 } = \varnothing$ provides a skill-confound-free test of domain general Meta-RSI transfer. Across � source domains with mixture weights $\{ w _ { d } \} _ { d = 1 } ^ { D } .$ , Shannon efective domain diversity $D _ { \mathrm { e f f } }$ and expected target residual loss $L _ { d } ( n | b , D ) = 1 - \mathbb { E } _ { q } [ J ( \pi _ { b } ; q ) ]$ follow the saturating power-law hypothesis and two-layer fleet cost amortization across $N$ tasks $( n _ { q }$ deployed episodes each):
+
+$$
+D _ {\mathrm{eff}} = \exp \left(- \sum_ {d = 1} ^ {D} w _ {d} \log w _ {d}\right), \qquad L _ {d} (n \mid b, D) = L _ {\infty , d} (D _ {\mathrm{eff}}) + A _ {d} (n + n _ {0}) ^ {- \alpha_ {d}},
+$$
+
+$$
+C _ {\text { total }} (N) = C _ {\text { source - meta }} + \sum_ {q = 1} ^ {N} C _ {\text { acquire }} \big (q; H ^ {*}, K ^ {*} \big) + \sum_ {q = 1} ^ {N} n _ {q} c _ {\text { local }} (q).\tag{14}
+$$
+
+(15)

@@ -1,0 +1,181 @@
+# UDA: Universal Dynamics Alignment for Humanoid Loco-Manipulation
+
+Zehui Zhao<sup>1,\*</sup>, Jiajun Hu<sup>2,1,\*</sup>, Hongxi Wang<sup>1</sup>, Yudong Fan<sup>1</sup>, Zewei Zhang<sup>1</sup>, Hongming Chen<sup>1,3</sup>, Zhuoran Li<sup>4,1</sup>, Liang Pan<sup>5,1</sup>, Heming Wang<sup>1</sup>, Jia Pan<sup>5,†</sup>, Tingxiang Fan<sup>1</sup>, Maiyue Chen<sup>1,†</sup> <sup>1</sup>Light Origins <sup>2</sup>EPFL <sup>3</sup>Sun Yat-sen University <sup>4</sup>Harbin Institute of Technology <sup>5</sup>The University of Hong Kong <sup>\*</sup>Equal contribution <sup>†</sup>Corresponding authors
+
+![](images/8e77a7bebe43369050e04332bef2aee422fc740c90c321c85e00f5bb82d1a9af.jpg)  
+Fig. 1. From heterogeneous visuomotor demonstrations, UDA recovers the commands that make a frozen behavior foundation model (BFM) reproduce the demonstrated motion in a dynamically feasible manner and with high precision.
+
+Abstract—Humanoid loco-manipulation policy learning faces a dynamics alignment problem: recovering the commands from heterogeneous demonstrations, that make a behavior foundation model (BFM) physically reproduce paired vision-motion data is hard. Because a floating-base humanoid is governed by its BFM’s closed-loop dynamics rather than kinematic targets, centimeterscale drift breaks world-frame visual-contact consistency, and each BFM upgrade strands prior teleoperation commands. Existing methods invert BFM dynamics via costly per-demonstration simulator search, scaling poorly with dataset size and yielding inconsistent supervision. We propose Universal Dynamics Alignment (UDA), which amortizes this search into a feedforward model mapping world-frame body trajectories to native BFM commands in a single simulated rollout. Requiring neither command-labeled demonstrations nor interface-specific assumptions, UDA resolves inverse-problem ill-posedness by training on dynamics-consistent references regularized toward a BFM-native motion prior. By decoupling demonstrations from the controller that executes them, UDA lets humanoid data accumulate across heterogeneous sources and persist across generations of BFMs.
+
+## I. INTRODUCTION
+
+Humanoid policy learning faces a dynamics alignment problem: there is no easy way to recover, from heterogeneous demonstrations, the commands that make a specific behavior foundation model (BFM) recover the paired vision-motion data in a dynamically feasible manner. Such paired visuomotor demonstrations—in which visual observations are synchronized with the motion that produced them—already exist in rich supply, spanning human data [8], synthetic data [12], and teleoperation [17], yet most cannot train a humanoid policy as they stand. Under the hierarchical control paradigm now standard for humanoids, a high-level policy does not output motion directly; instead, it issues commands to a BFM, a general-purpose whole-body controller that realizes them as physical motion. Training data must therefore pair observations with commands native to that specific BFM. Kinematic targets cannot serve as a substitute: a humanoid balancing on a floating base does not execute its kinematic commands verbatim, because the realized motion is governed by the BFM’s closed-loop dynamics, which differ across models.
+
+The visuomotor pairing is what makes this alignment unforgiving: the recovered commands must keep every observation consistent with what the robot actually executes. Loosely reproduced, a motion may remain physically plausible, yet the paired demonstration comes apart: its observations capture the scene at the demonstrated poses, so commands that displace the hands by even a few centimeters pair the visual input with a contact the robot no longer achieves. Alignment must therefore be accurate in the world frame, where the scene is anchored, and scalable, since the appeal of heterogeneous demonstrations lies in their volume. Even teleoperation data are not exempt: their recorded commands are valid only for the BFM that executed them, so each BFM upgrade strands the data collected before it.
+
+Existing methods address this problem through zeroth-order search. Because the mapping from commands to realized motion can be simulated but not inverted in closed form, these approaches run per-demonstration sampling-based optimization in a physics simulator until the simulated trajectory matches the demonstrated one [13, 16, 18]. Consequently, compute scales linearly with dataset size and steeply with the required precision, undermining the very scalability that motivates heterogeneous data. Moreover, because distinct command sequences can yield nearly identical motions, independent searches often converge to inconsistent commands for similar behaviors, injecting noise into downstream policy supervision.
+
+We ask whether dynamics alignment can instead be solved efficiently with a feed-forward network, eliminating perdemonstration optimization altogether. This is feasible because the BFM is frozen: every demonstration calls for inverting the same closed-loop dynamics, allowing the repeated perdemonstration search to be amortized into a single model. We introduce Universal Dynamics Alignment (UDA), in which a lightweight alignment model maps the world-frame trajectories of a few task-relevant bodies, such as the hands, directly to the native commands of a target BFM. Trained once per BFM via reinforcement learning in simulation, the model recovers commands for an entire demonstration in a single simulated rollout, far faster than optimization-based methods.
+
+This inverse problem is ill-posed in two respects. First, a solution may not exist: an arbitrary kinematic motion need not be dynamically reachable under the BFM. UDA therefore trains on dynamics-consistent references—trajectories obtained by replaying motions through the frozen BFM—for which valid commands exist by construction. Second, a solution is not unique: many distinct command sequences reproduce the same motion equally well. UDA therefore regularizes the alignment model toward a BFM-specific motion prior, anchoring the recovered commands within the distribution on which the BFM natively operates. Crucially, both remedies rely solely on the frozen BFM, requiring neither command-labeled demonstrations nor semantic knowledge of its command space, so the same recipe applies across arbitrary command interfaces.
+
+We evaluate UDA across heterogeneous demonstrations, three BFM command interfaces, and closed-loop policies in simulation and on a real humanoid. Across teleoperation, whole-body motions, and wrist-only human data (UMI [2]), UDA tracks world-frame hand trajectories within 0.53– 1.50 cm in a single rollout—outperforming sampling-based search (3.71–5.05 cm) with 28% lower jerk at a fraction of the compute—and transfers unchanged across quantized tokens, hyperspherical latents, and explicit joint and root targets. Downstream, UDA boosts policy success in cross-version BFM migration (38.8% to 53.3%) and synthetic grasping (1.8% to 42.3%), while enabling real-robot stationary manipulation (94.4%) and loco-manipulation (44.4%) from wrist-only UMI demonstrations alone.
+
+In summary, we make four contributions. (i) We formulate dynamics alignment as inverting a frozen BFM’s closed-loop dynamics and introduce UDA, amortizing per-demonstration search into a single feed-forward model. (ii) We establish that a BFM-specific motion prior is essential for resolving inverseproblem ambiguity: without it, recovered commands achieve comparable tracking accuracy yet depart from the BFM’s native command distribution. (iii) We demonstrate that UDA substantially outperforms per-demonstration optimization in both accuracy and computational efficiency across heterogeneous data sources and diverse BFM command interfaces. (iv) We show that UDA-aligned demonstrations provide effective supervision for high-level visuomotor policies in simulation and on a real humanoid. By decoupling demonstrations from the controller that executes them, UDA enables humanoid data to accumulate across sources and persist across generations of BFMs.
+
+## II. RELATED WORK
+
+Teleoperation [17] is a direct route but remains coupled to the specific controller during data collection, while synthetic pipelines [12] typically start from kinematic trajectories and apply reinforcement learning with the specific controller to refine physically feasible rollouts—yet still couple the resulting data to that specific controller. UMI-style interfaces decouple task-space demonstrations from specific embodiments and controllers to enable cross-platform reuse [2, 7, 14, 16], but on humanoids, complex whole-body dynamics and precise worldframe tracking often rely on external localization, hindering scalable in-the-wild deployment. Prior command-recovery methods which recover controller commands from worldframe trajectories often rely on per-demonstration search [13, 18] over a frozen behavior foundation model (BFM), failing to reuse accumulated experience across demonstrations while incurring compute that grows steeply with required precision and yields inconsistent commands. Instead, we amortize repeated per-demonstration search into a single feed-forward alignment model trained with dynamics-consistent references and motion-prior regularization, recovering commands in a single forward pass with high world-frame accuracy, replay stability, and high speed to support scalable downstream policy learning across large-scale heterogeneous data.
+
+## III. METHOD
+
+## A. Problem Setup
+
+Behavior Foundation Model. We consider a frozen humanoid BFM $\pi _ { c }$ controlled via a command $c _ { t }$ . At each step, $\pi _ { c }$ maps $c _ { t }$ and the robot state $s _ { t }$ to a low-level action $a _ { t } = \pi _ { c } ( c _ { t } , s _ { t } )$ that interacts with the environment. The representation of $c _ { t }$ differs across BFMs, from latent token to explicit reference motions [5, 10, 15]. From a given initial state, $\tau = \mathcal { T } ( c _ { 1 : T } )$ denotes the trajectory executed as the robot interacts with the environment under $c _ { 1 : T }$
+
+![](images/323e92940184bd37154b45bde095362cf0fcd7ebce8a3470cde383e207e28544.jpg)  
+Fig. 2. Overview of UDA. Heterogeneous demonstrations are converted to world-frame targets. A motion alignment model, trained once per BFM on dynamics-consistent references with a motion prior, drives the frozen BFM in closed loop; the executed commands become labels for a VLA that runs on the same BFM.
+
+Visuomotor Demonstrations. Each demonstration can provide visual observations $I _ { t } .$ , world-frame target poses $\hat { T } _ { t } ^ { b }$ for a set of task-relevant bodies $b \in \textit { B } ( \mathbf { e } . \mathbf { g } ^ { \intercal } )$ ., the hands and head), and the corresponding language instruction ℓ, but may lack native commands for the target BFM $\pi _ { c }$ and robot proprioception.
+
+Dynamics Alignment Objective. For each demonstration, we recover a command sequence $c _ { 1 : T }$ whose executed trajectory $\mathcal { T } ( c _ { 1 : T } )$ reproduces $\hat { T } _ { t } ^ { b }$ for all $b \in B$ , along with the proprioception $p _ { t }$ recorded during the rollout. These aligned labels train a downstream high-level policy $\pi _ { \boldsymbol { \theta } } ( A _ { t } \mid \boldsymbol { y } _ { t } )$ with
+
+$$
+y _ {t} = (I _ {t}, p _ {t}, \ell), \qquad A _ {t} = c _ {t: t + H},\tag{1}
+$$
+
+At deployment, the policy’s predicted command chunks $c _ { t : t + H }$ are executed by the corresponding BFM $\pi _ { c } .$
+
+## B. Alignment Model Training
+
+We train a lightweight motion alignment model $\pi _ { \psi } { \left( c _ { t } \mid o _ { t } \right) }$ on top of the target BFM $\pi _ { c }$ to recover native commands $c _ { t }$ that reproduce target poses. We train $\pi _ { \psi }$ via reinforcement learning in simulation using dynamics-consistent reference motion with motion prior regularization.
+
+World-Frame Tracking. Faithfully reproducing demonstrated interactions requires accurate world-frame tracking. For each tracked body $b \in \ B ,$ let $T ^ { b } ( s _ { t } ) \ \in \ \mathrm { S E } ( 3 )$ denote its current world-frame pose and $\hat { T } _ { t + \delta } ^ { b } \in \mathrm { S E } ( 3 )$ denote the target pose at a future offset δ. At step t, the alignment model observes robot proprioception $p _ { t }$ along with future relative poses over a short lookahead window, $\begin{array} { r } { \bar { \Delta T _ { t , \delta } ^ { b } } = T ^ { b } ( s _ { t } ) ^ { - 1 } \hat { T } _ { t + \delta } ^ { b } . } \end{array}$ To accelerate training, we use model-based reinforcement learning (MBRL) [4], which learns a differentiable world model from simulator transitions and updates the policy by backpropagation-through-time over short imagined rollouts. The reward consists of world-frame tracking reward over taskrelevant bodies $b \in B$ and regularization term.
+
+Dynamics-Consistent Reference Motion. We first curate a loco-manipulation dataset of retargeted human motions. Because standard retargeting is purely kinematic—relying on geometric scaling and inverse kinematics without modeling physical contacts or mass distribution—the resulting trajectories exhibit infeasible center-of-mass motion as well as contact artifacts such as foot skating, floating, and ground penetration [3]. To maintain stability and local tracking precision under these discrepancies, BFMs typically track references in the pelvis frame at the expense of larger global drift. Training $\pi _ { \psi }$ directly on raw retargeted motions therefore creates a conflict between global pose tracking and the BFM’s natural execution: $\pi _ { \psi }$ must continuously issue compensatory commands to fight this drift, distorting the motion or chasing world-frame poses that the BFM cannot physically reach. To eliminate this mismatch, we replay every clip through the frozen BFM $\pi _ { c }$ in closed-loop simulation and use the executed trajectories as dynamics-consistent reference motion, ensuring exact consistency with the BFM’s dynamics while pairing each state $s _ { t }$ with the command $c _ { t }$ that produced it.
+
+Motion-Prior Regularization. Because $\pi _ { \psi }$ operates directly in the BFM’s command space, which can be high-dimensional and unstructured, unconstrained reinforcement learning struggles to explore effectively. To guide effective exploration and prevent distribution shift toward unstable command regions, we use dynamics-consistent motion references to train a motion prior $p _ { \phi }$ for prior-guided search, regularizing policy optimization with a KL divergence penalty toward $p _ { \phi }$ and giving the objective $\begin{array} { r } { \mathcal { L } ( \pi _ { \psi } ) = \mathcal { L } _ { \mathrm { M B R L } } ( \pi _ { \psi } ) + \lambda D _ { \mathrm { K L } } ( \pi _ { \psi } \parallel p _ { \phi } ) } \end{array}$ where $\mathcal { L } _ { \mathrm { M B R I } }$ denotes the MBRL loss optimizing the worldframe tracking reward, $D _ { \mathrm { K I } }$ penalizes deviation from the motion prior $p _ { \phi }$ , and λ controls the regularization strength. By anchoring prior-guided search within a stable distribution supported by the BFM, this regularization improves replay stability, avoids drifting away from the original decoder’s distribution, and facilitates adaptation across different BFMs.
+
+## C. Offline Demonstration Labeling and Policy Learning
+
+We consider three types of loco-manipulation demonstrations, including cross-bfm teleoperation data, human demonstrations (with only executed states), and synthetic data. For each demonstration, we extract world-frame trajectories of task-relevant bodies. To recover the commands, we run closedloop rollouts in parallel in simulation using the alignment model $\pi _ { \psi }$ and the frozen BFM $\pi _ { c }$ , recording the control commands issued to the BFM along with the resulting proprioception. These recorded commands and proprioceptive states are then synchronized with image observations according to timestamps to train downstream policies. By unifying the action space across heterogeneous data, UDA is able to take advantage of the distinct strengths of each source—from the authentic physical interactions of real-robot teleoperation to the scalability of synthetic and human demonstrations.
+
+## IV. EVALUATION
+
+Our experiments aim to answer the following questions:
+
+• Recovery Accuracy and Efficiency: How does UDA compare with optimization-based methods in accuracy and compute cost across different data sources?
+
+• Cross-BFM Applicability: Is UDA generally applicable across different BFMs?
+
+• Motion Prior Regularization Ablation: How does motion prior affect alignment quality and stability?
+
+• High-Level Policy Learning: Can commands recovered from heterogeneous data sources by UDA train effective downstream visuomotor policies in both simulation and the real world?
+
+## A. Experimental Setup
+
+Data Sources. We use three sources of visuomotor demonstrations for high-level policy learning. Teleoperation from Humanoid Arena [11], synthetic data from GRAIL [12] and selfcollected wrist-only UMI demonstrations. For motion-level evaluation, we additionally generated a test motion dataset by Kimodo[9], which serve as held-out evaluation trajectories containing motions unseen during training.
+
+Baselines. We compare with test-time command optimization TTCO[13], which runs a sampling-based search through the frozen BFM for each demonstration; we directly adopt the search parameters from the original paper. For tracking sparse keypoints, we compare with KODA[18], which first synthesizes a whole-body reference motion and then refines it with TTCO.
+
+Metrics. We evaluate recovery accuracy using the world-frame position and rotation errors between the target poses and the poses executed by the frozen BFM under the recovered commands. Additionally, we compare task success rate of visuomotor policies trained on the recovered command.
+
+![](images/71b8406ca6c178ae6c28d79cd0e8471990ede3e5e339dc843baf13a16d9aed29.jpg)  
+Fig. 3. World-frame hand position error versus processing throughput on test motion dataset. Throughput is measured in seconds of motion processed per second of wall-clock time on a single NVIDIA L20 GPU at full load.
+
+## B. Recovery Accuracy and Efficiency
+
+Using SONIC[5] as the frozen BFM, the 2-point alignment model processes UMI demonstrations by tracking hands, while the 5-point alignment model processes the other data sources by tracking the hands, head, and feet. As shown in Table I, UDA achieves higher recovery accuracy than the baselines across all data sources, reaching millimeter-level hand position error on UMI.
+
+TABLE I  
+WORLD-FRAME TRACKING ERROR (POSITION IN CM, ROTATION IN DEG,↓). ”ORIGINAL” USES SONIC’S ROBOT ENCODER FOR TRACKING
+
+<table><tr><td rowspan="3">Method</td><td colspan="3">Kimodo</td><td colspan="3">HumanoidArena</td><td colspan="2">UMI</td></tr><tr><td colspan="2">Hand</td><td>Head</td><td colspan="2">Hand</td><td>Head</td><td colspan="2">Hand</td></tr><tr><td>Pos</td><td>Rot</td><td>Pos</td><td>Pos</td><td>Rot</td><td>Pos</td><td>Pos</td><td>Rot</td></tr><tr><td>Original</td><td>10.03</td><td>7.01</td><td>10.05</td><td>25.78</td><td>6.13</td><td>25.87</td><td>-</td><td>-</td></tr><tr><td>TTCO</td><td>5.05</td><td>7.75</td><td>4.25</td><td>3.71</td><td>5.97</td><td>3.01</td><td>-</td><td>-</td></tr><tr><td>KODA</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>4.70</td><td>8.2</td></tr><tr><td>UDA</td><td>1.10</td><td>2.25</td><td>1.22</td><td>1.50</td><td>3.07</td><td>1.58</td><td>0.53</td><td>1.14</td></tr></table>
+
+TABLE II
+
+HAND TRACKING ERROR ACROSS BFMS (CM / DEG, ↓). ”ORIGINAL” MEANS FEEDING THE LOGGED MOTION STATES TO THE TARGET BFM FOR TRACKING. UDA HERE TRACKS 2 POINTS
+
+<table><tr><td rowspan="2">Method</td><td colspan="2">SONIC</td><td colspan="2">TWIST</td><td colspan="2">UFO</td></tr><tr><td>Pos</td><td>Rot</td><td>Pos</td><td>Rot</td><td>Pos</td><td>Rot</td></tr><tr><td>Original</td><td>10.03</td><td>7.01</td><td>32.52</td><td>17.33</td><td>28.59</td><td>21.92</td></tr><tr><td>TTCO</td><td>5.05</td><td>7.75</td><td>6.46</td><td>9.95</td><td>5.95</td><td>9.65</td></tr><tr><td>UDA</td><td>0.71</td><td>1.50</td><td>0.94</td><td>2.52</td><td>0.45</td><td>1.04</td></tr></table>
+
+Fig. 3 shows the accuracy–efficiency trade-off. UDA requires only one forward pass per step, whereas TTCO incurs rapidly increasing computational cost as sampling and iterations increase, with recovery error plateauing near 3 cm. UDA also reduces hand jerk by 28% relative to TTCO.
+
+## C. Cross-BFM Applicability
+
+While previous experiments evaluate recovery accuracy with SONIC as BFM, we extend the evaluation to TWIST [15] and UFO [10] to examine whether UDA maintains high recovery accuracy across different command interfaces. SONIC uses quantized latent commands, TWIST takes target whole-body joint positions and root velocities as commands, and UFO uses latent commands constrained to a hypersphere. We train a separate alignment model for each BFM using the same procedure.
+
+As shown in Table II, UDA achieves high recovery accuracy across all three BFMs, with mean hand position errors of 0.71 cm on SONIC, 0.94 cm on TWIST, and 0.45 cm on UFO. These results demonstrate the applicability of our method across both explicit motion commands and distinct latent command spaces.
+
+## D. Motion Prior Regularization Ablation
+
+For each BFM, we train alignment models with and without KL regularization toward the motion prior. Both models track the same trajectories with comparable recovery accuracy. In the UMAP [6] projection, commands recovered with the prior largely overlap with the BFM’s original commands, while those recovered without the prior shift away (Figure 4). We also noticed that replaying commands recovered without the prior makes the real robot unstable. We hypothesize that, when trained with the tracking reward alone, the alignment model exploits commands that work in simulation but do not transfer well to the real robot. The constraint imposed by the motion prior is therefore necessary.
+
+![](images/06f04db6648ba24983e8b9b7f2a06ab845e524b2a3240228e518b6dceee583a9.jpg)  
+Fig. 4. Commands recovered by the motion alignment model without and with the motion prior. Distance: mean Mahalanobis distance to them.
+
+## E. High-Level Policy Learning
+
+To evaluate whether UDA enables effective high-level policy learning, we use the alignment model to process heterogeneous data, including cross-BFM teleoperation, synthetic data, and UMI-style human demonstrations. The recovered commands serve as action labels for training vision-languageaction models (VLAs), with the original visual observations and recovered proprioceptive states as inputs. The resulting policies are evaluated by closed-loop task success using the same frozen BFM used during processing.
+
+a) Cross-BFM Teleoperation Data: We process the official SONIC v1.0 teleoperation demonstrations from Humanoid Arena using either UDA or TTCO to recover SONIC v1.1 commands for diffusion policy training. Evaluation covers five tasks with 120 trials across six random seeds per task. In Figure 5, policies trained on commands recovered by UDA match or exceed TTCO on every task, achieving an average success rate of 53.3% compared with 38.8%.
+
+![](images/1c9df5441a9c872e28ae8e713a9cf0e4353b910ab68cc17304a741dfbdf082ee.jpg)  
+Fig. 5. Diffusion policy success rates on Humanoid Arena, one bar group per task (120 rollouts over 6 seeds each). Original uses the official SONIC v1.0 data as a reference; TTCO and UDA relabel it for SONIC v1.1.
+
+b) Synthetic Data: We further evaluate high-level policy learning on synthetic bottle-grasping demonstrations from GRAIL. Diffusion policies trained on commands recovered by UDA achieve a closed-loop success rate of 42.3%, compared with 1.8% for those trained on TTCO commands, demonstrating the effectiveness of our recovered commands for learning from synthetic data.
+
+c) UMI: We collect wrist-only UMI demonstrations for a toy-placement task. Using wrist-only poses in the world frame, the alignment model recovers control commands for SONIC from these sparse keypoint trajectories to train a VLA (GR00T N1.7 [1]). During deployment, the policy operates without relying on odometry. Evaluation covers both stationary manipulation (Manip) and loco-manipulation (Loco-Manip) across the same nine initial toy positions with two rollouts per position in each setting, where Loco-Manip starts 1.5 m away from the table. The simulation(evaluated via a highfidelity real-to-sim pipeline) and real-robot results in Table III show that our alignment model supports high-level policies for both stationary manipulation and loco-manipulation. We also observe that a VLA trained with UDA-recovered commands produces natural gaits during Loco-Manip tasks (as shown in Figure 6).
+
+![](images/c183323eae2e2f1ef0f8a862b52b7da18e3f6c7533fa261aeb8b86a3f2489a1e.jpg)  
+Fig. 6. Real robot experiments. VLA trained on recovered UMI (wristonly) data demonstrates loco-manipulation ability (without odometry).
+
+## V. CONCLUSION
+
+We presented Universal Dynamics Alignment (UDA), a feed-forward framework that amortizes per-demonstration simulator search to map sparse world-frame trajectories directly to native behavior foundation model (BFM) commands in a single rollout. Training on dynamics-consistent references with a BFM-specific motion prior resolves inverse-dynamics reachability and non-uniqueness without command labels or interface assumptions. Across diverse BFM interfaces and heterogeneous motion sources, UDA preserves world-frame visual-contact consistency for downstream simulated and realrobot visuomotor policies. By decoupling demonstrations from the controller that executes them, UDA lets humanoid data accumulate at scale across sources and persist across generations of BFMs.
+
+TABLE III  
+VLA SUCCESS RATE TRAINED ON WRIST-ONLY UMI DATA (%, ↑)
+
+<table><tr><td rowspan="2">Task</td><td colspan="2">Simulation</td><td colspan="2">Real Robot</td></tr><tr><td>Manip</td><td>Loco-Manip</td><td>Manip</td><td>Loco-Manip</td></tr><tr><td>KODA</td><td>33.3% (6/18)</td><td>0% (0/18)</td><td>0% (0/18)</td><td>0% (0/18)</td></tr><tr><td>UDA</td><td>100% (18/18)</td><td>66.7% (12/18)</td><td>94.4% (17/18)</td><td>44.4%(8/18)</td></tr></table>
+
+## REFERENCES
+
+[1] Johan Bjorck, Fernando Castaneda, Nikita Cherniadev,˜ Xingye Da, Runyu Ding, Linxi Fan, Yu Fang, Dieter Fox, Fengyuan Hu, Spencer Huang, et al. Gr00t n1: An open foundation model for generalist humanoid robots. arXiv preprint arXiv:2503.14734, 2025.
+
+[2] Cheng Chi, Zhenjia Xu, Chuer Pan, Eric Cousineau, Benjamin Burchfiel, Siyuan Feng, Russ Tedrake, and Shuran Song. Universal Manipulation Interface: In-The-Wild Robot Teaching Without In-The-Wild Robots. In Proceedings of Robotics: Science and Systems, Delft, Netherlands, July 2024. doi: 10.15607/RSS.2024.XX. 045.
+
+[3] Yuhan Li, Peiyuan Zhi, Yunshen Wang, Tengyu Liu, Sixu Yan, Wenyu Liu, Xinggang Wang, Baoxiong Jia, and Siyuan Huang. Omnitrack: General motion tracking via physics-consistent reference. arXiv preprint arXiv:2602.23832, 2026.
+
+[4] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka, Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath. Supermimic: Scaling humanoid whole-body control with one differentiable world model. arXiv preprint arXiv:2610.28480, 2026.
+
+[5] Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando Castaneda, Sirui Chen, Zi-Ang Cao, Jiefeng Li, David Minor, Qingwei Ben, et al. Sonic: Supersizing motion tracking for natural humanoid whole-body control. Science Robotics, 11(117):eaed4592, 2026.
+
+[6] Leland McInnes, John Healy, and James Melville. Umap: Uniform manifold approximation and projection for dimension reduction. arXiv preprint arXiv:1802.03426, 2018.
+
+[7] Ruiqian Nai, Boyuan Zheng, Junming Zhao, Haodong Zhu, Sicong Dai, Zunhao Chen, Yihang Hu, Yingdong
+
+Hu, Tong Zhang, Chuan Wen, et al. Humanoid manipulation interface: Humanoid whole-body manipulation from robot-free demonstrations. arXiv preprint arXiv:2602.06643, 2026.
+
+[8] Ryan Punamiya, Simar Kareer, Zeyi Liu, Josh Citron, Ri-Zhao Qiu, Xiongyi Cai, Alexey Gavryushin, Jiaqi Chen, Davide Liconti, Lawrence Y Zhu, et al. Egoverse: An egocentric human dataset for robot learning from around the world. arXiv preprint arXiv:2604.07607, 2026.
+
+[9] Davis Rempe, Mathis Petrovich, Ye Yuan, Haotian Zhang, Xue Bin Peng, Yifeng Jiang, Tingwu Wang, Umar Iqbal, David Minor, Michael de Ruyter, et al. Kimodo: Scaling controllable human motion generation. arXiv preprint arXiv:2603.15546, 2026.
+
+[10] RoboParty Lab Team. Ufo: An unsupervised reinforcement learning framework for humanoid control. https: //github.com/Roboparty/UFO, 2026.
+
+[11] Taowen Wang, Zikang Xie, Bin Yang, Yunheng Wang, Zizhao Yuan, Yuetong Fang, Yixiao Feng, Yichi Wang, Xingyu Chen, Haodong Chen, Qiwei Wu, Weisheng Xu, Lihan Chen, Lusong Li, Zecui Zeng, and Renjing Xu. Humanoidarena: Benchmarking egocentric hierarchical whole-body learning, 2026. URL https://arxiv.org/abs/ 2606.17833.
+
+[12] Tianyi Xie, Haotian Zhang, Jinhyung Park, Zi Wang, Bowen Wen, Jiefeng Li, Xueting Li, Qingwei Ben, Haoyang Weng, Yufei Ye, David Minor, Tingwu Wang, Chenfanfu Jiang, Sanja Fidler, Jan Kautz, Linxi Fan, Yuke Zhu, Zhengyi Luo, Umar Iqbal, and Ye Yuan. GRAIL: Generating humanoid loco-manipulation from world models. In Conference on Robot Learning (CoRL), 2026. URL https://arxiv.org/abs/2606.05160.
+
+[13] Weiji Xie, Junsong Wu, Zibo Zhou, Yueru Chen, Xingyi Wang, Zhenhua Xiong, Weinan Zhang, and Chenjia Bai. Test-time compute for humanoid behavior foundation models. arXiv preprint arXiv:2610.14896, 2026.
+
+[14] Xiaomeng Xu, Jisang Park, Han Zhang, Eric Cousineau, Aditya Bhat, Jose Barreiros, Dian Wang, Jeannette Bohg, and Shuran Song. Hommi: Learning whole-body mobile manipulation from human demonstrations. arXiv preprint arXiv:2603.03243, 2026.
+
+[15] Yanjie Ze, Zixuan Chen, JoAG¸ o Pedro Ara <sup>˜</sup> A<sup>˜</sup> sjo, Zi-ˇ ang Cao, Xue Bin Peng, Jiajun Wu, and C Karen Liu. Twist: Teleoperated whole-body imitation system. arXiv preprint arXiv:2505.02833, 2025.
+
+[16] Zehui Zhao, Yuxuan Zhao, Gaojing Zhang, Chenxi Liu, Maolin Zheng, and Wenzhao Lian. Halomi: Learning humanoid loco-manipulation with active perception from human demonstrations. arXiv preprint arXiv:2606.18772, 2026.
+
+[17] Zhenyu Zhao, Hongyi Jing, Xiawei Liu, Jiageng Mao, Abha Jha, Hanwen Yang, Rong Xue, Sergey Zakharov, Vitor Guizilini, and Yue Wang. Humanoid everyday: A comprehensive robotic dataset for open-world humanoid manipulation. In 2026 IEEE International Conference on Robotics and Automation (ICRA), pages 6415–6422.
+
+IEEE, 2026.
+
+[18] Zibo Zhou, Yueru Chen, Junsong Wu, Weiji Xie, Qingyao Xu, Sheng Yin, Shiqing Wang, Jiyuan Shi, Siheng Chen, Chenjia Bai, and Xuelong Li. Koda: Kinematics–observation data alignment for humanoid learning from human egocentric demonstration. arXiv preprint arXiv:2610.21152, 2026. URL https://arxiv.org/ abs/2610.21152.

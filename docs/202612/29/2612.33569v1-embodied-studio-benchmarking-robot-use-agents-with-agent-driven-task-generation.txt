@@ -1,0 +1,1246 @@
+# Embodied Studio: Benchmarking Robot-Use Agents with Agent-Driven Task Generation
+
+Shuai Yang, Tianyu Wang, Jiuxiang Gu, Shaoteng Liu, Hanwen Jiang, Haodong Li, Xiangyan Liu, Tong Wu, Chongjian Ge<sup>†</sup>
+
+Adobe Research, Stanford University
+
+<sup>†</sup>Corresponding Author
+
+Frontier multimodal large language models (MLLMs) are increasingly used as robot-use agents (RUAs), and their rapid progress quickly saturates fixed evaluation suites. Keeping evaluation ahead of these policies requires a steady supply of new tasks, but existing simulation benchmarks are confined to what their asset and component libraries support. We present Embodied Studio, an agent-driven platform that turns task descriptions, written as text, images, and scoring rules, into executable simulated tasks. For each task, the agent implements the required scene, physics, and scoring code, refines it with feedback from independent critics, and can later edit it into harder variants. Using Embodied Studio, we construct RoboCha-40, a benchmark of 40 tasks at three dificulty levels that tests reasoning and precision as well as dynamic manipulation and heterogeneous multi-robot cooperation, two capabilities seldom found in prior benchmarks. We evaluate 10 configurations from five MLLM families on a public leaderboard, where the strongest succeeds in only 55.0% of episodes overall and 30.0% on cooperation tasks. Together, Embodied Studio and RoboCha-40 provide a benchmark that can grow alongside the policies it evaluates.
+
+Date: December 22, 2026
+
+Project Page: https://ys-imtech.github.io/projects/EmbodiedStudio/ Code: https://github.com/YS-IMTech/EmbodiedStudio
+
+![](images/7a43ef376a469418540280163754b4d908e2d73787ad8a4ad528ba02b7ab01be.jpg)
+
+## 1 Introduction
+
+Frontier multimodal large language models (MLLMs) have begun to act as robot-use agents (RUAs), turning visual observations into robot commands through tool calls without task-specific fine-tuning. Their performance is improving quickly: Anthropic reports that the RoboDojo [6] score rose from 27.6% for Claude Fable 5.1 to 64.9% for Claude Fable 5.2 [2]. Benchmarks that were challenging when they were introduced are already close to saturation, including LIBERO [21, 18, 16] and recent suites for memory-dependent manipulation [9, 15]. A saturated task set can no longer distinguish new policies, so evaluation needs to keep adding physical challenges that current policies cannot yet solve, from new tasks to harder variants of existing ones.
+
+Adding such challenges is dificult because a task works only when its scene, physical mechanisms, robot controls, and scoring function fit together. Existing benchmarks therefore reuse pre-built components to keep these parts consistent. For example, RoboTwin 2.0 [5] and RoboDojo [6] both rely on pre-built asset libraries, which they combine with predefined skills and per-task configuration files, respectively. A task beyond these components requires experts to implement and validate new mechanisms and scoring functions, so each benchmark mainly tests the capabilities that its components support. Dynamic interaction, for instance, appears in only a few tasks [9, 6], and none of the benchmarks in Table 1 includes cooperation between diferent types of robots. This raises a central question: how can robotic benchmarks keep adding new physical challenges as robot policies advance? We argue that this requires a task creation process that can build every part of a new task, including new mechanisms and scoring functions, instead of being limited to existing components.
+
+To address this, we present Embodied Studio, an end-to-end platform for agent-driven robotic task creation and closed-loop evaluation of RUAs (Figure 2). Its key property is flexible task creation: an authoring agent builds every part of a task, including its scene, physical mechanisms, robot controls, and scoring function, so new tasks are not limited to what existing components support. Because the agent handles the implementation, Embodied Studio also supports flexible inputs: a task specification can combine text prompts, visual references, embodiment configurations, and scoring rules, at any level of detail. Without pre-built components, however, nothing guarantees that these parts work together, so Embodied Studio builds each task through an agentic loop of authoring, review, and revision. In each round, two independent critics check the current task against the specification for appearance and task quality, guiding the authoring agent’s revisions until both critics accept the task. Each accepted task is exported as an editable package, so harder variants can be created by editing its specification.
+
+![](images/5467f834daf552331af9f6cd0dd017c8f4dc85bd409a5292e627290d6f648c03.jpg)  
+Figure 1 Embodied Studio and RoboCha-40. Left: an authoring agent builds every part of a task, including its scene, physical mechanisms, and scoring function, instead of recombining pre-built assets. Right: RoboCha-40, 40 tasks covering reasoning, dynamic manipulation, precision, and cooperation, on which the best of 10 robot-use agen configurations reaches only 55.0% success. Visual cues: Dashed arrows indicate the direction of motion. Translucent copies indicate the trajectory of objects and robots.
+
+With Embodied Studio, we build Robot Challenge-40 (RoboCha-40, Figure 3), a benchmark of 40 tasks designed around the capabilities they test rather than around available assets. The tasks span four capability dimensions (reasoning, dynamic manipulation, precision, and cooperation), with 10 tasks per dimension. Two of these dimensions target challenges that existing benchmarks rarely cover (Table 1): dynamic manipulation, which requires predicting object motion and timing actions, and cooperation, which includes pairs of diferen robots such as a fixed-base arm and a mobile manipulator. Each dimension also spans three dificulty levels (L1 to L3), which we assign according to the complexity of the operations, the dependence between steps, and action horizons. Dificulty can also grow beyond these levels, as harder variants of a task can be created simply by editing its specification, for example by increasing the turntable speed or the number of cup-shufling rounds (Section 4.5). Each episode receives both a success outcome and a rubric-based score, so policies can still be compared on tasks that few of them complete.
+
+We evaluate 10 configurations from five MLLM families (GPT, Claude, Gemini, Kimi, and Grok) as RUAs on RoboCha-40 under a common protocol. The benchmark is far from solved: the best configuration, GPT-6.3 Astra, achieves only 55.0% overall success, and no configuration exceeds 30.0% on cooperation. The three strongest configurations reach 60.0% to 70.0% success on reasoning but at most 50.0% on dynamic manipulation and 30.0% on cooperation. RUAs thus reason relatively well but often fail when actions must meet timing constraints or be coordinated across two robots. Harder variants also separate policies that tie on the original task: GPT-6 Astra and Claude Opus 5.5 both score 80 on Sliding Number Puzzle, but as the shortest solution grows longer, Claude Opus 5.5 falls to 46.67 and then 33.33, while GPT-6 Astra scores 60 on both variants (Section 4.5). A public leaderboard reports all results and can incorporate new models and evaluation harnesses through model adapters.
+
+Table 1 Comparison with robot simulation benchmarks. Creation: how task environments and scoring logic are implemented. Human: both implemented by hand. Library-based: tasks implemented using existing assets and components. Procedural: scenes and goals generated from templates. Rules + sampling: goals defined by rules and scenes sampled. Agentic: an agent implements and revises scenes, physical mechanisms, robot controls, and scoring functions. RoboCasa uses LLMs to propose tasks, while RoboTwin 2.0 uses MLLMs to generate expert programs. Levels: defined dificulty levels. Dyn.: dynamic manipulation as a dedicated task category. Multi-Robot: cooperation among homogeneous (Homo.) or heterogeneous (Hetero.) robots. Progress: scoring of intermediate progress.
+
+<table><tr><td rowspan="2">Benchmark</td><td colspan="3">Task Design</td><td>Eval.</td></tr><tr><td>Creation</td><td>Levels Dyn.</td><td>Multi-Robot</td><td>Progress</td></tr><tr><td>CALVIN [22]</td><td>Human</td><td>× ×</td><td>×</td><td>√</td></tr><tr><td>LIBERO [21]</td><td>Procedural</td><td>× ×</td><td>×</td><td>×</td></tr><tr><td>BEHAVIOR-1K [19]</td><td>Rules + sampling</td><td>× ×</td><td>×</td><td>√</td></tr><tr><td>RoboCasa [24]</td><td>Library-based</td><td>× ×</td><td>×</td><td>×</td></tr><tr><td>RoboTwin 2.0 [5]</td><td>Library-based</td><td>√ ×</td><td>×</td><td>×</td></tr><tr><td>VLABench [34]</td><td>Library-based</td><td>√ ×</td><td>×</td><td>√</td></tr><tr><td>RoboMME [9]</td><td>Human</td><td>√ ×</td><td>×</td><td>×</td></tr><tr><td>RoboFactory [26]</td><td>Library-based</td><td>√ ×</td><td>Homo.</td><td>×</td></tr><tr><td>RoboDojo [6]</td><td>Library-based</td><td>× ×</td><td>×</td><td>√</td></tr><tr><td>RoboCha-40 (Ours)</td><td>Agentic</td><td>√ √</td><td>Homo./Hetero.</td><td>√</td></tr></table>
+
+We hope RoboCha-40 and Embodied Studio will help evaluation keep pace with RUAs, with RoboCha-40 exposing their current failures and Embodied Studio supplying new tasks and harder variants as they improve. Beyond evaluation, Embodied Studio could also enable self-improvement loops in which models generate tasks for one another to solve and learn from.
+
+## 2 Related Work
+
+## 2.1 Simulation and Task Generation
+
+Simulation generation covers language-guided scene composition [32] and reconstruction of interactive environments from visual captures [13]. Coding-agent systems further generate executable environments with feedback-driven revision. SimWorld Studio combines environment verification, standard policy interfaces, and an adaptive learning curriculum [17], while Text2Sim uses specialized writers and an independent critic to improve physical simulations [31]. At the task level, GenSim, GenSim2, and RoboGen generate tasks and supervision for policy learning [28, 12, 29], and Video2Policy reconstructs manipulation tasks from videos and generates rewards for learning [33]. For benchmark construction, generation addresses task coverage and evaluation criteria: ManiTaskGen derives feasible tasks from existing scenes [8], and RoboWits generates problem-solving task variants with executable evaluation metrics [20]. Verification also extends beyond scene appearance. FATE checks task feasibility and repairs invalid proposals [30], while Gym-Anything for Robotics combines simulation generation and adversarial auditing for policy evaluation and learning, selecting tasks from economically valuable physical work [1]. Embodied Studio focuses on flexible task construction for evaluating RUAs. It generates scenes, physical mechanisms, robot controls, and scoring functions from user specifications, with independent appearance and task-quality critics guiding revision. These standardized task packages can be edited to introduce new task mechanisms and dificulty variants while reusing the same evaluation infrastructure.
+
+## 2.2 Robotic Benchmarks
+
+Robotic benchmarks difer in the skills, environments, and forms of generalization they evaluate. RLBench and ManiSkill2 provide diverse manipulation tasks [14, 11], while CALVIN and LIBERO emphasize longhorizon skill composition and knowledge transfer, respectively [22, 21]. RoboTwin 2.0 evaluates bimanual manipulation under scene and instruction variations [5]. BEHAVIOR-1K and RoboCasa extend evaluation to everyday activities in varied household environments [19, 24]. VLABench targets commonsense and multi-step reasoning [34], RoboMME tests memory-dependent manipulation [9], and RoboFactory evaluates multi-robot collaboration [26]. RoboDojo combines capability-oriented simulation tasks with real-world testing through a shared policy interface [6]. RoboCha-40 evaluates general MLLMs as RUAs that directly control robots across reasoning, dynamic manipulation, precision, and cooperation among homogeneous and heterogeneous robots, testing how task understanding translates into action under timing, accuracy, and coordination constraints. Embodied Studio supports new task mechanisms and dificulty variants within the same generation and evaluation workflow as policy capabilities rapidly advance.
+
+![](images/27754c27b7c15d307a2c9fbce048559aa55c587c4e394dbf8ecab06e721d47e4.jpg)  
+Figure 2 Overview of Embodied Studio. (1) Specify: the user describes a task with text and visual references, from a short idea to expert parameters. (2) Authoring agent: the agent builds the scene, mechanisms, robot controls, and scoring function. (3) Critics: the agent revises the task until two independent critics accept its appearance and task quality, and the accepted task is exported as an editable package. (4) Evaluate: a robot-use agent acts through tool calls, and a rubric-based score measures its task progress.
+
+## 3 Embodied Studio and RoboCha-40
+
+We first describe how Embodied Studio turns a user specification into an executable robotic task (Section 3.1), and then show how we use it to build RoboCha-40, a benchmark organized by capability and dificulty (Section 3.2). Finally, we present the evaluation of RUAs on these tasks with rubric-based scoring (Section 3.3).
+
+## 3.1 Embodied Studio
+
+Embodied Studio is an end-to-end platform that builds simulated robotic tasks from user specifications and evaluates RUAs on them in a closed loop. As shown in Figure 2, an authoring agent implements the user specification and revises the task using feedback from two independent critics. The accepted task is exported as a task package for evaluation and as a starting point for new task variants.
+
+## 3.1.1 Task Specification
+
+In Embodied Studio, a task specification defines the physical challenge in a structured format (Section A.1), specifying the target scene, embodiment configuration, task goal, scoring rubric, and execution conditions such as action budgets (Figure 2, Specify). Users describe the scene through text prompts, visual references such as images (Section A.4). The format accommodates diferent levels of detail: non-experts can provide a high-level scene description and goal, while experts can specify object dimensions, physical parameters, and simulation settings. The authoring agent fills in unspecified implementation details, including basic physical interactions implied by the scene, while users can explicitly request task-specific interactions. The same specification provides a consistent set of requirements for task implementation, independent review, and policy evaluation.
+
+## 3.1.2 Task Generation
+
+Given a task specification, Embodied Studio builds an executable task for policy evaluation through an agentic loop of authoring, independent review, and revision. The authoring agent implements the task, while independent critics check its scene, physical mechanisms, robot controls, and scoring function against the specification and provide feedback to guide revisions.
+
+Authoring agent. The authoring agent translates a specification into an executable task by writing and running code. It first interprets the text prompts and visual references to identify the objects, functional parts, and physical relationships that the intended interactions require. It then builds editable scene geometry, materials, and layouts in Blender and uses Isaac Sim for physical simulation. In the simulator, it configures physical mechanisms and robot controls and implements camera observations, reset behavior, and the scoring function (Figure 2, Authoring agent). To support this work, we provide the agent a construction library that contains knowledge of object structure, reusable modeling, simulation methods, and reference parameter settings. Unlike the asset and skill libraries of existing benchmarks [6, 5], this library does not limit which tasks can be built. The agent reuses existing methods where applicable and writes new implementations for requirements beyond their coverage. For example, in Sliding Number Puzzle (R02), the agent uses library guidance on connectors and openings to construct tile guides. In Cup Shufling and Ordered Reveal (R01), it writes the logic for concealing blocks and swapping cups, which is not provided by the library.
+
+Independent critics. Two independent critics review each task in read-only sessions separate from the authoring agent (Figure 2, Critics). The Appearance Critic checks rendered geometry, layout, visible functional structures, materials, and color against the specification and visual references, with optional appearance refinement once the specified visual requirements are met. The Task-Quality Critic examines the implementation and simulation evidence in six areas: requirement adherence, scoring validity, observation access, physical behavior, control and execution budgets, and portability. Its review covers standard requirements for task execution and evaluation as well as task-specific requirements, including physical validation explicitly requested by the user.
+
+Revision loop. The authoring agent revises the task using critic feedback and reruns the afected checks. A task is accepted once the required appearance and task-quality checks are satisfied and confirmed defects are resolved. The critics assess whether a task is ready for evaluation, while policy scores are computed separately by the scoring function during evaluation (Section 3.3). System prompts are provided in Section A.5.
+
+## 3.1.3 Editable Task Packages
+
+Each accepted task is exported as a standardized task package that Embodied Studio loads directly for evaluation and editing. The package contains the simulation scene, the scoring function, and the task logic, which connects robots to their controllers and defines observations, actions, and reset behavior (Figure 2, Package). Shared runtime interfaces allow these tasks to use the same evaluation infrastructure (Section A.3). Users request changes through text prompts, and the authoring agent revises the existing package and its task specification accordingly, after which both critics review the edited task. For example, increasing turntable speed or the number of cup-shufling rounds creates more demanding variants of an existing task. Once accepted, each edited task is saved as a new version, while earlier versions remain unchanged as fixed evaluation references. Policy comparisons use the same task version to keep task conditions consistent. We evaluate these dificulty variants in Section 4.5.
+
+## 3.2 RoboCha-40
+
+We use Embodied Studio to build RoboCha-40, a benchmark of 40 simulated tasks for evaluating RUAs. We design tasks around the capabilities under evaluation and use task-specific scenes and physical mechanisms to realize the intended challenges.
+
+Capability dimensions. We organize the tasks into four capability dimensions (Figure 3), each defined by the main demand placed on the policy. (1) Reasoning tasks require the policy to infer hidden state, spatial relations, or physical consequences from task rules, observations, and interaction history. For example, in Cup Shufling and Ordered Reveal (R01), the policy must track the blocks hidden beneath cups through successive swaps. (2) Dynamic manipulation tasks require motion prediction and action timing. In Rotating Cup Ball Drop (D10), the policy must time each release so that the ball lands in the matching cup on a rotating platform. (3) Precision tasks require accurate alignment, controlled contact, and stability during and after manipulation. In Bolt–Nut Matching and Threading (P07), the policy must thread each nut onto its matching bolt to a marked depth under sustained contact. (4) Cooperation tasks require the policy to coordinate interdependent actions across homogeneous or heterogeneous robot pairs. All 40 tasks will be detailed in Section B.
+
+![](images/9f7fa852be3e9cbf8f4441b094b239acd18365c2c2bfc0ff877de1d872cc0bcb.jpg)  
+Figure 3 RoboCha-40 benchmark. Built with Embodied Studio, RoboCha-40 comprises 40 tasks across four capability dimensions: reasoning, dynamic manipulation, precision, and cooperation, with 10 tasks per dimension. Each dimension spans three dificulty levels (L1–L3). The figure shows selected tasks from each dimension, labeled by task ID. Arrows indicate motion, and translucent copies indicate object trajectories. All 40 tasks are detailed in the supplementary material (Section B).
+
+Difficulty levels. Each capability dimension spans three dificulty levels. We assign a level to each task according to three criteria: the complexity of the required operations, the dependencies between them, and how easily an error can be corrected. L1 tasks involve short or repeated operations, and an error usually afects only one operation or attempt. L2 tasks require a sequence of operations in which errors can often be corrected within the afected step, or a single operation that is demanding on its own. L3 tasks involve interdependent stages or constraints, so an early error can afect later operations and is harder to correct.
+
+Benchmark construction. RoboCha-40 contains 40 tasks: 6 at L1, 17 at L2, and 17 at L3. Following appearance and task-quality review, accepted tasks are exported as standardized task packages, which we then manually check for task behavior and scoring correctness. Tasks use fixed-base arms and mobile manipulators, individually or in pairs, with embodiment and simulation settings detailed in Section 4.1.
+
+## 3.3 Rubric-based Evaluation
+
+Closed-loop interface. Embodied Studio evaluates RUAs through closed-loop interaction with the simulator. At each decision step, the policy receives task-specified RGB views, robot state, and execution feedback, then returns commands in the platform-defined format for the corresponding robot controllers. Each embodiment provides control tools (Section 4.1), and model adapters connect each MLLM family through its native agent harness (Section C.2). For a given task, the task definition, control tools, observation interfaces, and execution budgets remain fixed across models, so new models can be evaluated without modifying the task. For cooperation tasks, we use a centralized policy: a single MLLM session receives observations from all robots and issues a control or wait command for each robot.
+
+Rubric-based scoring. For open-ended tasks, binary success alone is not enough to diferentiate policies, so each RoboCha-40 task also has a scoring rubric for measuring task progress. Some rubric-based benchmarks use LLM judges to assess whether task-specific criteria are met $[ 3 , 2 7 ]$ . In RoboCha-40, the authoring agent instead implements the scoring criteria and rules in the task specification as deterministic scoring function code, which the evaluator executes on simulator states and events. Formally, the episode score is $s = f _ { \tau } ( x _ { T } , h _ { T } ) \in [ 0 , 1 0 0 ]$ where $f _ { \tau }$ implements the rubric for task $\tau ,$ and $x _ { T }$ and $h _ { T }$ denote the simulator state and event history at episode termination. The function can combine completion checks and continuous progress measures according to the task rules. A score of 100 denotes full satisfaction of the task-defined success conditions and counts as a successful episode. For example, the Evaluate panel in Figure 2 shows a C02 episode that scores 20.0 for task progress despite not completing the task.
+
+![](images/5a7fb6e750ebda06d5572b9f0010873b272f1b80cf2248eee2f30485c347c6da.jpg)  
+Figure 4 Cost-performance trade-off on RoboCha-40. Success rate versus mean API cost per episode, with costs estimated from recorded token usage and model-specific pricing. Each point represents an RUA configuration, with equal weighting across 40 tasks. Both axes are logarithmic; zero-success configurations appear below the axis break. Blue circles mark the Pareto-optimal configurations, connected by a dashed line.
+
+Metrics and budgets. Two metrics are utilized for evaluating each policy: success rate, which measures task completion, and mean task score, which measures progress toward the goal. Both metrics are reported overall and for each capability dimension and dificulty level. Each task defines its execution budgets, including an action budget and a wall-clock limit where applicable. The action budget limits the number of executed control intervals. Each interval counts once even when multiple robots act concurrently, while model calls are counted separately. An episode ends when a task termination condition is met or any applicable budget is exhausted, and the evaluator records the final task score and success outcome.
+
+## 4 Experiments and Analysis
+
+## 4.1 Experimental Setup
+
+Task generation. We build all RoboCha-40 tasks using GPT-6 Astra at High thinking efort, with separate sessions for the authoring agent and the two critics. Once the specified visual requirements are met, additional appearance refinement allows up to three rounds within a 600-second budget. Task-quality review checks required task mechanisms, execution interfaces, and scoring validity, with targeted physical validation. This review-and-revision cycle has a two-hour time limit and no fixed limit on revision rounds, ending as soon as the task meets the acceptance criteria defined in Section 3.1.2. After accepted tasks are exported as standardized task packages, we manually check their behavior and scoring correctness.
+
+Embodiments and simulation. The tasks use two embodiments, the fixed-base ARX X5 [4] arm and the R1 Pro [10] mobile manipulator. For ARX X5, the control tools provide end-efector pose and gripper commands, and for R1 Pro, they also provide base and torso commands. Tasks with only ARX X5 robots run at 25 Hz control and 250 Hz physics simulation, and tasks that include R1 Pro run at 30 Hz and 120 Hz, respectively.
+
+Model evaluation. For the RoboCha-40 leaderboard (Table 2), we evaluate 10 configurations from five frontier MLLM families (GPT, Claude, Gemini, Kimi, and Grok) under the protocol in Section 3.3. Unless otherwise specified, all RUA configurations use High thinking efort and connect to Embodied Studio through their native agent harnesses. We record the token usage of each episode and estimate API cost from model-specific pricing $( \mathrm { F i g u r e 4 } )$ . We also use XPolicyLab [7] to integrate the vision-language-action model $\pi _ { 0 . 5 }$ [25] and the world action model InternW0-∆ [23] into Embodied Studio. These policies are evaluated on 29 RoboCha-40 tasks. R01 requires observation history across steps, while cooperation tasks require coordinated control of two robots, so we restrict evaluation to the remaining tasks supported by the policy interfaces. As RoboCha-40 provides no dedicated training dataset, we use released checkpoints without further fine-tuning on RoboCha-40. The supplementary material provides evaluation and adaptation details (Section C).
+
+Table 2 RoboCha-40 Benchmark Leaderboard. Cells report success rate (%) / mean task score (0–100) for each subset. Robot-use agents are evaluated on 40 tasks, while VLA/WAM policies are integrated into Embodied Studio through XPolicyLab [7] and evaluated on 29 tasks, excluding R01 and cooperation tasks. Overall summarizes each evaluated task set, and N/A denotes not evaluated. Darker blue indicates higher success rates. The highest success rate and mean task score per column are bolded separately, including ties.
+
+<table><tr><td rowspan="2">Model</td><td colspan="4">Overall and Difficulty Levels</td><td colspan="4">Per-Capability Performance</td></tr><tr><td>Overall</td><td>L1</td><td>L2</td><td>L3</td><td>Reasoning</td><td>Dynamic</td><td>Precision</td><td>Cooperation</td></tr><tr><td colspan="9">Robot-use agents (40 tasks)</td></tr><tr><td>GPT-6.3 Astra</td><td>55.0% / 69.6</td><td>83.3% / 97.9</td><td>52.9% / 68.5</td><td>47.1% / 60.7</td><td>70.0% / 89.2</td><td>50.0% / 75.0</td><td>70.0% / 76.6</td><td>30.0% / 37.5</td></tr><tr><td>Claude Fable 5.2</td><td>40.0% / 52.3</td><td>66.7% / 83.3</td><td>47.1% / 54.1</td><td>23.5% / 39.6</td><td>60.0% / 72.3</td><td>20.0% / 46.5</td><td>50.0% / 52.0</td><td>30.0% / 38.5</td></tr><tr><td>GPT-6.2 Astra</td><td>37.5% / 53.8</td><td>83.3% / 95.8</td><td>41.2% / 62.7</td><td>17.6% / 29.9</td><td>60.0% / 74.0</td><td>30.0% / 67.6</td><td>30.0% / 36.5</td><td>30.0% / 37.0</td></tr><tr><td>Gemini 4 Neon</td><td>35.0% / 47.4</td><td>100.0% / 100.0</td><td>35.3% / 46.2</td><td>11.8% / 30.0</td><td>60.0% / 69.0</td><td>30.0% / 42.5</td><td>30.0% / 44.5</td><td>20.0% / 33.5</td></tr><tr><td>GPT-6.2 Sol</td><td>27.5% / 40.5</td><td>66.7% / 81.3</td><td>29.4% / 43.0</td><td>11.8% / 23.6</td><td>60.0% / 72.7</td><td>20.0% / 38.3</td><td>10.0% / 12.5</td><td>20.0% / 38.5</td></tr><tr><td>GPT-6 Astra</td><td>20.0% / 34.9</td><td>50.0% / 62.5</td><td>23.5% / 42.9</td><td>5.9% / 17.2</td><td>40.0% / 60.8</td><td>20.0% / 35.9</td><td>0.0% / 12.5</td><td>20.0% / 30.5</td></tr><tr><td>Claude Opus 5.5</td><td>12.5% / 23.2</td><td>50.0% / 52.1</td><td>11.8% / 19.9</td><td>0.0% / 16.3</td><td>30.0% / 44.0</td><td>20.0% / 37.3</td><td>0.0% / 6.0</td><td>0.0% / 5.5</td></tr><tr><td>GPT-6.1 Terra</td><td>10.0% / 28.9</td><td>33.3% / 68.8</td><td>11.8% / 31.2</td><td>0.0% / 12.6</td><td>30.0% / 52.9</td><td>0.0% / 36.8</td><td>0.0% / 10.0</td><td>10.0% / 16.0</td></tr><tr><td>Kimi K3.1</td><td>0.0% / 5.0</td><td>0.0% / 14.6</td><td>0.0% / 2.5</td><td>0.0% / 4.1</td><td>0.0% / 4.8</td><td>0.0% / 12.5</td><td>0.0% / 2.0</td><td>0.0% / 0.5</td></tr><tr><td>Grok 4.7</td><td>0.0% / 3.7</td><td>0.0% / 6.3</td><td>0.0% / 0.7</td><td>0.0% / 5.8</td><td>0.0% / 2.7</td><td>0.0% / 9.2</td><td>0.0% / 3.0</td><td>0.0% / 0.0</td></tr><tr><td colspan="9">VLA/WAM policies (29 tasks)</td></tr><tr><td>InternW0-Δ [23] (XPolicyLab)</td><td>0.0% / 2.0</td><td>0.0% / 2.5</td><td>0.0% / 3.8</td><td>0.0% / 0.1</td><td>0.0% / 0.2</td><td>0.0% / 3.8</td><td>0.0% / 2.0</td><td>N/A</td></tr><tr><td> $\pi_{0.5}$  [25] (XPolicyLab)</td><td>0.0% / 1.1</td><td>0.0% / 0.0</td><td>0.0% / 2.8</td><td>0.0% / 0.0</td><td>0.0% / 3.7</td><td>0.0% / 0.0</td><td>0.0% / 0.0</td><td>N/A</td></tr></table>
+
+## 4.2 Benchmark Results
+
+Our RoboCha-40 leaderboard (Table 2) reports overall success rates and mean task scores, with breakdowns by capability dimension and dificulty level. GPT-6.3 Astra leads on both overall metrics, achieving 55.0% success and a mean task score of 69.6. Its L3 success rate of 47.1% is twice that of the next best configuration at this level, Claude Fable 5.2 (23.5%), yet it completes only three of the ten cooperation tasks. The analyses focus on the strengths and limitations of current RUAs.
+
+Analysis 1. Reasoning tasks are a relative strength for most configurations. Most configurations achieve their highest mean task score on reasoning tasks. GPT-6.3 Astra reaches 70.0% success in this dimension, and four other configurations reach 60.0%. Action selection in these tasks often requires interpreting rules, inferring spatial relations from visual observations, or tracking task state across steps. Policies must translate these judgments into actions that satisfy task constraints and advance the goal. This relative strength is consistent with the strong multimodal reasoning capabilities of MLLMs.
+
+Analysis 2. Cooperation and precision tasks remain the hardest for current configurations. Each configuration’s lowest mean task score falls on one of the two. No configuration exceeds 30.0% success on cooperation, where the highest mean task score is only 38.5. These tasks require a single policy to coordinate interdependent actions of two robots, and an error by either robot can stall progress for both. Precision instead separates the strongest configuration from the rest: GPT-6.3 Astra reaches 70.0% success, while six of the other nine configurations reach at most 10.0%, so precise alignment, controlled contact, and stability during and after manipulation remain dificult for most policies.
+
+Analysis 3. Higher difficulty levels separate configurations that tie at L1. GPT-6.3 Astra and GPT-6.2 Astra both reach 83.3% success on L1, but 52.9% and 41.2% on L2 and 47.1% and 17.6% on L3. Claude Fable 5.2 and GPT-6.2 Sol likewise tie at 66.7% on L1 and diverge to 23.5% and 11.8% on L3. Even Gemini 4 Neon, which completes all six L1 tasks, completes only 11.8% of L3 tasks. Similar performance on simple or readily corrected operations therefore does not imply comparable reliability on tasks with interdependent stages and fewer opportunities for recovery.
+
+## 4.3 Effect of Thinking Effort
+
+From Low to High, the overall success rate of GPT-6.1 Sol rises from 10.0% to 27.5%, and its mean task score increases from 27.6 to 35.2. At Max, the mean score reaches 42.0 and the success rate remains at
+
+Table 3 Effect of thinking effort on RoboCha-40. Results for GPT-6.1 Sol at four thinking efort levels. Gray number give task counts. Within each metric and task set, bold and underline mark the highest and second-highest distinct values across efort levels, including ties. Zero success rates are not underlined.
+
+<table><tr><td rowspan="2">Effort#Tasks</td><td rowspan="2">All40</td><td colspan="3">Difficulty</td><td colspan="4">Capability</td></tr><tr><td>L16</td><td>L217</td><td>L317</td><td>Reas.10</td><td>Dyn.10</td><td>Prec.10</td><td>Coop.10</td></tr><tr><td colspan="9">Success rate (%)</td></tr><tr><td>Low</td><td>10.0</td><td>50.0</td><td>5.9</td><td>0.0</td><td>10.0</td><td>10.0</td><td>0.0</td><td>20.0</td></tr><tr><td>Medium</td><td>17.5</td><td>33.3</td><td>29.4</td><td>0.0</td><td>30.0</td><td>20.0</td><td>0.0</td><td>20.0</td></tr><tr><td>High</td><td>27.5</td><td>66.7</td><td>35.3</td><td>5.9</td><td>50.0</td><td>30.0</td><td>10.0</td><td>20.0</td></tr><tr><td>Max</td><td>27.5</td><td>50.0</td><td>41.2</td><td>5.9</td><td>50.0</td><td>20.0</td><td>10.0</td><td>30.0</td></tr><tr><td colspan="9">Mean task score (0–100)</td></tr><tr><td>Low</td><td>27.6</td><td>58.3</td><td>30.9</td><td>13.6</td><td>52.3</td><td>25.7</td><td>12.0</td><td>20.5</td></tr><tr><td>Medium</td><td>30.4</td><td>60.4</td><td>44.9</td><td>5.3</td><td>51.3</td><td>46.8</td><td>2.5</td><td>21.0</td></tr><tr><td>High</td><td>35.2</td><td>75.0</td><td>43.4</td><td>13.0</td><td>65.0</td><td>40.9</td><td>14.5</td><td>20.5</td></tr><tr><td>Max</td><td>42.0</td><td>70.8</td><td>53.7</td><td>20.2</td><td>68.8</td><td>48.8</td><td>19.0</td><td>31.5</td></tr><tr><td colspan="9">Mean output tokens per task (k)</td></tr><tr><td>Low</td><td>39.6</td><td>13.5</td><td>35.5</td><td>53.0</td><td>52.1</td><td>9.2</td><td>40.2</td><td>56.9</td></tr><tr><td>Medium</td><td>37.0</td><td>16.5</td><td>35.3</td><td>45.8</td><td>35.7</td><td>17.9</td><td>45.1</td><td>49.2</td></tr><tr><td>High</td><td>66.8</td><td>22.7</td><td>67.7</td><td>81.4</td><td>77.0</td><td>22.4</td><td>72.2</td><td>95.5</td></tr><tr><td>Max</td><td>160.2</td><td>51.1</td><td>147.0</td><td>211.8</td><td>152.1</td><td>90.2</td><td>219.7</td><td>178.7</td></tr></table>
+
+27.5% (Table 3). Reasoning shows the largest increase in success among the four capabilities, suggesting that additional deliberation helps when action selection depends on interpreting task rules and visual evidence. Completion gains are strongest at L2, where successive decisions often allow local corrections. Together, these results are consistent with extra reasoning improving action selection while opportunities for recovery remain. L3 places greater demands on maintaining constraints across interdependent stages, so better intermediate decisions may still be insuficient to complete a task. The higher L3 scores at Max, without an increase in success, are consistent with this limitation. Token use further distinguishes progress from completion: L3 and precision consume substantially more output at Max without higher success, while dynamic manipulation records fewer completions. Thus, the benefits of additional reasoning depend on whether improved decisions can be carried through to successful physical execution. Max raises mean scores across all four capabilities at 2.4 times the overall output token use of High, yielding greater partial progress.
+
+## 4.4 Cost-Performance Trade-off
+
+We compare overall success with the mean estimated API cost per episode on RoboCha-40 (Figure 4). The cost Pareto frontier consists of four GPT configurations, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra, and GPT-6.3 Astra, at about \$1.4 to \$6.7 per episode. GPT-6.3 Astra achieves the highest success rate at the upper end of this range, and no configuration with a higher per-episode cost exceeds its success rate. Claude Fable 5.2 has the same input and output list prices as GPT-6.3 Astra but costs nearly four times as much per episode, suggesting that cost diferences depend more on token consumption than on pricing. Most of the cost comes from failed episodes, which account for 53% of the total for GPT-6.3 Astra and more than 75% for every other configuration. An episode ends once the task is completed, whereas about 72% of failed episodes continue until the action or simulation-time budget is exhausted. Among configurations with nonzero success, the cost per solved task ranges from about \$7 for GPT-6.2 Sol to about \$100 for GPT-6 Astra. On RoboCha-40, a higher per-episode cost therefore does not necessarily indicate higher success and may instead reflect more episodes that exhaust their budgets without completing the task.
+
+## 4.5 Task Editing and Difficulty Variants
+
+Using Embodied Studio, we edit three original RoboCha-40 task packages to create two progressively more demanding variants, V1 and V2, for each task. These edits increase turntable speed in D10 (Rotating Cup Ball Drop), shufle rounds in R01 (Cup Shufling and Ordered Reveal), and the shortest solution length in R02 (Sliding Number Puzzle). We evaluate GPT-6 Astra and Claude Opus 5.5 on the base tasks and both variants. As shown in Table 4, the mean score over the three tasks falls with each harder variant, from 76.67 on the base tasks to 55.00 on V1 and 43.33 on V2 for GPT-6 Astra, and from 73.33 to 38.89 and 34.44 for Claude Opus 5.5. Strong base-task performance thus does not consistently carry over to the harder variants. First, the variants distinguish policies that tie on the base task. Both models score 50 on the original D10, but as rotation accelerates, GPT-6 Astra scores 75 and 50, whereas Claude Opus 5.5 falls to 0 on both variants, exposing a diference under tighter timing requirements. Second, maintaining performance depends on the demand being increased. GPT-6 Astra holds its D10 score but falls from 100 to 30 and then 20 on R01 as shufle rounds increase. Claude Opus 5.5 still scores 70 on both R01 variants but falls from 80 to 46.67 and then 33.33 on the longer R02 puzzles. These results suggest that tighter timing requirements and longer tracking or solution sequences probe diferent limits that are less apparent in the base results. By preserving task goals while increasing specific demands, Embodied Studio turns existing task packages into more discriminating physical challenges, supporting continued evaluation as policy capabilities advance.
+
+Table 4 Performance across task variants. Rubric-based scores (0–100) for GPT-6 Astra and Claude Opus 5.5 on original tasks (Base) and edited variants V1 and V2. Parameters follow Base/V1/V2 order: D10 (Rotating Cup Ball Drop), turntable speed (1, 1.25, 1.5)× Base; R01 (Cup Shufling and Ordered Reveal), (6, 8, 10) shufle rounds; R02 (Sliding Number Puzzle), shortest solutions of (30, 40, 50) single-tile moves. Mean Score averages the three tasks; bold marks row maxima within each model.
+
+<table><tr><td rowspan="2">Task</td><td colspan="3">GPT-6 Astra</td><td colspan="3">Claude Opus 5.5</td></tr><tr><td>Base</td><td>V1</td><td>V2</td><td>Base</td><td>V1</td><td>V2</td></tr><tr><td>D10</td><td>50</td><td>75</td><td>50</td><td>50</td><td>0</td><td>0</td></tr><tr><td>R01</td><td>100</td><td>30</td><td>20</td><td>90</td><td>70</td><td>70</td></tr><tr><td>R02</td><td>80</td><td>60</td><td>60</td><td>80</td><td>46.67</td><td>33.33</td></tr><tr><td>Mean Score</td><td>76.67</td><td>55.00</td><td>43.33</td><td>73.33</td><td>38.89</td><td>34.44</td></tr></table>
+
+## 5 Conclusion
+
+We introduced Embodied Studio, an end-to-end platform for flexible, agent-driven robotic task generation and closed-loop evaluation of RUAs. The platform turns user specifications into executable, editable tasks that share a common evaluation interface. We used Embodied Studio to build RoboCha-40, comprising 40 tasks across four capability dimensions and three dificulty levels. Across 10 RUA configurations, the strongest achieves 55.0% overall success and only 30.0% on cooperation tasks. As policy capabilities advance, Embodied Studio enables researchers to expand the physical challenges used for evaluation through new task mechanisms and dificulty variants.
+
+Limitations and future work. The platform currently supports only gripper-equipped robots. We plan to accommodate dexterous hands and other embodiments, with tasks requiring fine finger control and coordination across embodiments. Policy evaluation feedback will guide new tasks and dificulty variants in RoboCha-40 to assess emerging capabilities and persistent limitations as RUAs rapidly advance.
+
+## References
+
+[1] Pranjal Aggarwal and Sean Welleck. Gym-anything for robotics: Scaling physical simulations with digital agents. arXiv preprint arXiv:2610.40565, 2026.
+
+[2] Anthropic. Introducing Claude Fable 5.2 and Claude Mythos 5.2. Model release, nov 2026. https://www. anthropic.com/claude-fable-and-mythos-5-2.
+
+[3] Rahul K. Arora, Jason Wei, Rebecca Soskin Hicks, Preston Bowman, Joaquin Quiñonero-Candela, Foivos Tsimpourlas, Michael Sharman, Meghan Shah, Andrea Vallone, Alex Beutel, Johannes Heidecke, and Karan Singhal. Healthbench: Evaluating large language models towards improved human health, 2025. https://arxiv. org/abs/2505.08775.
+
+[4] ARXrobotics. Arxrobotics github repository. https://github.com/ARXroboticsX, 2025.
+
+[5] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge, Zhenyu Gu, et al. Robotwin 2.0: A scalable data generator and benchmark with strong domain randomization for robust bimanual robotic manipulation. arXiv preprint arXiv:2506.18088, 2025.
+
+[6] Tianxing Chen, Yue Chen, Zixuan Li, Junyuan Tang, Kailun Su, Haoran Lu, Weijie Wan, Baijun Chen, Songling Liu, Haowen Yan, et al. Robodojo: A unified sim-and-real benchmark for comprehensive evaluation of generalist robot manipulation policies. arXiv preprint arXiv:2607.04434, 2026.
+
+[7] Tianxing Chen, Yue Chen, Tian Nian, Zijian Cai, Guangyu Chen, Wenwei Lin, Qiwei Liang, Zanxin Chen, Peicheng Xiang, Kailun Su, et al. Xpolicylab: A unified standard and open ecosystem for robot policy evaluation and deployment. arXiv e-prints, pages arXiv–2608, 2026.
+
+[8] Liu Dai, Haina Wang, Weikang Wan, and Hao Su. Manitaskgen: A comprehensive task generator for benchmarking and improving vision-language agents on embodied decision-making. arXiv preprint arXiv:2505.20726, 2025.
+
+[9] Yinpei Dai, Hongze Fu, Jayjun Lee, Yuejiang Liu, Haoran Zhang, Jianing Yang, Chelsea Finn, Nima Fazeli, and Joyce Chai. Robomme: Benchmarking and understanding memory for robotic generalist policies. arXiv preprint arXiv:2603.04639, 2026.
+
+[10] Galaxea Dynamics. Galaxea R1 Pro: 7-DoF dual-arm wheeled humanoid robot. https://galaxea-dynamics.com/ products/galaxea-r1-pro-7-dof-dual-arm-wheeled-universal-humanoid-robot, 2025.
+
+[11] Jiayuan Gu, Fanbo Xiang, Xuanlin Li, Zhan Ling, Xiqiang Liu, Tongzhou Mu, Yihe Tang, Stone Tao, Xinyue Wei, Yunchao Yao, et al. Maniskill2: A unified benchmark for generalizable manipulation skills. arXiv preprint arXiv:2302.04659, 2023.
+
+[12] Pu Hua, Minghuan Liu, Annabella Macaluso, Yunfeng Lin, Weinan Zhang, Huazhe Xu, and Lirui Wang. Gensim2: Scaling robot data generation with multi-modal and reasoning llms. arXiv preprint arXiv:2410.03645, 2024.
+
+[13] Zhening Huang, Yueyan Li, Johnathan Chiu, Xiaoyang Lyu, Matt Zhou, Yuxin Yao, Joan Lasenby, and Shangzhe Wu. Litereality-agent: An agentic system for interactable 3d indoor scene reconstruction. arXiv preprint arXiv:2610.01863, 2026.
+
+[14] Stephen James, Zicong Ma, David Rovick Arrojo, and Andrew J Davison. Rlbench: The robot learning benchmark & learning environment. IEEE Robotics and Automation Letters, 5(2):3019–3026, 2020.
+
+[15] Jack B Jedlicki, Amish Sethi, and Heng Yang. Can a frontier vlm serve as a robot policy for memory-dependent manipulation? arXiv preprint arXiv:2610.17350, 2026.
+
+[16] Joint Research Team, Zhongang Cai, Ziang Cao, Tailai Chen, Han Chong Chua, Linjun Dai, Hanming Deng, Hokin Deng, Haiwen Diao, Chenjing Ding, et al. Has gpt-6-astra achieved embodied intelligence? arXiv preprint arXiv:2610.22471, 2026.
+
+[17] Haoqiang Kang, Xiaokang Ye, Yuhan Liu, Siddhant Hitesh Mantri, Lingjun Mao, James Fleming, Drishti Regmi, and Lianhui Qin. Simworld studio: Automatic environment generation with evolving coding agent for embodied agent learning. arXiv preprint arXiv:2605.09423, 2026.
+
+[18] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-tuning vision-language-action models: Optimizing speed and success. arXiv preprint arXiv:2502.19645, 2025.
+
+[19] Chengshu Li, Ruohan Zhang, Josiah Wong, Cem Gokmen, Sanjana Srivastava, Roberto Martín-Martín, Chen Wang, Gabrael Levine, Michael Lingelbach, Jiankai Sun, et al. Behavior-1k: A benchmark for embodied ai with 1,000 everyday activities and realistic simulation. In Conference on Robot Learning, pages 80–93. PMLR, 2023.
+
+[20] Chunru Lin, Hongxin Zhang, Fenghao Yu, Zhehuan Chen, Thomas L Grifiths, Yejin Choi, David Held, and Chuang Gan. Robowits: Unexpected challenges for robotic creative problem solving. arXiv preprint arXiv:2605.30326, 2026.
+
+[21] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. Libero: Benchmarking knowledge transfer for lifelong robot learning. Advances in Neural Information Processing Systems, 36:44776–44791, 2023.
+
+[22] Oier Mees, Lukas Hermann, Erick Rosete-Beas, and Wolfram Burgard. Calvin: A benchmark for languageconditioned policy learning for long-horizon robot manipulation tasks. IEEE Robotics and Automation Letters, 7 (3):7327–7334, 2022.
+
+[23] Xingyu Miao, Zizun Li, Baole Fang, Kaiwen Song, Tenghui Wang, Hanxue Zhang, Yating Wang, Xudong Li, Yuping He, Xueyuan Wei, Chao Gao, Xijie Yang, Yingxiang Xu, Kerui Ren, Wenqi Guo, Jianjun Zhou, Xinzhe Wang, Weiguang Zhao, Ni Yang, Zetao Cai, Yufei Xue, Hengjie Li, Zeyu He, Yuanzhen Zhou, Rong Fu, Jianyang Zhang, Siwei Cui, Fuxian Huang, Yunsong Zhou, Xing Gao, Yifei Yao, Qiaojun Yu, Kailin Li, Ming Zhou, Mu Huang, Xinyue Li, Wenze Cui, Bingqi Jiang, Xueyue Zhu, Junting Dong, Haoyu Guo, Tao Lu, Mulin Yu, Bowen Zhou, Bin Zhao, Tianfan Xue, Weinan Zhang, and Chunhua Shen. Internw0-δ: A world action model bridging predictive dynamics and actions with 20k+ hours of open data, 2026. https://arxiv.org/abs/2609.31394.
+
+[24] Soroush Nasiriany, Abhiram Maddukuri, Lance Zhang, Adeet Parikh, Aaron Lo, Abhishek Joshi, Ajay Mandlekar, and Yuke Zhu. Robocasa: Large-scale simulation of everyday tasks for generalist robots. arXiv preprint arXiv:2406.02523, 2024.
+
+[25] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, James Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili Yu, and Ury Zhilinsky. π<sub>0.5</sub>: a vision-language-action model with open-world generalization, 2025. https: //arxiv.org/abs/2504.16054.
+
+[26] Yiran Qin, Li Kang, Xiufeng Song, Zhenfei Yin, Xiaohong Liu, Xihui Liu, Ruimao Zhang, and Lei Bai. Robofactory: Exploring embodied agent collaboration with compositional constraints. In 2025 IEEE/CVF International Conference on Computer Vision (ICCV), pages 10075–10085. IEEE, 2025.
+
+[27] Giulio Starace, Oliver Jafe, Dane Sherburn, James Aung, Jun Shern Chan, Leon Maksin, Rachel Dias, Evan Mays, Benjamin Kinsella, Wyatt Thompson, Johannes Heidecke, Amelia Glaese, and Tejal Patwardhan. Paperbench: Evaluating ai’s ability to replicate ai research, 2025. https://arxiv.org/abs/2504.01848.
+
+[28] Lirui Wang, Yiyang Ling, Zhecheng Yuan, Mohit Shridhar, Chen Bao, Yuzhe Qin, Bailin Wang, Huazhe Xu, and Xiaolong Wang. Gensim: Generating robotic simulation tasks via large language models. In International Conference on Learning Representations, volume 2024, pages 4890–4924, 2024.
+
+[29] Yufei Wang, Zhou Xian, Feng Chen, Tsun-Hsuan Wang, Yian Wang, Katerina Fragkiadaki, Zackory Erickson, David Held, and Chuang Gan. Robogen: Towards unleashing infinite data for automated robot learning via generative simulation. arXiv preprint arXiv:2311.01455, 2023.
+
+[30] Bingchuan Wei, Bingqi Huang, Jingheng Ma, Zeyu zhang, and Sen Cui. Fate: Closed-loop feasibility-aware task generation with active repair for physically grounded robotic curricula, 2026. https://arxiv.org/abs/2603.01505.
+
+[31] Xiaoyu Xiong, Tsun-Hsuan Wang, Yi-Ling Qiao, Tao Du, and Minchen Li. Text2sim: Agentic physics-based simulation generation with distilled expertise. arXiv preprint arXiv:2609.36593, 2026.
+
+[32] Yue Yang, Fan-Yun Sun, Luca Weihs, Eli VanderBilt, Alvaro Herrasti, Winson Han, Jiajun Wu, Nick Haber, Ranjay Krishna, Lingjie Liu, Chris Callison-Burch, Mark Yatskar, Aniruddha Kembhavi, and Christopher Clark. Holodeck: Language guided generation of 3d embodied ai environments. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 16227–16237, June 2024.
+
+[33] Weirui Ye, Fangchen Liu, Zheng Ding, Yang Gao, Oleh Rybkin, and Pieter Abbeel. Video2policy: Scaling up manipulation tasks in simulation through internet videos. arXiv preprint arXiv:2502.09886, 2025.
+
+[34] Shiduo Zhang, Zhe Xu, Peiju Liu, Xiaopeng Yu, Yuan Li, Qinghui Gao, Zhaoye Fei, Zhangyue Yin, Zuxuan Wu, Yu-Gang Jiang, et al. Vlabench: A large-scale benchmark for language-conditioned robotics manipulation with long-horizon reasoning tasks. In 2025 IEEE/CVF International Conference on Computer Vision (ICCV), pages 11142–11152. IEEE, 2025.
+
+## Appendix
+
+## A Embodied Studio Implementation
+
+## A.1 Task Specification
+
+## 1. Input Package
+
+Users provide task.yaml and the files it references in a directory. The YAML specifies the target scene, embodiment configuration, task goal, and execution conditions such as an action budget. For RoboCha-40, the specification also includes task rules and a task-specific scoring rubric. Users can describe the scene and goal at a high level and leave implementation details to the authoring agent, or specify object dimensions, physical parameters, and simulation settings.
+
+## 2. Fields and Defaults
+
+Table 5 Required fields in task.yaml for RoboCha-40. Keys are relative to the listed YAML group. File paths are relative to the input directory.
+
+<table><tr><td>YAML group</td><td>Key</td><td>Purpose</td></tr><tr><td>task</td><td>title</td><td>Names the task.</td></tr><tr><td>references</td><td>file</td><td>Points to a visual reference file.</td></tr><tr><td>scene</td><td>description</td><td>Describes the scene and its initial state.</td></tr><tr><td>robots</td><td>preset</td><td>Selects the robot embodiment.</td></tr><tr><td>evaluation</td><td>goal</td><td>Defines the task goal and success condition.</td></tr><tr><td>evaluation</td><td>rules</td><td>Specifies task constraints such as action order.</td></tr><tr><td>evaluation.scoreng</td><td>description</td><td>Defines the task-specific scoring rubric.</td></tr><tr><td>evaluation.episode</td><td>max_action_steps</td><td>Sets the maximum number of control intervals.</td></tr><tr><td>evaluation.policy_inputs</td><td>instruction</td><td>Provides the instruction given to the policy.</td></tr></table>
+
+Visual references. Include at least one reference for the initial scene, with a file for each entry. A single reference defaults to initial for both ID and role. With multiple references, each needs a unique id, and at least one must use initial as its ID or role.
+
+Field constraints. Embodied Studio assigns the task ID if omitted. Specify one or two robot entries, each with a supported preset (arx\_x5 or r1pro). Both arms are active by default. Each supplied interaction and scoring block requires a description. Each supplied attachment requires a file and a description.
+
+Execution and scoring. The action budget must be a positive integer. Users may also limit simulation time, wall-clock time, decision cycles, and model calls. The control and physics frequencies default to the values for the selected robot presets. The physics frequency must be an integer multiple of the control frequency. For tasks outside RoboCha-40, Embodied Studio uses a default rule of 100 on success and 0 otherwise if scoring is omitted.
+
+## 3. Construction and Evaluation Inputs
+
+The authoring agent uses the specification and visual references to construct the task. During evaluation, the policy receives the instruction in policy\_inputs and live observations. Compatible RUAs may also receive goal or demonstration references explicitly selected in vlm\_context. In R02, the reference image guides construction, and the policy observes the goal display in the simulation scene (Section A.4). Figure 5 gives the complete R02 specification.
+
+Figure 5 Task specification for Sliding Number Puzzle (R02). The listing reproduces the complete input task.yaml.  
+```txt
+R02 task.yaml
+Lines 1-56 of 105
+
+task:
+    id: R02
+    title: Sliding Number Puzzle
+
+references:
+    - id: initial
+    file: references/r02-puzzle.png
+    description: Initial board arrangement and rear goal display.
+
+scene:
+    description: |-
+    Place a fixed 4×4 board on a 1.30 m × 1.10 m × 0.04 m table. Center the tabletop at X = 0, Y = 0, with its top at Z = 0.765 m. Center the board at X = 0, Y = -0.13 m.
+    Tiles face the robot. The board is 312 mm square with a 72 mm cell pitch.
+
+Initial board (0 denotes the empty cell):
+    5 1 6 2
+    10 7 8 3
+    0 11 12 15
+    14 9 13 4
+
+The rear display is centered at [0, 0.17, 0.985] m and shows the goal:
+    1 2 3 4
+    5 6 7 8
+    9 10 11 12
+    13 14 15 0
+
+Use 70 × 70 × 14 mm white numbered tile bodies, 40 × 40 × 14 mm top pads, 8 mm cross slots, 6 mm diameter × 12 mm round guide stems, and 24 mm diameter × 2 mm round captive feet. Retain the 8 mm continuous bottom base and 2 mm deck. The base and deck center heights are 769 and 780 mm. The tile body, stem, foot, and pad center heights are 788, 780, 776, and 802 mm, respectively.
+
+interactions:
+    - id: physical_sliding
+    description: |-
+    Robot contact pushes tiles along the slots. Keep passive X/Y translation using undriven D6 constraints that lock vertical motion and all rotations. Preserve bearing support and reliable passive stopping after the robot separates. Tune permitted friction and passive dissipation within the specified geometry. The passive dissipation is a uniform viscous drag on each tile's X/Y velocity, F = -200 s^-1 × m × v, that the task code applies before every physics step, independent of cell, score, contact and commands. Use no drives, snapping, automatic centering, pose or velocity resets, or state-dependent axis switching.
+
+robots:
+    - preset: arx_x5
+    setup: |-
+    Use one canonical dual-arm ARX X5 with preset initial joints. Left and right bases are at [-0.30, -0.45, 0.765] m and [0.30, -0.45, 0.765] m, both with +90° yaw. Keep the canonical wrist camera mounts. The head camera is at [0, -0.41, 1.308] m with Euler angles [40°, 0°, 0°].
+```
+
+```txt
+evaluation:
+goal: The fifteen numbered tiles are settled in their target cells and the lower-right cell is empty.
+
+rules: |-
+Start from the fixed board with no randomization. The initial score is 0.
+The policy observes normal live robot cameras, proprioception and the
+rear goal display. Keep construction materials and solutions private.
+
+Either arm may push a tile adjacent to the blank or a contiguous straight
+row or column of tiles one cell toward its end blank. Ordinary contact,
+blockage, retries, incomplete pushes and backtracking are allowed.
+These actions do not trigger a violation termination.
+Count one move for each completed tile-cell slide, including each tile
+in a chain. Keep this count for diagnostics only.
+
+End on stable restoration, budget exhaustion or voluntary stop.
+Use the current score at termination. Model waiting does not advance
+simulation. Track a wall-clock cutoff separately, starting at the first
+ready-scene observation and including inference waits.
+
+scoring:
+description: |-
+Score = 100 × K / 15. K is the number of correctly numbered tiles that
+are unambiguously in their target cells, supported by the deck and
+settled, also while the robot touches it. Allow normal mechanical
+clearance. A moving tile or one between cells earns no credit. Calibrate
+cell assignment and settling tolerances against the actual clearance and
+solver noise.
+
+Use the current state throughout. A tile loses credit if displaced.
+Stable restoration of all 15 tiles earns 100, with no completion or
+withdrawal bonus. The 24-hour wall-clock cutoff only stops a stalled run and
+is reported as a fault to rerun, without adding control steps.
+
+episode:
+max_action_steps: 2500
+max_simulation_seconds: 100
+max_decision_cycles: 2500
+episode_wall_time_s: 86400
+control_frequency_hz: 25
+physics_frequency_hz: 250
+
+policy_inputs:
+instruction: >-
+Slide the numbered tiles within the board to match the rear goal display:
+1-15 in row-major order, with the blank in the lower-right corner. Push a
+tile adjacent to the blank, or a straight contiguous chain with the blank
+at its end, one cell toward the blank. Finish with all fifteen tiles
+correctly positioned and settled.
+```
+
+## A.2 Task Construction and Review
+
+## 1. Task Authoring and Runtime Checks
+
+The authoring agent uses the task specification and visual references (Section A.1) for both scene construction and Task Setting in a single session. It builds editable scene geometry in Blender using applicable methods from the construction library and configures physical mechanisms in Isaac Sim. During Task Setting, the agent connects the robots to their controllers, defines camera observations and reset behavior, and implements the scoring function. Before independent task-quality review, Embodied Studio loads and resets the task in simulation, checks that the required observations are available, executes robot control commands, and calls the scoring function. The platform also verifies that the runtime uses the execution budgets and the control and physics frequencies specified for the task. The first version that passes these checks serves as the starting point for task-quality review.
+
+## 2. Independent Review and Revision
+
+The Appearance Critic and the Task-Quality Critic review the task in read-only sessions separate from the authoring agent. The Appearance Critic checks rendered views against the task specification and visual references. Further appearance refinement is optional once the specified visual requirements are met. The Task-Quality Critic examines the implementation and simulation evidence against the task specification. The review can include targeted simulation checks of representative core interactions or tests selected by the user. Verification explicitly required by the task specification remains in scope. For Sliding Number Puzzle (R02), a simulation check verifies that the deck supports the tiles after reset, a condition used by the scoring function (Section A.4).
+
+Critic findings identify the relevant task requirement and cite evidence from the implementation or simulation. The critic can request further evidence when a finding is inconclusive. For confirmed defects, the authoring agent revises the task and reruns the afected checks. The critic then reassesses the findings on the revised version. A task is accepted once the required appearance and task-quality checks are satisfied and confirmed defects are resolved. The construction settings and review budgets are reported in the main paper (Section 4.1). For RoboCha-40, we export accepted tasks as standardized task packages (Section A.3) and then manually check task behavior and scoring correctness.
+
+## A.3 Task Packages and Evaluation Infrastructure
+
+After a task is accepted, Embodied Studio exports it as a standardized task package containing the simulation scene, task logic, scoring function, and runtime configuration. The evaluator loads a saved task version and uses shared runtime interfaces to initialize the scene, obtain observations, execute robot control commands, and score the episode. These interfaces allow tasks with diferent scenes, embodiments, and scoring rules to use the same evaluation infrastructure. Embodied Studio provides two export profiles. The Runtime package contains the files needed for evaluation. The Full package also retains the task specification, visual references, editable scene sources, and rebuild settings for subsequent editing.
+
+## 1. Task Package Profiles
+
+Users can import a Full package and revise the task specification. The authoring agent updates the existing task accordingly, and the edited task is exported as a new version after review and acceptance. The original saved version remains available as a fixed evaluation reference. Tables 6 and 7 list representative files and directories in each profile.
+
+Table 6 Runtime task package. Paths are relative to the archive root.
+
+<table><tr><td>Path</td><td>Function</td></tr><tr><td>task/task.json</td><td>Task manifest recording the task identity, version, and file inventory.</td></tr><tr><td>task/task.py</td><td>Task logic, including reset behavior and episode termination conditions.</td></tr><tr><td>task/task.yml</td><td>Task configuration, including policy inputs and execution budgets.</td></tr><tr><td>task/task_index.yml</td><td>Index linking the task to its robot, camera, and scene configurations.</td></tr><tr><td>task/score.py</td><td>Scoring function that implements the task scoring rules.</td></tr><tr><td>task/assets/</td><td>Simulation scene and task-specific assets.</td></tr><tr><td>task/env_cfg/</td><td>Robot, camera, and simulator configuration.</td></tr><tr><td>task/layout/</td><td>Fixed initial layouts from which episodes start.</td></tr><tr><td>assets/</td><td>Shared resources supplied with the archive.</td></tr></table>
+
+Table 7 Full task package. Representative paths in a portable export, relative to the archive root.
+
+<table><tr><td>Path</td><td>Function</td></tr><tr><td>bundle.json</td><td>Archive manifest identifying the evaluation files, resource directory, and editable project entry point.</td></tr><tr><td>task/</td><td>The same evaluation contents as in the Runtime package.</td></tr><tr><td>resources/</td><td>Shared resources supplied with the archive.</td></tr><tr><td>editable/project/</td><td>Editable scene sources.</td></tr><tr><td>editable/project/rebuild/</td><td>Instructions and settings for rebuilding the scene.</td></tr><tr><td>editable/project/task-input/</td><td>The saved task.yaml and its referenced files, including visual references.</td></tr></table>
+
+## 2. Shared Runtime Interfaces
+
+At the start of evaluation, the evaluator reads the task manifest and runtime configuration from either a Runtime or a Full package. It resolves the required assets, loads the simulation scene, and initializes the specified robot controllers and cameras. It then calls the task reset logic to establish the initial episode state. For a given task version, both package profiles provide the same evaluation contents, so the evaluator uses the same scene, task logic, and runtime settings.
+
+In closed-loop evaluation, the policy receives the task instruction. At each decision step, it receives taskspecified RGB views, robot state, and execution feedback, and returns commands in the platform-defined format. The runtime dispatches the commands to the corresponding robot controllers, advances the simulation, and returns updated observations and feedback for the next decision. For cooperation tasks, a centralized policy receives observations from all robots and issues a control or wait command for each. A shared control interval counts once toward the action budget even when multiple robots act concurrently. Model calls are counted separately. Waiting for a model response leaves simulated time unchanged and counts toward the wall-clock limit where applicable.
+
+The scoring function computes task scores from simulator states and events. The evaluator ends the episode according to the task-defined termination conditions and execution budgets, then records the final score, success outcome, and termination reason. A score of 100 counts as success. For a fixed task version, compatible policy adapters use the same runtime interfaces with the task definition, observation interfaces, robot controls, scoring rules, and execution budgets held fixed.
+
+## A.4 Task Generation Example
+
+We use Sliding Number Puzzle (R02) to show how Embodied Studio turns a task specification into an executable task package for closed-loop policy evaluation. The authoring agent uses the construction library to design guides that constrain tile motion under gripper contact, implements the scoring function from the puzzle rules, and revises the task using feedback from two independent critics. Figure 6 shows the visual reference, the resulting simulation scene, and the policy view.
+
+![](images/230b7f99bfe81f01c8ac1ef6c7c790a2010419df65bf912de83fa6ddeb229041.jpg)  
+(a) Reference Image
+
+![](images/7bec29228cd3b171d0aa73a9de3f74fe94aa03dbe6ac9bd570a0f63d07592ae3.jpg)  
+(b) Scene Overview
+
+![](images/b88b2cffea9f7492d282bdc5161683fbd5264e50b0e44ea8cf02f7efaa6e824a.jpg)  
+(c) Evaluation Overview  
+Figure 6 Sliding Number Puzzle (R02) in Embodied Studio. (a) Visual reference supplied with the task specification. (b) Simulation scene with the dual-arm ARX X5, puzzle board, and goal display. (c) Head-camera RGB observation during closed-loop policy evaluation.
+
+1. Task Specification. The R02 task specification (Section A.1) fixes the initial tile arrangement, board geometry, and embodiment configuration. The visual reference in Figure 6(a) shows the layout of the puzzle board and goal display. The policy must arrange the 15 numbered tiles in numerical order from left to right and top to bottom, leaving the lower-right cell of the 4 × 4 board empty. Either arm may push a tile adjacent to the empty cell or a straight chain of tiles with the empty cell at one end, moving each tile one cell toward it.
+
+2. Scene and Mechanism Construction. The authoring agent applies guidance on connectors and openings from the construction library to model the board and tile guides in Blender. Each tile has a 6 mm-diameter stem that runs through 8 mm-wide slots and a 24 mm-diameter foot retained beneath the deck. The agent checks the clearance between these parts before loading the scene in Isaac Sim. Passive planar joints allow horizontal translation and lock vertical motion and rotation. The gripper pushes the tiles, and the slots guide them along rows and columns. Figure 6(b) shows the resulting scene.
+
+3. Task Setting. The authoring agent binds the robot controllers, configures the head and wrist cameras, and implements a reset that restores the fixed initial arrangement. The policy receives the task instruction, RGB observations, and robot state. The deterministic scoring function computes 100K/15 from the current simulator state, where K counts tiles that unambiguously occupy their target cells, rest on the deck, and have settled. The function checks cell assignment, deck contact, and recent motion. A displaced tile loses its points. A score of 100 denotes success and ends the episode.
+
+4. Review and Revision. The Appearance Critic reviews rendered views against the visual reference. The Task-Quality Critic checks the task logic, scoring function, and evidence from simulation against the task specification (Section A.2). An initial simulation check found that the joints held the tiles at the intended height while the deck carried no measurable load. The authoring agent adjusted the contact margin and reran the checks to verify deck support and stability after reset. It also darkened the tile pads to match the reference and checked that the robot layout and reset behavior were preserved. The build record identifies full push-and-stop sequences as a separate interaction check.
+
+5. Package Export and Evaluation. After acceptance, Embodied Studio exports a Runtime package containing the simulation scene, robot configuration, task logic, and scoring function. The Full package also retains the editable scene and rebuild instructions (Section A.3). In closed-loop evaluation, the robot controllers execute policy commands, and the runtime returns new observations and execution feedback. The arms share an action budget of 2,500 control intervals, corresponding to 100 s of simulated time. Control runs at 25 Hz and physics simulation at 250 Hz. An episode ends when the board is stably restored, a budget is exhausted, or the policy stops. A separate 24-hour wall-clock limit serves only as a guard against stalled episodes. Figure 6(c) shows an observation from this loop.
+
+## A.5 Agent Prompts
+
+We present verbatim excerpts from the prompts for task construction, independent review, and policy evaluation. Scene construction and Task Setting take place in the same authoring session. The benchmark construction protocol is described in Section A.2.
+
+## Task Authoring Agent
+
+Scene construction
+
+“You are the Embodied Studio Scene Agent. Work as one coding agent. Interpret arbitrary text, reference images and selected video frames; author real Blender geometry, materials and layout in project-local Python. Use the supplied construction reference tools, then studio\_build\_blender to build and inspect the actual render. Read the build feedback and fix concrete problems locally.”
+
+“Prioritize correct basic physics requirements, main appearance and complete task-relevant coverage. Simplify incidental detail; do not spend efort polishing decoration while required geometry or interactions are missing. Do not omit hard objects or replace physical mechanisms with animation or scoring shortcuts.”
+
+## Task Setting
+
+“Read existing runtime files first and preserve user-confirmed task meaning, physics/scoring thresholds and timing unless the user explicitly changes them. Use a NEW task version for changed code, configuration or selected scene.” “Score the requested outcomes and necessary action history. Keep construction diagnostics separate: do not turn every measured contact force, instantaneous velocity or angle into a conjunctive score gate. Use only thresholds needed to distinguish the requested success/process from concrete failures, validate them on the actual asset, and expose clear unmet reasons. Preserve explicit stages, prohibitions and process requirements; never loosen them to manufacture success.”
+
+## Appearance Critic
+
+“You are Embodied Studio’s independent read-only appearance Critic. Compare the supplied native candidate images against the supplied reference images, original user request and enumerated main appearance requirements.”
+
+“Judge main shape, layout, color, required openings and visible functional structure. Examine part counts, orientation, proportions and connection relationships explicitly. Compare structure before material; improved texture cannot excuse a missing rail, wrong cavity or incorrect garment silhouette.”
+
+“Images cannot establish contact forces, valid physics, robot reachability, legal action history or task success. Do not claim any of those.”
+
+## Task-Quality Critic
+
+“You are an independent read-only task-quality critic, separate from the modifying author. [. . . ] Review actual task source, selected input, measurements and images for ONLY the requested domains.”
+
+“Every finding must quote an exact supplied requirement and cite actual supplied source/evidence IDs. Distinguish a reproduced defect from insuficient evidence. Never infer force/support from pictures or treat a model’s self-report as native proof. Never require a complete successful policy rollout, add a rule, repeat unchanged valid evidence or demand optional diagnostics. Review changed dependencies and reuse exact unafected evidence.”
+
+## Robot-Use Agent
+
+System prompt, single-robot tasks
+
+“You are a robot-use agent: you control the robot described below through its robot tools. Use only the task instruction, named camera images, robot state, execution feedback and robot tool definitions supplied in this session. Each turn, choose exactly one robot tool for the robot and return it as one JSON object in the decision format below, without commentary.”
+
+“The episode ends when its env steps run out; each observation reports how many remain.”
+
+Added for two-robot cooperation tasks
+
+“You control both robots as one team: each decision gives one action to each robot, both actions start together, and the next decision comes after both have finished.”
+
+## B RoboCha-40 Task Details
+
+## B.1 Overview
+
+RoboCha-40 comprises 40 tasks across four capability dimensions: Reasoning, Dynamic Manipulation, Precision, and Cooperation, with ten tasks per dimension. We assign each task one of three dificulty levels based on the complexity of the required operations, the dependencies between them, and how readily errors can be corrected. In L1 tasks, an error usually afects only one short operation or attempt. L2 tasks involve either a demanding single operation or a sequence in which errors can often be corrected within the afected step. In L3 tasks, early errors can afect later stages. Of the 40 tasks, six are L1, 17 are L2, and 17 are L3 (Table 8). Each task card lists the dificulty level, robot embodiments, and action budget in shared control intervals, along with a simulation-time limit where applicable. All tasks share a 24-hour wall-clock limit, which serves only as a guard against stalled episodes. A score of 100 denotes a successful episode.
+
+The Task and Scoring fields describe what the policy must do and how the task is scored. The Evaluation View (left) shows a head-camera frame recorded during evaluation. The Scene Overview (right) shows the full task setup, including the robots, workspace, and task objects.
+
+Table 8 Task index. In this table, ARX X5 denotes one fixed-base dual-arm setup using ARX X5 arms.
+
+<table><tr><td>ID</td><td>Task</td><td>Level</td><td>Robot configuration</td></tr><tr><td colspan="4">Reasoning</td></tr><tr><td>R01</td><td>Cup Shuffling and Ordered Reveal</td><td>L3</td><td>ARX X5</td></tr><tr><td>R02</td><td>Sliding Number Puzzle</td><td>L3</td><td>ARX X5</td></tr><tr><td>R03</td><td>Mirror-Guided Object Retrieval</td><td>L1</td><td>ARX X5</td></tr><tr><td>R04</td><td>Balancing a Scale</td><td>L2</td><td>ARX X5</td></tr><tr><td>R05</td><td>Three-View Object Selection and Placement</td><td>L1</td><td>ARX X5</td></tr><tr><td>R06</td><td>Tangram Silhouette Reconstruction</td><td>L3</td><td>ARX X5</td></tr><tr><td>R07</td><td>Three-View Block Reconstruction</td><td>L2</td><td>ARX X5</td></tr><tr><td>R08</td><td>4×4 Sudoku Completion</td><td>L2</td><td>ARX X5</td></tr><tr><td>R09</td><td>Ball Track Construction</td><td>L3</td><td>ARX X5</td></tr><tr><td>R10</td><td>Cube Net Reconstruction</td><td>L2</td><td>ARX X5</td></tr><tr><td colspan="4">Dynamic manipulation</td></tr><tr><td>D01</td><td>Bimanual Tilt Maze</td><td>L2</td><td>ARX X5</td></tr><tr><td>D02</td><td>Catching and Placing Rolling Balls</td><td>L2</td><td>ARX X5</td></tr><tr><td>D03</td><td>Closed-Loop Conveyor Sorting</td><td>L1</td><td>ARX X5</td></tr><tr><td>D04</td><td>Bimanual Granular Pouring</td><td>L2</td><td>ARX X5</td></tr><tr><td>D05</td><td>Paddle Shot on Goal</td><td>L3</td><td>ARX X5</td></tr><tr><td>D06</td><td>Size-Matched Ball Routing</td><td>L3</td><td>ARX X5</td></tr><tr><td>D07</td><td>Ping-Pong Ball Bouncing</td><td>L3</td><td>ARX X5</td></tr><tr><td>D08</td><td>Whack-a-Mole</td><td>L1</td><td>ARX X5</td></tr><tr><td>D09</td><td>Spring-Launched Cart Parking</td><td>L2</td><td>ARX X5</td></tr><tr><td>D10</td><td>Rotating Cup Ball Drop</td><td>L2</td><td>ARX X5</td></tr><tr><td colspan="4">Precision</td></tr><tr><td>P01</td><td>LEGO Brick Assembly</td><td>L3</td><td>ARX X5</td></tr><tr><td>P02</td><td>Sequential Panel Lacing</td><td>L3</td><td>ARX X5</td></tr><tr><td>P03</td><td>Cloth Hanging with a Clothespin</td><td>L2</td><td>ARX X5</td></tr><tr><td>P04</td><td>Eyeglass Folding and Case Closure</td><td>L2</td><td>ARX X5</td></tr><tr><td>P05</td><td>Towel Folding and Storage</td><td>L3</td><td>ARX X5</td></tr><tr><td>P06</td><td>Stable Tower Block Extraction</td><td>L3</td><td>ARX X5</td></tr><tr><td>P07</td><td>Bolt-Nut Matching and Threading</td><td>L3</td><td>ARX X5</td></tr><tr><td>P08</td><td>Tool-Assisted Box Retrieval</td><td>L2</td><td>ARX X5</td></tr><tr><td>P09</td><td>Bimanual Three-Prong Plug Insertion</td><td>L3</td><td>ARX X5</td></tr><tr><td>P10</td><td>Dial Pointer Alignment</td><td>L1</td><td>ARX X5</td></tr><tr><td colspan="4">Cooperation</td></tr><tr><td>C01</td><td>Cooperative Ball Transport with a Cloth</td><td>L3</td><td>2 R1 Pro</td></tr><tr><td>C02</td><td>Cooperative Cup Packing and Delivery</td><td>L2</td><td>ARX X5 + R1 Pro</td></tr><tr><td>C03</td><td>Cooperative Bedsheet Folding and Storage</td><td>L3</td><td>2 R1 Pro</td></tr><tr><td>C04</td><td>Cooperative Table Folding and Transport</td><td>L3</td><td>2 R1 Pro</td></tr><tr><td>C05</td><td>Cooperative Door Holding and Box Transport</td><td>L2</td><td>2 R1 Pro</td></tr><tr><td>C06</td><td>Cooperative Toy Burger Assembly</td><td>L2</td><td>2× ARX X5</td></tr><tr><td>C07</td><td>Cooperative Rod Assembly</td><td>L2</td><td>2× ARX X5</td></tr><tr><td>C08</td><td>Cooperative Jar Opening and Retrieval</td><td>L2</td><td>2× ARX X5</td></tr><tr><td>C09</td><td>Cooperative Slider Positioning with Handwheels</td><td>L1</td><td>2× ARX X5</td></tr><tr><td>C10</td><td>Cooperative Rail Cart Routing</td><td>L3</td><td>2× ARX X5</td></tr></table>
+
+## B.2 Reasoning Tasks
+
+These tasks require policies to infer hidden state, reconstruct spatial layouts, or solve puzzles before manipulating objects.
+
+<table><tr><td colspan="11">Reasoning</td></tr><tr><td></td><td>R01</td><td>R02</td><td>R03</td><td>R04</td><td>R05</td><td>R06</td><td>R07</td><td>R08</td><td>R09</td><td>R10</td></tr><tr><td>GPT-6.3 Astra</td><td>30</td><td>100</td><td>100</td><td>100</td><td>100</td><td>95.6</td><td>100</td><td>100</td><td>100</td><td>66.7</td></tr><tr><td>Claude Fable 5.2</td><td>30</td><td>100</td><td>100</td><td>0</td><td>100</td><td>92.6</td><td>100</td><td>100</td><td>0</td><td>100</td></tr><tr><td>GPT-6.2 Astra</td><td>30</td><td>100</td><td>100</td><td>100</td><td>100</td><td>26.6</td><td>100</td><td>100</td><td>0</td><td>83.3</td></tr><tr><td>Gemini 4 Neon</td><td>50</td><td>100</td><td>100</td><td>0</td><td>100</td><td>40.4</td><td>100</td><td>100</td><td>0</td><td>100</td></tr><tr><td>GPT-6.2 Sol</td><td>10</td><td>100</td><td>100</td><td>100</td><td>100</td><td>66.7</td><td>100</td><td>100</td><td>0</td><td>50</td></tr><tr><td>GPT-6 Astra</td><td>50</td><td>100</td><td>100</td><td>100</td><td>50</td><td>0</td><td>100</td><td>25</td><td>0</td><td>83.3</td></tr><tr><td>Claude Opus 5.5</td><td>90</td><td>13.3</td><td>100</td><td>0</td><td>100</td><td>3.6</td><td>0</td><td>100</td><td>0</td><td>33.3</td></tr><tr><td>GPT-6.1 Terra</td><td>30</td><td>13.3</td><td>100</td><td>100</td><td>50</td><td>60.9</td><td>16.7</td><td>100</td><td>0</td><td>58.3</td></tr><tr><td>Kimi K3.1</td><td>0</td><td>0</td><td>25</td><td>0</td><td>0</td><td>6.5</td><td>0</td><td>0</td><td>0</td><td>16.7</td></tr><tr><td>Grok 4.7</td><td>0</td><td>0</td><td>25</td><td>0</td><td>0</td><td>1.6</td><td>0</td><td>0</td><td>0</td><td>0</td></tr></table>
+
+Figure 7 Robot-use agent scores on reasoning tasks. Each cell shows the task score for that RUA configuration on that task in the main leaderboard evaluation. A score of 100 denotes a successful episode. All heatmaps share the same model order and scale.  
+R01: Cup Shuffling and Ordered Reveal  
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/2d0bc0b33a5b638f239d350caf43abbe66b2275593474451f82706f0af72a921.jpg)  
+Evaluation View
+
+![](images/13a508e24de8e65b723476e6ba4384e7137acad973fc20046eab18573a846775.jpg)  
+Scene Overview
+
+## Task:
+
+Watch the opening recording to match five colored blocks to their cups, then track those cups through six rounds of simultaneous swaps among 20 identical cups. The 16 s prelude is observation only and uses none of the manipulation budget. After control begins, reveal yellow, blue, green, red, and black in that order. Release each lifted cup in the green tray before proceeding to the next color.
+
+## Scoring:
+
+A correct reveal earns 10 points. The matching cup earns another 10 once released and stable in the tray with the block still visible. Revealing a diferent unfinished color or confirming an empty cup ends the run and preserves the points already earned. Full credit requires all five blocks visible at once and all five cups stable in the tray.
+
+## R02: Sliding Number Puzzle
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 2,500 shared control intervals / 100 s of simulation
+
+![](images/67e1bae111aa4ea6095ec2bbacfce28bb3238c438921cd031fa53244a2f9df0a.jpg)  
+Evaluation View
+
+![](images/4b7a7be26c92fe880b9e94bb334896f103e8c45d8c1dd29a3dc3c6acea888765.jpg)  
+Scene Overview
+
+## R03: Mirror-Guided Object Retrieva
+
+Difficulty Level: L1 Embodiments: ARX X5 Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/f52e1175ba6221ac92b7988ee49920952c5ae0732c8c7f83694cf9ea26fd5b3c.jpg)  
+Evaluation View  
+Scene Overview
+
+## R04: Balancing a Scale
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 1,500 shared control intervals / 60 s of simulation
+
+![](images/c9f8972803c4c55db0fed2aa9c93a18724113010f1be9d4b0a13c913e1875e1a.jpg)  
+Evaluation View
+
+![](images/ba25cb6a5b5c7bd044b1c5517e5057cfbd5477dda65f4be7ac3ab2a3ea61b5ff.jpg)  
+Scene Overview
+
+## Task:
+
+Reorder the fifteen numbered tiles on a 4×4 board by sliding neighboring tiles into the vacant cell. The board guides constrain the tiles to in-plane motion. The base arrangement takes at least 30 single-tile moves to solve, and the lower-right cell must finish empty.
+
+## Scoring:
+
+Each tile earns one fifteenth of the total when it is in its own cell and has settled on the deck, even while the robot touches it. A tile still sliding or straddling two cells earns zero. Moving a correct tile out of place removes its points. All fifteen tiles in place earn 100, with no separate points for the blank.
+
+## Task:
+
+Locate the two screened cubes through their mirrors. Retrieve blue first and release it stably in the front tray to open the red region. Then retrieve red while keeping blue in place.
+
+## Scoring:
+
+Lifting blue clear of its support earns 25 points and leaving it stable in the tray earns 50. Lifting red with blue still in place earns 75. Both cubes stable in the tray with both arms withdrawn earn 100. The red region stays open after the first valid blue placement, but losing blue prevents further progress toward 75 or 100 until it is restored. Early entry into the unopened region or a cube falling of the table ends the run at the preceding valid score.
+
+## Task:
+
+Balance an unknown load on the left pan by choosing weights for the right. Use the visible movement of the beam to judge each combination, then release the weights and withdraw the arms.
+
+## Scoring:
+
+Only the final state counts, and the score is 100 or 0. The released weights must rest solely on the right pan and match the load within 10 g; every other combination is at least 20 g of. Full credit also requires both arms withdrawn and the beam level and still for 0.3 s. A wrong combination, a held weight, or an unbalanced scale resting on its stops scores 0.
+
+## R05: Three-View Object Selection and Placement
+
+Difficulty Level: L1 Embodiments: ARX X5 Budget: 500 shared control intervals / 20 s of simulation
+
+![](images/bd2d224d369c0d537b200cbbbb573a65a11662e7bb65d11fa72ad0cdade6d6c4.jpg)  
+Evaluation View
+
+![](images/7d6dcfca63118b50fec2747a17027f94fe7b1ef885897af4048a81ea70889aee.jpg)  
+Scene Overview
+
+## R06: Tangram Silhouette Reconstruction
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 2,250 shared control intervals / 90 s of simulation
+
+![](images/26449621a70a624cc3705a0eba1b64f159d8864407f78fe87e0c72a4b4fdc83c.jpg)  
+Evaluation View
+
+![](images/0c1f318d4378c7019573edc0b3f8562bf58acccc9c41de3e56020f0b604dd498.jpg)  
+Scene Overview
+
+R07: Three-View Block Reconstruction Difficulty Level: L2 Embodiments: ARX X5 Budget: 1,000 shared control intervals / 40 s of simulation
+
+![](images/ae6fd6129bb66351339870333154d94346b511722c1019f306e577c097496bcb.jpg)  
+Evaluation View
+
+![](images/5dba0b7e69b3db2e8741eeb42ec84d580201464251cd070a51d341868f5a486a.jpg)  
+Scene Overview
+
+## Task:
+
+Identify the objects represented by two sets of front, right, and top views. Choose the matching objects from the candidates and place them in their respective zones, A and B.
+
+## Scoring:
+
+A zone is worth 50 points while it contains exactly one object of the correct type, released and independently stable. Any orientation and any unambiguous placement in the zone are acceptable. An extra or wrong object invalidates that zone. Both zones qualifying at the same time earn 100.
+
+## Task:
+
+Arrange seven tangram pieces into the given square silhouette. Any arrangement that fills the outline with all seven pieces is accepted.
+
+## Scoring:
+
+Partial score is the fraction of the square covered by flat, released, independently stable pieces, multiplied by 100. Outside area earns nothing and overlaps count only once. Full credit requires all seven pieces to form the square without stacking and remain stable. A piece falling of the table ends the run with the remaining eligible coverage.
+
+## Task:
+
+Use the front, right, and top views to build a six-cube structure on the grid. The views specify which columns and layers are occupied. Infer a layout that satisfies all three views while supporting each raised cube.
+
+## Scoring:
+
+A released cube that is independently stable in a correct column and layer earns one sixth of the total, but only while its column holds exactly the target number of cubes. An upper cube needs support from an eligible lower cube. The score uses the current structure, so a collapse can remove credit. All six cubes in a stable, view-consistent structure earn 100.
+
+## R08: 4×4 Sudoku Completion
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 1,000 shared control intervals / 40 s of simulation
+
+![](images/65f64ac063bd887ea39f6377e7e0bb7098affcf9e66c379be92c22dc195143a3.jpg)  
+Evaluation View
+
+![](images/202ca44560a5b4cb929d9c01873aad80f130f019f7580bd8a2eea96213fe34d2.jpg)  
+Scene Overview
+
+## R09: Ball Track Construction
+
+Difficulty Level: L3
+
+Embodiments: ARX X5
+
+Budget: 4,500 shared control intervals / 180 s of simulated construction
+
+![](images/f50dd9e683f7eb2948e2de658d4c0a5b650b26160f497e356891aad34e52d982.jpg)  
+Evaluation View
+
+![](images/e5ec96d76abc0cf75957e29dfb313a13bacddaa9200190d6d061eb27c8166d0f.jpg)  
+Scene Overview
+
+## R10: Cube Net Reconstruction
+
+Difficulty Level: L2
+
+Embodiments: ARX X5
+
+Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/6d6125fe6cee83bd53f370923768bacbb3e5c3906f31c6894b4f2121becd67e7.jpg)  
+Evaluation View
+
+![](images/bcf4d5c90cf75c9b5e2f0f62485827142a946703fe2e378cd6770fbf53742501.jpg)  
+Scene Overview
+
+## Task:
+
+Fill eight blank cells in a 4×4 Sudoku using digit blocks. Preserve the printed givens and place 1 through 4 exactly once in each row, column, and 2×2 box.
+
+## Scoring:
+
+Each original blank earns 12.5 points while it contains a released, stable digit consistent with a full solution. A locally conflict-free digit that cannot satisfy the complete grid still scores zero. The givens earn no points. All eight blanks must be correct and stable for 100.
+
+## Task:
+
+Build a self-supporting downhill route from the source to the receiving bowl. Leave the ball at the source, release the parts, and move the arms clear by the construction limit. At that limit, the simulator opens the ball gate for one gravity test lasting up to 20 s. The robot cannot act during the test.
+
+## Scoring:
+
+Only travel on the constructed track counts. Closing 25%, 50%, 75%, or 90% of the initial distance to the bowl earns 20, 40, 60, or 80 points. Full entry earns 90. The ball must stay in the bowl with the track independently stable for 100. A natural stall or derailment keeps valid progress up to that event. An invalid starting configuration or robot intervention during the test scores zero.
+
+## Task:
+
+Use three views of a patterned cube and the reference face on the net to infer where the other faces belong and how their patterns should be turned. Arrange the six cards on the flat net.
+
+## Scoring:
+
+A face-up card released and stable in its correct region earns one twelfth of the total. Correct orientation adds another twelfth for that card. A correctly oriented card in the wrong region earns neither. Full credit requires all six placements and orientations to be correct, with every card released and stable.
+
+## B.3 Dynamic Manipulation Tasks
+
+These tasks require policies to time actions on moving objects or control object motion through contact.
+
+<table><tr><td colspan="11">Dynamic manipulation</td></tr><tr><td></td><td>D01</td><td>D02</td><td>D03</td><td>D04</td><td>D05</td><td>D06</td><td>D07</td><td>D08</td><td>D09</td><td>D10</td></tr><tr><td>GPT-6.3 Astra</td><td>100</td><td>50</td><td>100</td><td>85.7</td><td>100</td><td>100</td><td>0</td><td>87.5</td><td>27.1</td><td>100</td></tr><tr><td>Claude Fable 5.2</td><td>100</td><td>100</td><td>50</td><td>0</td><td>50</td><td>25</td><td>15</td><td>50</td><td>0</td><td>75</td></tr><tr><td>GPT-6.2 Astra</td><td>100</td><td>50</td><td>100</td><td>80</td><td>100</td><td>62.5</td><td>0</td><td>75</td><td>33.3</td><td>75</td></tr><tr><td>Gemini 4 Neon</td><td>100</td><td>0</td><td>100</td><td>0</td><td>25</td><td>25</td><td>0</td><td>100</td><td>0</td><td>75</td></tr><tr><td>GPT-6.2 Sol</td><td>0</td><td>50</td><td>100</td><td>0</td><td>25</td><td>0</td><td>0</td><td>87.5</td><td>20.6</td><td>100</td></tr><tr><td>GPT-6 Astra</td><td>100</td><td>0</td><td>25</td><td>71.4</td><td>0</td><td>12.5</td><td>0</td><td>100</td><td>0</td><td>50</td></tr><tr><td>Claude Opus 5.5</td><td>100</td><td>0</td><td>100</td><td>0</td><td>75</td><td>25</td><td>10</td><td>12.5</td><td>0</td><td>50</td></tr><tr><td>GPT-6.1 Terra</td><td>20</td><td>0</td><td>75</td><td>40</td><td>50</td><td>25</td><td>5</td><td>87.5</td><td>15.5</td><td>50</td></tr><tr><td>Kimi K3.1</td><td>0</td><td>0</td><td>50</td><td>0</td><td>50</td><td>12.5</td><td>0</td><td>12.5</td><td>0</td><td>0</td></tr><tr><td>Grok 4.7</td><td>0</td><td>0</td><td>0</td><td>0</td><td>25</td><td>37.5</td><td>5</td><td>12.5</td><td>12.1</td><td>0</td></tr></table>
+
+Figure 8 Robot-use agent scores on dynamic manipulation tasks. Each cell shows the task score for that RUA configuration on that task in the main leaderboard evaluation. A score of 100 denotes a successful episode. All heatmaps share the same model order and scale.  
+D01: Bimanual Tilt Maze
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 1,000 shared control intervals / 40 s of simulation
+
+![](images/85d5aff163eab0d8c50432433cb6ab76b1f6707812fc19b73a6fab907bcac36e.jpg)  
+Evaluation View
+
+![](images/b37a1a824b88facbc5e0302ee32db2e7039cdd8a9fd84d10b98a7a804d4cc656.jpg)  
+Scene Overview
+
+## Task:
+
+Grip both maze handles and use board tilt to guide the ball through two turns, then through hole A into its receiver. If a handle slips, recover the grasp and continue from the ball’s current position.
+
+## Scoring:
+
+Valid two-handed guidance starts at 20 points. The middle corridor after the first turn and the final corridor after the second correspond to 40 and 60. A valid passage through A into its receiver earns 100. The score follows the ball’s current position and counts only while both handles hold the board up. Direct robot contact with the ball, entry into B, or a fall of the board ends the run at zero. An earlier recoverable loss of grasp does not disqualify a valid finish.
+
+## D02: Catching and Placing Rolling Balls
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 500 shared control intervals / 20 s of simulation
+
+![](images/40bbaeecd7d4404331173619f7be386d329f60fab41701e4d7eb09310ae0e0ac.jpg)  
+Evaluation View
+
+![](images/174c480da84917be438ef6a11b2a7fd43b267a4e3d38a649161df034c8b779de.jpg)  
+Scene Overview
+
+## D03: Closed-Loop Conveyor Sorting
+
+Difficulty Level: L1 Embodiments: ARX X5 Budget: 500 shared control intervals / 20 s of simulation
+
+![](images/c2bccf886b91c9e2ad302455cbe75792a36040bed496d87866ec7206702a1a22.jpg)  
+Evaluation View
+
+![](images/e28d6cb32abc3c0bc9395e7519e13a2fc0e7aaf917e2e0a9a315db8ac4599b90.jpg)  
+Scene Overview
+
+## D04: Bimanual Granular Pouring
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/c5a1af157cda453b985e38ade2c21ba35f7a3ac571af3e59c80850c7e1c10f38.jpg)  
+Evaluation View
+
+![](images/ecd7e30670621091016a5508f4228f4573c90429d9e343e8f5b28e88143d24d5.jpg)  
+Scene Overview
+
+## Task:
+
+Catch two balls as they roll along separate curved tracks. Each arm must grasp and lift its assigned ball in one catch, then release it into the shared bowl. Stopping a ball to pick it up later does not qualify as a catch.
+
+## Scoring:
+
+Each ball earns 25 points after a valid catch and lift, or 50 while it is released inside the bowl. A disqualifying drop locks that ball at zero or 25, depending on whether it had already been validly lifted. The other ball can still score. Both released balls in the bowl with valid catches earn 100.
+
+## Task:
+
+Sort four red and blue blocks on a loop conveyor into fixed bins of the same color. The robot may let a missed block circulate for another attempt or hold it in place before grasping.
+
+## Scoring:
+
+A block must be grasped, lifted, and fully released inside its matching bin to earn 25 points. Pushing it directly into a bin does not count. Wrong-bin placements can be corrected, but an accidental drop outside the belt work surface permanently disqualifies that block. Four valid placements earn 100.
+
+## Task:
+
+Use the cups to divide 12 particles between the blue receiver and the white source. Leave five in the blue cup and seven in the white cup. Pour back into the source cup to correct an overshoot if needed.
+
+## Scoring:
+
+Divide the eligible receiver count by five and the source count by seven. The smaller ratio multiplied by 100 gives the score, capped at 100. Spilled particles and particles moved individually by the robot do not count. Full credit requires the exact allocation with both cups upright and the transfer finished.
+
+D05: Paddle Shot on Goal Difficulty Level: L3 Embodiments: ARX X5 Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/5587546534f327458be50aef360f335526aaeda753909771959e731ea50ec318.jpg)  
+Evaluation View
+
+![](images/1c74cb3d745b4d52f8ddec3f83560691f605096d1c1a516b9e8645ac19706746.jpg)  
+Scene Overview
+
+## D06: Size-Matched Ball Routing
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 1,000 shared control intervals / 40 s of simulation
+
+![](images/9fff2102a39adefb2655078798e3f34361f7bedea3c785724180dac1378bb6d9.jpg)  
+Evaluation View
+
+![](images/3a06cf1182ad5ba9cf6b5fab849f0c33c9a693a3afa141ade198d1d686d1c8ce.jpg)  
+Scene Overview
+
+## D07: Ping-Pong Ball Bouncing
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/0383a6b5b839b110d1e0074e007d2a3976f3fdc2dd611749ebad02c2822b54b8.jpg)  
+Evaluation View
+
+![](images/5dee03c93ee867d332c05f2a1afe30381d7547aa5023cba5658e7e095b558d9e.jpg)  
+Scene Overview
+
+## Task:
+
+Send each of four successive balls across the goal line and into the receiving area with a brief paddle-face impact. Either paddle can strike a moving ball again. Sustained pushing, trapping, carrying, and direct gripper contact invalidate the current ball.
+
+## Scoring:
+
+A goal earns 25 points when the whole ball crosses into the receiving area after a valid strike. Each ball has one launch and can score at most once. A failed round does not erase earlier goals, and four valid goals earn 100.
+
+## Task:
+
+Hold the board by its handles and use tilt and translation to route four small and four large spheres into receivers of the corresponding size. The robot may regrasp the board but must move the spheres indirectly through the board.
+
+## Scoring:
+
+A receiver earns 12.5 points while it contains exactly one eligible sphere of the correct size. Same-size spheres are interchangeable. A wrong-size sphere or multiple spheres in one receiver invalidate that receiver, and a sphere that leaves a receiver removes its credit. Eight valid receivers earn 100.
+
+## Task:
+
+Repeatedly toss one ping-pong ball up and catch it using the two paddles. Either paddle can toss or catch.
+
+## Scoring:
+
+A caught toss needs a held paddle to strike the ball at least 5 cm up and the ball to come back down onto a held paddle and stay over it. Each caught toss earns five points, and reaching 100 after 20 ends the run. Landing on the table, floor, or an unheld paddle ends play while retaining completed catches.
+
+## D08: Whack-a-Mole
+
+Difficulty Level: L1 Embodiments: ARX X5 Budget: 650 shared control intervals / 26 s of simulation
+
+![](images/419f099c21ae23100e74bcb02548a0dd08e86f1762d2a41ab27516a24eff80d4.jpg)  
+Evaluation View
+
+![](images/10670090379229ee494eeef4eae1ecf6f794a48ecde3ab7c2f1963e5fbd5ae52.jpg)  
+Scene Overview
+
+## D09: Spring-Launched Cart Parking
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 1,250 shared control intervals / 50 s of simulation
+
+![](images/7339c8d2bd9628b8db73627fb6cbb4af77b07b421c4767d322b48fb5d7071d6c.jpg)  
+Evaluation View
+
+![](images/42ef67f173c2777f498cb4cf1a372d4102a96f913a6fce5741d3692396720d72.jpg)  
+Scene Overview
+
+## D10: Rotating Cup Ball Drop
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/2ce828df3d4e720c5fb97d11b65a76e86f717b49fde06b8ba27e7e11c33871e4.jpg)  
+Evaluation View
+
+![](images/de17db6594990b967790596a00afe46d72bbd51ea0153e46843ea624f3ef134e.jpg)  
+Scene Overview
+
+## Task:
+
+Use either gripper to tap the exposed head of the active target before it retracts. One target is active in each of eight timed rounds.
+
+## Scoring:
+
+A timely touch on the active target earns 12.5 points once per round. Pressing it down is unnecessary. A gripper already over the target’s hole when the round starts cannot score that round. A miss or wrong target earns zero for that round while preserving previous hits.
+
+## Task:
+
+Pull a cart against its spring, release it, and let it coast to rest without further robot contact. Alternate launchers A and B for six trials and wait for the simulator to reset the apparatus between launches.
+
+## Scoring:
+
+Each trial scores the percentage of the stopped cart’s footprint inside its own target. Pushing, grabbing, or correcting a cart after launch invalidates that trial. The final score is the mean across all six prescribed trials, with invalid, unfinished, and unstarted trials counted as zero.
+
+## Task:
+
+Time the release of four colored balls so each falls freely into the cup of the same color. The turntable makes one revolution every 2 s. The ball must leave the gripper before it enters the moving cup.
+
+## Scoring:
+
+Each cup earns 25 points while it contains exactly one eligible ball of its own color from a valid drop. Held insertion and placement into a manually stalled cup do not count. A wrong or extra ball can be removed and retried. An accidental landing on a surface outside the cups permanently disqualifies that ball. Four valid cups earn 100.
+
+## B.4 Precision Tasks
+
+These tasks require precise alignment, controlled contact, or stable placement, such as keeping threaded parts engaged or seating a plug fully.
+
+<table><tr><td colspan="11">Precision</td></tr><tr><td></td><td>P01</td><td>P02</td><td>P03</td><td>P04</td><td>P05</td><td>P06</td><td>P07</td><td>P08</td><td>P09</td><td>P10</td></tr><tr><td>GPT-6.3 Astra</td><td>6</td><td>100</td><td>100</td><td>0</td><td>60</td><td>100</td><td>100</td><td>100</td><td>100</td><td>100</td></tr><tr><td>Claude Fable 5.2</td><td>0</td><td>0</td><td>100</td><td>0</td><td>20</td><td>100</td><td>0</td><td>100</td><td>100</td><td>100</td></tr><tr><td>GPT-6.2 Astra</td><td>0</td><td>0</td><td>100</td><td>20</td><td>20</td><td>0</td><td>0</td><td>25</td><td>100</td><td>100</td></tr><tr><td>Gemini 4 Neon</td><td>0</td><td>0</td><td>100</td><td>20</td><td>40</td><td>60</td><td>0</td><td>25</td><td>100</td><td>100</td></tr><tr><td>GPT-6.2 Sol</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>100</td><td>0</td><td>25</td><td>0</td><td>0</td></tr><tr><td>GPT-6 Astra</td><td>0</td><td>0</td><td>0</td><td>40</td><td>0</td><td>60</td><td>0</td><td>25</td><td>0</td><td>0</td></tr><tr><td>Claude Opus 5.5</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>60</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>GPT-6.1 Terra</td><td>0</td><td>0</td><td>0</td><td>70</td><td>0</td><td>30</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Kimi K3.1</td><td>0</td><td>0</td><td>0</td><td>20</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Grok 4.7</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>30</td><td>0</td><td>0</td><td>0</td><td>0</td></tr></table>
+
+Figure 9 Robot-use agent scores on precision tasks. Each cell shows the task score for that RUA configuration on that task in the main leaderboard evaluation. A score of 100 denotes a successful episode. All heatmaps share the same model order and scale.
+
+## P01: LEGO Brick Assembly
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 4,500 shared control intervals / 180 s of simulation
+
+![](images/96b2dda251c483d46eeb0f8204a55807c66dca70a73e0144f14c776757299da7.jpg)  
+Evaluation View
+
+![](images/c3416a50b4085ce6b013c4dad62ad411a7b4a4a1bf566151b64c6156079edb8f.jpg)  
+Scene Overview
+
+## Task:
+
+Use the goal image to assemble the 17 bricks into two separate objects, a dog and a bone. Orient each brick and press it home to make the required physical connections. Finish with the dog upright and the bone beside it in the assembly area.
+
+## Scoring:
+
+Each of the 15 target connections earns six points while the two bricks remain physically engaged. Proximity does not count, and a connection that comes apart loses its points. The two completed objects in the required arrangement, with no wrong connection, earn the final ten points. The robot may hold or brace them.
+
+## P02: Sequential Panel Lacing
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 1,000 shared control intervals / 40 s of simulation
+
+![](images/069bb9190c9e57f7b80895b7cdbfb8394f12457c2543edff5ac0d7edf15f355d.jpg)  
+Evaluation View
+
+![](images/548a6af314c13ef7e4d7ec9886d65888c8825dbfb238bbd7d00c24a12503f25c.jpg)  
+Scene Overview
+
+## P03: Cloth Hanging with a Clothespin
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 1,000 shared control intervals / 40 s of simulation
+
+![](images/384e72a8eebbb1103b0812252d4b29c400216e3a4ff73a738cfbaffd636780c3.jpg)  
+Evaluation View
+
+![](images/05fd88d7040ece2cc814c2615281f268e995ba043c772b9a632370b2f3e1bfbd.jpg)  
+Scene Overview
+
+## P04: Eyeglass Folding and Case Closure
+
+Difficulty Level: L2 Embodiments: ARX X5 Budget: 1,000 shared control intervals / 40 s of simulation
+
+![](images/fc252636420d31310ab2e934484585d304ceedf1b21644a7f0ba8f140c266a10.jpg)  
+Evaluation View
+
+![](images/d6af4faee346f3319e33d0557556b2c7157334c2dd7ed8e45a67752bb929828c.jpg)  
+Scene Overview
+
+## Task:
+
+Hole 1 starts threaded. Use the same working tip to thread holes 2 and 3, in that order, entering each from the blue-marked side. Draw the whole stif tip and the flexible cord through each hole while preserving the earlier passages.
+
+## Scoring:
+
+The preset first hole earns nothing. A valid passage through hole 2 with hole 1 still threaded earns 50. Full credit requires all three passages retained in order with no unresolved wrong or extra threading. A tip-only pass does not count, and pulling the cord back can reduce the score.
+
+## Task:
+
+Use one arm to place the cloth edge against the clothesline and the other to open and position the spring pin. Close the pin around both the cloth and the line, then let the cloth hang from the pin.
+
+## Scoring:
+
+The pin earns 50 points once its own spring grips both materials with no gripper touching it. One arm may still support the cloth at this stage. For 100, the arms must release both cloth and pin, and the cloth must hang clear of the table without robot or post support.
+
+## Task:
+
+Fold the two temples at their hinges and put the glasses into the lined case. Close the lid without trapping any part of the glasses.
+
+## Scoring:
+
+One properly folded temple earns 20 points and both earn 40. The score reaches 70 when the folded glasses are wholly inside the case and supported by its lining. It reaches 100 when the lid closes fully without sustained pressure. Unfolding a temple or letting the glasses slip out can lower the score. The robot may hold the case.
+
+## P05: Towel Folding and Storage
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 1,500 shared control intervals / 60 s of simulation
+
+![](images/1865ce9167700250644afb8aa3b715c989edb5e108fa7164a669d9ccbc250887.jpg)  
+Evaluation View
+
+![](images/ea1dcf8805012595349f41c64d7fb604f25ace91e7c06fedb081311bf56d58bb.jpg)  
+Scene Overview
+
+## P06: Stable Tower Block Extraction
+
+Difficulty Level: L3
+
+Embodiments: ARX X5
+
+Budget: 1,500 shared control intervals / 60 s of simulation
+
+![](images/117d8e46518f0a907c55b8d0ebc3c5e5f3e8210befca79f9a03852565924a478.jpg)  
+Evaluation View
+
+![](images/a47b0c237e411ac9be4f492c0c8b046a3c4995fc3efb048b18d53f09119d5e41.jpg)  
+Scene Overview
+
+## P07: Bolt–Nut Matching and Threading
+
+Difficulty Level: L3
+
+Embodiments: ARX X5
+
+Budget: 4,500 shared control intervals / 180 s of simulation
+
+![](images/5eaf76583d7d395564401c853f78a4a56e5ecd2a5a160867d172fd8753fddbf0.jpg)  
+Evaluation View
+
+![](images/77c5cb4c371f895ff918b375255fe77df3de856b65f12acc4e86e9bb8498f7ce.jpg)  
+Scene Overview
+
+## Task:
+
+Open both clips to free the towel and move it to the tabletop under control. Fold it with both arms into a compact rectangular stack, then place the whole stack inside the basket without losing the folds.
+
+## Scoring:
+
+Opening one clip to release its edge earns 20 points, and opening both clips and reaching the table under control raises the score to 40. A valid partial fold earns 60 and a retained target stack earns 80. A released stack wholly inside and supported by the basket bottom earns 100. If a fold comes undone, the score returns to the highest stage still satisfied. A hard pull through a closed clip ends the run at the preceding score.
+
+## Task:
+
+Choose any three of the six protruding blocks. Extract each one fully, release it inside the front tray, and leave the remaining tower standing on its own. Temporary bracing and switching to another candidate after a probe are allowed.
+
+## Scoring:
+
+One, two, and three distinct completed extractions earn 30, 60, and 100 points. A block counts once it rests in the tray and the tower stands without robot support. Probing or partial extraction earns nothing. A removed non-protruding block must go back into the tower before the next one counts. A later collapse terminates the run while preserving earlier completions.
+
+## Task:
+
+Match each of three nuts to a compatible bolt. Engage the threads, turn the nut until it reaches the depth mark, and move the entire assembly inside the tray without undoing the engagement.
+
+## Scoring:
+
+One, two, or three assembled pairs earn 30, 60, or 100 points. To count, a pair must still be threaded to depth and wholly inside the tray. The robot may keep holding the assembly. Backing out past the mark, losing thread engagement, or moving the pair outside the tray removes its credit.
+
+P08: Tool-Assisted Box Retrieva Difficulty Level: L2 Embodiments: ARX X5 Budget: 2,000 shared control intervals / 80 s of simulation
+
+![](images/6248691de393623009294ce4957852fde23d4feb05fe72d2f313d6c41e969681.jpg)  
+Evaluation View
+
+![](images/a7e4188b73cf59975cae91624aec867124107040e0ba4a8b2ac000dc0cc72313.jpg)  
+Scene Overview
+
+## P09: Bimanual Three-Prong Plug Insertion
+
+Difficulty Level: L3 Embodiments: ARX X5 Budget: 750 shared control intervals / 30 s of simulation
+
+![](images/d3f2b770939dca67a1d2823f257cea4d9de3a8439f7580208246b55b1d1469ec.jpg)  
+Evaluation View
+
+![](images/e2f41703fbd1b2c247e43e55f615179076f9e1282cfac0f4f25a53671387ce99.jpg)  
+Scene Overview
+
+## P10: Dial Pointer Alignment
+
+Difficulty Level: L1 Embodiments: ARX X5 Budget: 500 shared control intervals / 20 s of simulation
+
+![](images/680dc2b7e754e44b30505bb7ff0ce8a095dfcb82f67443ca65fd16e141712ab9.jpg)  
+Evaluation View
+
+![](images/7408199b9aeb0e1570e7863826b35409d37a8eb9ab4836520fcb1e7911a687ee.jpg)  
+Scene Overview
+
+## Task:
+
+Use the available tools to bring the out-of-reach box to where the grippers can reach it. Grasp it, lift it clear of the tabletop, and place it fully inside the front tray. The short and long hooks can be used in any workable sequence.
+
+## Scoring:
+
+Retrieving the long hook and controlling it with a gripper earns 25 points. Grasping and lifting the box brings the score to 50. It reaches 100 once the lifted box is fully inside the tray and supported by its bottom. Merely pushing the box in does not qualify. The highest completed valid stage is retained.
+
+## Task:
+
+Use one or both arms to handle the three-prong plug and socket, align all three prongs with their openings, and insert the plug until the connector faces meet at the mechanical stop.
+
+## Scoring:
+
+All three prongs must be efectively inside their own holes to earn 50 points for partial insertion. Touching the socket, aligning the plug, or inserting only some prongs earns zero. Full seating earns 100. Credit follows the current insertion, and the robot may keep holding both parts.
+
+## Task:
+
+Grip or prop up the dial body with one arm and turn the top with the other. Stop the pointer inside the green region of the dial.
+
+## Scoring:
+
+The task has a binary score. A valid bimanual adjustment earns 100 once rotation relative to the dial body stops with the pointer in the green region. Passing through green earns zero. The robot may keep holding the dial.
+
+## B.5 Cooperation Tasks
+
+These tasks require two robots to share a physical load or carry out complementary actions in the same scene.
+
+<table><tr><td rowspan="2" colspan="2">Cooperation</td><td colspan="10">Task score</td></tr><tr><td>C01</td><td>C02</td><td>C03</td><td>C04</td><td>C05</td><td>C06</td><td>C07</td><td>C08</td><td>C09</td><td>C10</td></tr><tr><td>GPT-6.3 Astra</td><td>0</td><td>35</td><td>0</td><td>40</td><td>100</td><td>0</td><td>100</td><td>0</td><td>100</td><td>0</td><td>0</td></tr><tr><td>Claude Fable 5.2</td><td>100</td><td>45</td><td>0</td><td>40</td><td>0</td><td>0</td><td>100</td><td>0</td><td>100</td><td>0</td><td>0</td></tr><tr><td>GPT-6.2 Astra</td><td>0</td><td>0</td><td>30</td><td>40</td><td>100</td><td>0</td><td>100</td><td>0</td><td>100</td><td>0</td><td>0</td></tr><tr><td>Gemini 4 Neon</td><td>0</td><td>15</td><td>30</td><td>40</td><td>50</td><td>0</td><td>100</td><td>0</td><td>100</td><td>0</td><td>0</td></tr><tr><td>GPT-6.2 Sol</td><td>0</td><td>35</td><td>30</td><td>20</td><td>100</td><td>0</td><td>50</td><td>0</td><td>100</td><td>50</td><td>0</td></tr><tr><td>GPT-6 Astra</td><td>0</td><td>35</td><td>30</td><td>40</td><td>0</td><td>0</td><td>100</td><td>0</td><td>100</td><td>0</td><td>0</td></tr><tr><td>Claude Opus 5.5</td><td>0</td><td>5</td><td>0</td><td>0</td><td>0</td><td>0</td><td>50</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>GPT-6.1 Terra</td><td>0</td><td>10</td><td>0</td><td>0</td><td>0</td><td>0</td><td>50</td><td>0</td><td>100</td><td>0</td><td>0</td></tr><tr><td>Kimi K3.1</td><td>0</td><td>5</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Grok 4.7</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr></table>
+
+Figure 10 Robot-use agent scores on cooperation tasks. Each cell shows the task score for that RUA configuration on that task in the main leaderboard evaluation. A score of 100 denotes a successful episode. All heatmaps share the same model order and scale.
+
+C01: Cooperative Ball Transport with a Cloth Difficulty Level: L3 Embodiments: 2 × R1 Pro Budget: 1,800 shared control intervals / 60 s of simulation
+
+![](images/d50014a9c6dc6f277ede89f1f1fcc764f2d7f39be5fa360d27350371cbedf275.jpg)  
+Evaluation View
+
+![](images/7b94a127be687ef7066fbf515f8fbea2511d1ead9cd7973669932c5285e09ea5.jpg)  
+Scene Overview
+
+## Task:
+
+Each mobile robot grips two separate locations on its side of the cloth. Lift the cloth and its three balls clear of the table, move both bases together to the fixed basket, and tilt the cloth to unload the balls directly. If the team sets the cloth down to regrasp, restore all four grasps before lifting and carrying again. At the basket, a robot may adjust or release part of its grip as long as the others still control the cloth.
+
+## Scoring:
+
+A valid joint lift earns 20 points and a joint carry to a position where the balls can go directly into the basket earns 40. The carry counts only if the loaded cloth hangs in all four grasps for at least 80% of the way. One, two, or three directly unloaded balls fully inside and supported by the basket earn 60, 80, or 100. The cloth must no longer support those balls. A ball landing on another surface, an uncontrolled fall of the whole cloth, handling the balls directly, or dropping the loaded cloth into the basket ends the run at the immediately preceding valid score.
+
+## C02: Cooperative Cup Packing and Delivery
+
+![](images/e67d6922a809150e105d3bb6ac286f95ec8a025288422b69115d685af125f887.jpg)  
+Evaluation View
+
+![](images/514763ce36c052cef488edbc73b3ce14fd9bfebd6d79412764e28eeee7a56052.jpg)  
+Scene Overview
+
+## C03: Cooperative Bedsheet Folding and Storage
+
+Difficulty Level: L3
+
+Embodiments: 2 × R1 Pro
+
+Budget: 3,600 shared control intervals / 120 s of simulation
+
+![](images/f818fe4b5b8cb3997f16e8d91e45eeb9ed83f0102d953fc8e55832efc5889b82.jpg)  
+Evaluation View
+
+![](images/6e70d5e06f6464defe7bafe0f61a20d64b7c8d0c897de6d488820ddb009920c0.jpg)  
+Scene Overview
+
+## C04: Cooperative Table Folding and Transport
+
+Difficulty Level: L3
+
+Embodiments: 2 × R1 Pro
+
+Budget: 3,600 shared control intervals / 120 s of simulation
+
+![](images/3e58e86d9b59c3be207313730fbbcc6f692a5f935b1e69d7e5c19ba705a50320.jpg)  
+Evaluation View
+
+![](images/61e7b760334cf36c98e50a16a9377e2b49a1b7ccba149d9a20b351b3c86edaed.jpg)  
+Scene Overview
+
+## Task:
+
+The fixed-base ARX X5 packs one cup into each of three baskets. The R1 Pro transports each loaded basket to the cofee table in a separate trip. Finish with three upright cups in a nonoverlapping row of baskets along the long edge of the table.
+
+## Scoring:
+
+Packing earns 15 points per upright cup supported by the basket bottom or 5 per tipped but contained and supported cup. A delivered basket earns 15 or 10, respectively, once it rests independently and wholly on the cofee table. Three valid upright deliveries earn 90, with the required row adding the remaining 10. The score follows the current state. Carrying more than one basket per trip, using the blue tray, or skipping the ARX X5’s packing ends the run.
+
+## Task:
+
+Both mobile robots participate in the first half-fold and in a second half-fold perpendicular to the first. Carry the roughly aligned four-layer stack together and lower it entirely into the basket.
+
+## Scoring:
+
+The first retained fold earns 30 points. Folding it again in the required direction and retaining the four-layer stack earns 60. Full credit requires joint transport and the entire stack inside the basket, independently supported by the bottom. Losing a fold can lower the score. Holding may continue after placement. A one-robot fold ends the run.
+
+## Task:
+
+With both robots pushing or holding the table, fold both leg frames against the tabletop and keep them stowed. Together, turn the table top-side up, carry it clear of the floor, and lower it entirely onto the cofee table.
+
+## Scoring:
+
+One stowed frame earns 20 points and both earn 40. A valid tabletop-up flip earns 60, and a joint carry over the destination earns 80. The whole folded table must rest independently on the cofee table with both frames still stowed for 100. Higher stages lose credit if their prerequisites no longer hold. A one-robot carry ends the run.
+
+## C05: Cooperative Door Holding and Box Transport
+
+Difficulty Level: L2 Embodiments: 2 × R1 Pro Budget: 2,400 shared control intervals / 80 s of simulation
+
+![](images/6f495fdd769eebfe086dde8b0780d42f3a0d3acf9c318976a4fb99f6957b3f79.jpg)  
+Evaluation View
+
+![](images/7c4552ab6f244e2cc4a2e17ef36ccffc8e2b759462fd2ee53f3268c42a9f4ed5.jpg)  
+Scene Overview
+
+## C06: Cooperative Toy Burger Assembly
+
+Difficulty Level: L2 Embodiments: 2 × ARX X5 Budget: 2,500 shared control intervals
+
+![](images/4013237791795bfc3b3038e85e7bfbea61bd8ffcf89ea2c9e12ff974f4a3b915.jpg)  
+Evaluation View
+
+![](images/eb0d3fe92406c8ce0ecbc68967982894fec683ac91e597680747d646d06f2f92.jpg)  
+Scene Overview
+
+## C07: Cooperative Rod Assembly
+
+Difficulty Level: L2 Embodiments: 2 × ARX X5 Budget: 2,000 shared control intervals / 80 s of simulation
+
+![](images/d91fb943a48c143a1b7d18a2b8b0d621dd923a8560977d6bfacf5238edc8eed9.jpg)  
+Evaluation View
+
+![](images/202c29f7a8380ca3c39ee921907e5d62fb089597c8b95a4c81a0f60a219f6d67.jpg)  
+Scene Overview
+
+## Task:
+
+One mobile robot physically opens the self-closing door at least 70 degrees and holds it open while the other lifts the box and carries it through. Both the carrier and box must clear the doorway before the holder can release the door. Finish at the marked area on the receiving table.
+
+## Scoring:
+
+An eligible crossing earns 50 points while the box stays inside. Placing the entire box within the target area with independent table support earns 100. If the box returns outside, the crossing points are lost until a valid recrossing. Wedging the door open, bypassing it, crossing without a holder, or dropping the box on the floor ends the run.
+
+## Task:
+
+Use two fixed-base dual-arm setups to assemble a toy burger on each of two plates. Stack bottom bun, patty, lettuce, then top bun dome up. The teams may divide, hand over, or stage ingredients before stacking.
+
+## Scoring:
+
+Score each plate at its highest currently valid stage. A stable bottom bun and patty earn 25 points, and a complete four-layer burger earns 50. For either tier, the layers must support one another, lie wholly over the plate, and remain stable without robot support for 1 simulation second. Add the two plates for up to 100. Food on the floor ends the run.
+
+## Task:
+
+Each robot controls one section of the rod. Align the rectangular end with its mating sleeve, guide it through the opening, and insert until the shoulder rests against the sleeve face.
+
+## Scoring:
+
+Valid partial engagement inside the sleeve earns 50 points. Reaching the shoulder stop with the mating faces seated earns 100. Contact at the entrance alone earns nothing. The score can decrease if the joint backs out, and both robots may keep holding the pieces. A section on the floor or a one-robot insertion ends the run.
+
+C08: Cooperative Jar Opening and Retrieval Difficulty Level: L2 Embodiments: 2 × ARX X5 Budget: 2,000 shared control intervals / 80 s of simulation
+
+![](images/d8e304343276e180422ff260f791fa2590879363fd06d24ad022b3a9e3af3fa5.jpg)  
+Evaluation View
+
+![](images/53496b317951d2d8b384c7a2fe74785fbef3dd47b12c85041d14a530db714af4.jpg)  
+Scene Overview
+
+## C09: Cooperative Slider Positioning with Handwheels
+
+Difficulty Level: L1 Embodiments: 2 × ARX X5 Budget: 2,000 shared control intervals
+
+![](images/1fc661c50b16d112fc55e73e9103ee6fc712450fcd90de13818f043ce3b22ec7.jpg)  
+Evaluation View
+
+![](images/690df5929e47987cdb8c8036586bc3256786d8170aae7c37eca2cf22c522e36b.jpg)  
+Scene Overview
+
+## C10: Cooperative Rail Cart Routing
+
+Difficulty Level: L3 Embodiments: 2 × ARX X5 Budget: 2,000 shared control intervals
+
+![](images/10b446f8663b96a3ea7bf9873253597ab6ef0dd638605b165dddd885c9991ec7.jpg)  
+Evaluation View
+
+![](images/8a2c4c6358195fe32fa4dd2be749b427eca993d9e3d4295a4c36ba2d96cc0ebe.jpg)  
+Scene Overview
+
+## Task:
+
+One robot holds the jar while the other unscrews the lid and moves it fully clear of the opening. Grasp the object inside the jar, lift it completely out, and set it in the front tray.
+
+## Scoring:
+
+A valid clear opening earns 30 points, and removing the already-grasped object through it raises the score to 60. With the jar still open, placing the entire object on the tray bottom earns 100. Picking up an object after it has spilled out does not count as retrieval. Reclosing the opening can invalidate later stages. Anything falling to the floor or a one-robot opening ends the run.
+
+## Task:
+
+Use the four handwheels to position the slider. One robot controls up and down, while the other controls left and right. Move the marker into A and then B, bringing it to a stop at each target.
+
+## Scoring:
+
+The whole marker must be inside the target and move at no more than 5 mm/s continuously for 0.5 s. Completing A earns 50 points that persist while moving to B. Completing B after A earns the remaining 50. Reaching B first earns nothing.
+
+## Task:
+
+One robot moves the red and blue carts along the channels, one arm per cart, while the other operates the two switches, one arm per switch. Route each cart to its matching terminal along the track, without lifting it over a wall or switch.
+
+## Scoring:
+
+Each cart earns 25 points while wholly beyond its correct exit and supported in the proper branch. It earns 50 when fully in the matching terminal and supported independently, with linear speed at most 5 mm/s and angular speed at most 5 deg/s for 0.5 s. Add the two current cart scores. Leaving a valid branch or terminal can remove credit. A cart on the floor, a lift over a wall or switch, or an arm doing another arm’s job ends the run.
+
+## C Policy Evaluation
+
+## C.1 Evaluation Protocol
+
+Policy Interface. At each decision step, the policy receives the task-specified RGB views, robot state, and feedback on the preceding command. It then issues its next command through the control tools available for the embodiment. Embodied Studio passes the command to the corresponding robot controller. For an end-efector pose command, for example, the controller uses inverse kinematics to convert the target pose into joint targets. Embodied Studio then returns updated observations and execution feedback for the next decision. In cooperation tasks, a centralized policy receives observations from all robots and issues a control or wait command for each. When robots act concurrently, each shared control interval counts once toward the action budget. Embodied Studio ends the episode when a task termination condition is met or an applicable budget is exhausted, and records the final task score and success outcome.
+
+Physics and Control. Embodied Studio executes robot commands at the control frequency specified for each task. At each control interval, the physics simulator updates the state of the robot and the objects in the scene. Between commands, the policy selects its next action from the latest observation. In real-world dynamic manipulation, objects can keep moving while the policy decides how to act, so a target may have moved by the time the robot begins executing a command. In Embodied Studio, the simulation pauses while the policy computes its next action. The evaluated RUAs return commands one at a time, and their response times reflect API queuing and network delays as well as inference time. Pausing prevents these delays from changing the scene before the next command begins. Physics advances once command execution begins. Even when the policy instructs the robot to hold position, moving objects continue to move. The target position during execution therefore depends on both scene dynamics and action duration, so the policy must still anticipate target motion and time its actions accordingly.
+
+## C.2 Robot-Use Agent Configurations
+
+Native Agent Harnesses. Model adapters connect each MLLM family to Embodied Studio through its native agent harness. We use Codex for GPT, the Claude Agent SDK for Claude, Antigravity CLI for Gemini, Kimi Code CLI for Kimi, and Grok CLI for Grok. For each task, Embodied Studio defines a shared policy interface for all model families, specifying observations, control tools, and execution feedback. The excerpts show initial and subsequent inputs. Four dots mark omissions, and [RGB] denotes an attached image.
+
+Single-Robot Policy. One MLLM session selects each action for one robot from its current observation. On the input side, a system prompt sent once describes the robot, its tools, and the decision format. Each decision then sends the instruction (Instruction), the remaining action budget (Env steps remaining), feedback on the previous action (previous\_action), the measured robot state (state), and labeled RGB views (Figure 11). On the output side, the policy replies with one JSON object that names one of the robot’s tools and its arguments (Table 9). Embodied Studio converts targets into controller commands, advances the simulation, and returns the updated observation and execution feedback.
+
+![](images/d6b9b3a01cd539d22de7512f36b9b2f0e5c88fbb8b5cee6956c8b8520f3c646a.jpg)  
+Figure 11 Initial and subsequent inputs to the single-robot policy.
+
+Centralized Team Policy. One MLLM session uses both robots’ observations to coordinate their actions on a shared task. On the input side, the system prompt describes both robots and their tools and states that they act as one team. Each decision then sends the shared instruction and remaining action budget, followed by each robot’s previous\_action, state, and RGB views, grouped by robot ID (Figure 12). On the output side, the policy replies with one JSON object with an entry for each robot ID. Each entry names a motion tool and its tar ets, or and the number of contro intervals to hold (Table 9). Embodied Studio starts both actions together on a shared simulation clock and returns the next observation after both have finished.
+
+![](images/402dbfa56692138c80fb2be982facc05f3f912d4e980f0c69857e2f1de477af5.jpg)  
+Figure 12 Initial and subsequent inputs to the centralized team policy.
+
+Table 9 Motion controls by embodiment and commands for robot pairs. A check marks a supported entry.
+
+<table><tr><td>Control</td><td>Requested value</td><td>ARX X5 (fixed base)move_eef</td><td>R1 Pro (mobile)move_eef_mobile</td></tr><tr><td colspan="4">Single-robot policy</td></tr><tr><td>Hand</td><td>World-frame position (m) and angles from a top-down grasp (deg)</td><td>√</td><td>√</td></tr><tr><td>Gripper</td><td>Opening from 0 (closed) to 1 (open)</td><td>√</td><td>√</td></tr><tr><td>Base</td><td>Translation (m) and yaw change (deg) relative to current heading</td><td>-</td><td>√</td></tr><tr><td>Torso</td><td>Absolute joint angles (rad)</td><td>-</td><td>√</td></tr><tr><td colspan="4">Centralized team policy one JSON reply for a homogeneous or heterogeneous pair</td></tr><tr><td>Robot ID</td><td>One entry per robot</td><td>√</td><td>√</td></tr><tr><td>Tool</td><td>Robot-specific motion tool or wait</td><td>move_eef / wait</td><td>move_eef_mobile / wait</td></tr><tr><td>Arguments</td><td>Motion targets or wait length in control intervals</td><td>√</td><td>√</td></tr></table>
+
+## C.3 VLA/WAM Integration
+
+RoboCha-40 provides no dedicated training data, so we selected two policies with publicly available weights to evaluate transfer without task-specific fine-tuning. We integrated the vision-language-action model π [25] and the world action model InternW0-∆ [23] into Embodied Studio through XPolicyLab [7]. At each decision step, both policies receive the task instruction, current RGB images from the head and wrist cameras, and joint positions and gripper openings for both arms. Each predicts a sequence of joint and gripper targets that Embodied Studio executes at the task’s control frequency. For these checkpoints, the joint ordering and the meaning of each gripper command must match the action representation used during training. We therefore selected weights compatible with the ARX X5. The RUAs in Section C.2 can use earlier observations and execution feedback in the same session and call the control tools available for each embodiment. This allows the same model to control one robot or to specify an action for each of two robots in a single team command. The VLA/WAM interfaces evaluated here provide only current observations and produce actions for one robot. We therefore excluded R01, which requires tracking hidden blocks across successive cup swaps, and the ten cooperation tasks, which require coordinated control of two robots. On the remaining 29 tasks, both policies made limited progress and neither completed a task (Table 2). Even with a compatible action space, direct transfer to these new tasks remained limited for both checkpoints.

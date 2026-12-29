@@ -1,0 +1,284 @@
+# MirrorMan: Closing the Loop from Monocular Video to Real-Time Humanoid Imitation
+
+Yi Lu<sup>∗1</sup>, Tianyu Xiong<sup>∗1</sup>, Qiu Shen<sup>†1,2</sup>, Xun Cao<sup>1,2</sup>
+
+![](images/7141fba6fd05667e3ebd8bd7e51c3989707aeff5dd978a554dd13b373898b7e5.jpg)  
+Fig. 1. Closing the loop over video-driven humanoid imitation. (a) Traditional pipelines decouple pose estimation, motion retargeting, and tracking under separate objectives, propagating open-loop errors. (b) MirrorMan maps video into a compact motion token and optimizes a single video-to-action polic directly on executed robot motion via analytic gradients through a diferentiable world model.
+
+Abstract—Monocular video-driven humanoid imitation typically chains human pose estimation, motion retargeting, and motion tracking. Because the first two stages optimize separate objectives open-loop and only the tracker observes robot execution, estimation and retargeting errors compound along the chain and cap physical stability, while multi-frame optimization over future video adds seconds of latency. We propose MirrorMan, an end-to-end framework that closes the loop over the entire videoto-action chain under one system-level objective—the consistency between executed robot motion and the true human—while demoting pose estimation and retargeting from hard targets to guiding priors. Specifically, a video encoder maps frozen visual motion features directly into a compact motion token for a pretrained motion controller and receives closed-loop analytic gradients through a learned diferentiable world model alongside motion-token prior distillation. To resolve monocular foot–ground ambiguity and subtle upper-body attenuation without deployment tactile sensors, we introduce asymmetric pressure-guided contact and fine-motion optimization during training using synchronized plantar pressure carpets and torso-relative upper-limb supervision. Adapted to causal streams, frame drops, control delays, and onboard IMU yaw and root feedback, MirrorMan reduces falls by 2.6–14× over two-stage cascades, surpasses pure prior distillation and general-purpose ofline cascades while running causally at 30 frames/s (0.26 s lag), and deploys zero-shot on a Unitree G1 with one RGB camera and a laptop GPU. Project page: https://yeelou.github.io/MirrorMan-web.
+
+Index Terms—Humanoid Robot Systems, Imitation Learning, Human and Humanoid Motion Analysis and Synthesis, Deep Learning Methods, Whole-Body Motion Planning and Control
+
+## I. INTRODUCTION
+
+L <sup>EARNING</sup> <sup>executable</sup> <sup>humanoid</sup> <sup>skills</sup> <sup>from</sup> <sup>monocular</sup> human videos ofers a scalable pathway toward markerless teleoperation, robot data collection, and natural human– robot interaction. Existing monocular imitation systems predominantly follow a three-stage cascade [1]–[3]: reconstructing 3D human pose and global trajectory from video [4]–[7], retargeting the estimated human motion onto robot kinematics [8], [9], and tracking the resulting reference trajectory in closed loop [10]–[12].
+
+Because each stage optimizes an isolated objective, errors accumulate irreversibly along the chain. Depth ambiguity in monocular estimation turns into foot sliding or ground penetration after retargeting, kinematic retargeting produces postures that violate robot balance dynamics, and the downstream tracker—scored solely against its intermediate reference rather than the human—either reproduces these artifacts or falls. Only the tracker interacts with robot dynamics; estimation and retargeting run open-loop without execution feedback, making the intermediate reference a hard ceiling on system performance. Furthermore, temporal optimization over future video frames in ofline estimators and retargeters introduces seconds of latency, ruling out responsive real-time control.
+
+We overcome this bottleneck with MirrorMan, which closes the loop over the entire video-to-action chain under a single system-level objective: the consistency between the motion physically executed by the robot and the true human motion. Estimation and retargeting are not discarded, but demoted from hard targets to a training prior that guides exploration without bounding final performance. MirrorMan realizes this paradigm in three progressive stages (Fig. 2). First, we pretrain a factorized motion controller and a diferentiable world model on large-scale robot motion data [12]. Second, keeping the controller frozen, we train a video encoder to map visual features from a frozen feature extractor (VIMO [6]) directly into a compact motion token for the controller, back-propagating closed-loop human–robot similarity gradients through imagined world-model rollouts across synthetic (BEDLAM [13]) and real (MotionPRO [14]) videos alongside motion-token prior distillation. Third, we adapt the policy to causal streaming video with onboard IMU yaw and root-displacement feedback while introducing asymmetric pressure-guided contact and fine-motion optimization—supervising foot support, stance slip, fine arm articulation, and bilateral jumping during training via synchronized plantar pressure carpets [14]–[16], without adding tactile sensors or external tracking at test time.
+
+Experiments on synthetic and real benchmarks show that MirrorMan surpasses pure prior distillation in accuracy, fall rate, and long-horizon drift while reducing falls by 2.6–14× over two-stage cascades—and by 45%–85% even relative to cascades given ground-truth human motion. Running causally at 30 frames/s (0.26 s lag) without future frames, MirrorMan outperforms general-purpose ofline cascades, substantially improves foot-contact timing, long-horizon drift, wrist articulation, and jumping, and deploys zero-shot at 50 Hz on a Unitree G1 driven by one RGB camera and a laptop GPU.
+
+Our contributions are:
+
+• End-to-end closed-loop architecture: replacing separate module-level objectives with one system-level objective directly on executed robot motion via a diferentiable world model.
+
+• Pressure-guided contact and fine-motion optimization: supervising foot support, slip, and fine arm articulation asymmetrically during training without deployment tactile sensors.
+
+• Real-time low-latency imitation system: combining causal 30 frames/s monocular inference with onboard IMU yaw and root feedback for zero-shot 50 Hz deployment on a Unitree G1.
+
+• Comprehensive evaluation: demonstrating substantial gains in balance stability, contact fidelity, and causal tracking accuracy across two controllers, ablations, and hardware.
+
+## II. RELATED WORK
+
+## A. Humanoid Motion Imitation and Tracking
+
+Physics-based motion imitation trains control policies to track reference trajectories via reinforcement learning [17], [18]. On physical humanoids, tracking controllers have scaled from single skills to diverse motion repertoires [10], [11], [19]–[21]. SuperMimic [12] replaces model-free reinforcement learning with analytic gradients through a learned diferentiable world model, factorizing its policy into a motion encoder over future reference frames and an action decoder. We build on this factorization: our video encoder maps visual features directly into a motion token in the same controller latent space while the diferentiable world model propagates closed-loop video-level gradients back to perception.
+
+## B. Humanoid Imitation from Human Video
+
+Markerless teleoperation and imitation pipelines typically recover 3D human motion from RGB video [4]–[7], retarget it via optimization (GMR [8]) or learned regressors (NMR [9]), and track the resulting reference in closed loop [1], [2], [22], [23]; VideoMimic [3] and HDMI [24] similarly reconstruct human–scene interactions to build kinematic references. Recent methods shorten this cascade: Xu et al. [25] map mocap/VR inputs directly to actions without online retargeting; BeyondRetarget [26] regresses robot trajectories directly from video without an intermediate SMPL body; and He et al. [27] post-train a video-to-reference difusion model with scalar tracker preference feedback. Yet these approaches still output an intermediate reference for a separate tracker. MirrorMan eliminates the explicit reference bottleneck at run time, feeding visual motion tokens directly into the controller under end-toend analytic gradients.
+
+## C. World Models and Contact-Aware Policy Learning
+
+Learned world models enable policy optimization over imagined rollouts [28], [29] with low-variance diferentiable dynamics gradients [12], [30]. Rather than tracking a given reference, we use the world model as a diferentiable bridge carrying video-space human similarity and physical contact supervision back to a visual encoder. Because monocular depth ambiguity obscures foot–ground contact, recent works synchronize RGB video with plantar pressure carpets for human motion capture and pressure-supervised humanoid tracking [14]–[16], [31]. Inspired by PressMimic [16], we exploit plantar pressure asymmetrically during world-model training—in soft-contact/slip rewards and a privileged critic— transferring physically grounded foot support and fine upperbody articulation to sensorless monocular deployment.
+
+## III. METHOD
+
+## A. Problem Formulation and Overview
+
+Given a monocular RGB video I, conventional imitation pipelines decouple perception, retargeting, and control into three sequential optimization problems, fixing each stage’s output as the target of the next:
+
+$$
+\begin{array}{c} \hat {\boldsymbol {m}} = \arg \min _ {\boldsymbol {m}} \mathcal {L} _ {\text {est}} (\boldsymbol {m}, \mathcal {I}), \\ \hat {\boldsymbol {q}} = \arg \min _ {\boldsymbol {q}} \mathcal {L} _ {\text {ret}} (\boldsymbol {q}, \hat {\boldsymbol {m}}), \\ \pi_ {\text {track}} = \arg \min _ {\pi} \mathbb {E} \sum_ {t} \mathcal {L} _ {\text {track}} (s _ {t}, \hat {\boldsymbol {q}} _ {t}), \end{array}\tag{1}
+$$
+
+where � and �ˆ denote candidate and estimated human motions under estimation loss $\mathcal { L } _ { \mathrm { e s t } } , \pmb { q }$ and $\hat { \pmb q }$ denote candidate and kinematically retargeted robot references under retargeting loss $\mathcal { L } _ { \mathrm { r e t } }$ (with $\hat { \pmb q } _ { t }$ at control step �), and $\pi _ { \mathrm { t r a c k } }$ minimizes tracking loss ${ \mathcal { L } } _ { \mathrm { t r a c k } }$ over candidate policies <sub>�</sub> and executed physical robot states $\mathbf { } _ { \mathbf { } } \mathbf { s } _ { t }$ . Because the ground-truth human motion $\tilde { \pmb { m } } = \left\{ \tilde { \pmb { m } } _ { t } \right\}$ enters only estimation and robot dynamics enter only tracking, upstream depth and retargeting errors become locked into ${ \hat { \pmb q } } ,$ preventing the tracker from recovering from dynamically infeasible references or exceeding the quality of $\hat { \pmb q } .$
+
+![](images/da6378fd35eb25d2694593b8d76007e934fcad7c7f9a327675ca3c9176e79aab.jpg)  
+Fig. 2. System architecture of MirrorMan. Top: (Stage I) A factorized motion controller $( E _ { m } , E _ { p } , D )$ and diferentiable world model � are pretrained on robot motion data via imagined rollouts. (Stage II) Freezing $E _ { p }$ and $D ,$ a trainable video encoder $E _ { \nu }$ replaces $E _ { m }$ to map visual features from a frozen feature extractor into a motion token $z _ { \nu } ,$ optimized end-to-end through � and � via human–robot similarity (L<sub>HR</sub>), critic �, and prior distillation toward $z ^ { * } = E _ { m } ( g ^ { * } )$ . Bottom: (Stage III) Train-only pressure-guided contact, torso-relative fine upper-limb supervision (with � frozen), causal streaming with framedrop hold and delay randomization, and closed-loop yaw and root errors $\left( { \psi _ { t } , \Delta p _ { t } } \right)$ between human camera motion and onboard IMU trajectory estimation fed into $E _ { \nu }$ . (Stage IV) Zero-shot 30 frames/s RGB-to-50 Hz deployment on a Unitree G1.
+
+MirrorMan collapses this cascade into a single closed-loop problem by directly optimizing a unified video-to-action policy $\pi _ { \phi }$ (with trainable parameters �) for the consistency between executed robot motion and the true human:
+
+$$
+\begin{array}{l l} \min _ {\phi} & \mathbb {E} \sum_ {t} \mathcal {L} _ {\mathrm{HR}} \big (s _ {t},   \Gamma (\tilde {\boldsymbol {m}} _ {t}) \big) \\ \text { s.t. } & s _ {t + 1} = \mathcal {T} (s _ {t}, \boldsymbol {a} _ {t}), \quad \boldsymbol {a} _ {t} = \pi_ {\phi} (\mathcal {I} _ {\leq t},   \boldsymbol {o} _ {t}), \end{array}\tag{2}
+$$
+
+where $\mathcal { L } _ { \mathrm { H R } }$ measures human–robot motion discrepancy, Γ non-uniformly scales shared human keypoints in $\tilde { m } _ { t }$ to the robot’s link proportions [26], $\scriptstyle { \mathcal { I } } _ { \leq t }$ denotes causal video frames up to step $t , o _ { t }$ is robot proprioception history, $\pmb { a } _ { t }$ is the control action, and $\mathcal { T }$ denotes physical robot transition dynamics. Eliminating explicit intermediate references ensures that every perception update is evaluated by its closed-loop physical execution, while estimation and retargeting re-enter only as a guiding training prior. We solve $\operatorname { E q . }$ (2) via paired video– motion supervision and a learned diferentiable world model $W \approx \mathcal { T }$ across three stages (Fig. 2).
+
+## B. Motion Controller and Diferentiable World Model
+
+Stage I constructs a physically grounded motion latent space and diferentiable dynamics surrogate following Super-Mimic [12]. We factorize the controller into a motion encoder $E _ { m }$ , a proprioception encoder $E _ { p } ,$ and an action decoder �, paired with a learned world model �:
+
+$$
+\boldsymbol {z} _ {t} = E _ {m} (\boldsymbol {g} _ {t}), \quad \boldsymbol {a} _ {t} = D \big (\boldsymbol {z} _ {t}, E _ {p} (\boldsymbol {o} _ {t}) \big), \quad \hat {\boldsymbol {s}} _ {t + 1} = W (\boldsymbol {s} _ {t}, \boldsymbol {a} _ {t}),\tag{3}
+$$
+
+where ${ \pmb g } _ { t }$ summarizes a short window of future reference frames in the robot’s heading frame, $z _ { t }$ is a compact motion token in the controller’s latent space, $E _ { p } ( \pmb { \sigma } _ { t } )$ encodes proprioception history $\mathbf { \phi } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { } \mathbf { } \mathbf { \phi } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \mathbf { } \phi \mathbf { } \phi \mathbf { } \mathbf { } \phi \mathbf { } \phi \mathbf { } \phi \mathbf { } \phi \mathbf { } \phi \mathbf { } \phi \phi \mathbf { } \phi \phi \mathbf { } \phi \phi \phi \mathbf { } \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \phi \ F \phi \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F \ F $ outputs joint PD position targets, and $\hat { \pmb { s } } _ { t + 1 }$ is the world-model predicted next state from $\mathbf { } _ { \mathbf { } } \mathbf { s } _ { t }$ . While � is fitted online to simulator transitions [32], the controller is trained by back-propagating tracking returns across imagined rollouts of � on large-scale robot motion data [33].
+
+## C. Closed-Loop Video Interface
+
+In Stage II, we freeze $E _ { p } , D$ , and $E _ { m } ,$ , and replace $E _ { m }$ with a trainable video encoder $E _ { \nu }$ (parameterized by �) that maps extracted visual features directly into a motion token in the same latent space:
+
+$$
+\boldsymbol {z} _ {v, t} = E _ {v} (\boldsymbol {F} _ {t}), \quad \boldsymbol {a} _ {t} = D \left(\boldsymbol {z} _ {v, t}, E _ {p} (\boldsymbol {o} _ {t})\right),\tag{4}
+$$
+
+where � indexes 50 Hz control steps $( \Delta t = 2 0 \mathrm { m s } ) , z _ { \nu , t }$ is the video-inferred motion token, and $F _ { t }$ gathers a short $\pm 0 . 2 \ : \mathrm { s }$ window of 30 frames/s features from a frozen video feature extractor (VIMO [6]) via nearest-frame indexing with zeroorder hold across intermediate ticks.
+
+Starting from simulator states $\hat { s } _ { 0 } = s _ { t } ,$ , we unroll the policy over an �-step imagination horizon $( k ~ = ~ 0 , \ldots , H - 1 )$ in � and minimize a joint closed-loop and prior-distillation loss ${ \mathcal { L } } ( \phi )$ :
+
+$$
+\mathcal {L} (\phi) = \mathbb {E} \bigg [ - \sum_ {k = 0} ^ {H - 1} \gamma^ {k} r _ {k} - \gamma^ {H} V (\hat {\boldsymbol {s}} _ {H}) + \lambda \sum_ {k = 0} ^ {H - 1} \left\| \boldsymbol {z} _ {v, k} - \boldsymbol {z} _ {k} ^ {*} \right\| _ {2} ^ {2} \bigg ],\tag{5}
+$$
+
+where $\gamma \in ( 0 , 1 )$ is the discount factor, $r _ { k }$ is the step reward implementing $- \mathcal { L } _ { \mathrm { H R } }$ (measuring whole-body keypoint, limbdirection, and root similarity to $\Gamma ( \tilde { m } )$ with action smoothness regularization), $V ( \hat { s } _ { H } )$ is a privileged terminal value critic at imagined state $\hat { s } _ { H }$ , and $\lambda > 0$ weights motion-token prior distillation. Rather than acting as a hard target, a prior reference $\pmb { g } _ { k } ^ { * } .$ —combining joint predictions from a direct VIMOto-robot regressor [26] with scaled human root motion—enters solely through its frozen reference motion token $z _ { k } ^ { * } = E _ { m } ( \pmb { g } _ { k } ^ { * } )$ to stabilize early exploration and global trajectories. Analytic gradients of ${ \mathcal { L } } ( \phi )$ flow through $W$ and � into $E _ { \nu } ,$ , enabling the policy to depart from $\pmb { g } _ { k } ^ { * }$ whenever doing so improves physical alignment with the human. Throughout training, � is continually updated online on transitions visited by $\pi _ { \phi }$
+
+## D. Pressure-Guided Contact and Fine-Motion Optimization
+
+Monocular video sufers from depth-induced foot–ground ambiguity—causing delayed swing lift-of and cumulative stance slip—while coarse whole-body similarity kernels attenuate subtle upper-limb gestures and bilateral jumps. In Stage III, we address both issues without adding deployment sensors by augmenting the world-model step reward $r _ { t }$ and privileged critic � asymmetrically:
+
+$$
+r _ {t} = r _ {\mathrm{body}} + r _ {\mathrm{fine}} + r _ {\mathrm{con}} - r _ {\mathrm{slip}},\tag{6}
+$$
+
+where $r _ { \mathrm { b o d y } }$ is the Stage-II whole-body imitation reward, <sub>�fine</sub> refines upper-limb articulation, and $r _ { \mathrm { c o n } } , r _ { \mathrm { s l i p } }$ enforce plantar contact consistency and stance slip suppression.
+
+Asymmetric pressure-guided contact. Following [14], [16], we extract per-foot binary contact $c _ { f } ~ \in ~ \{ 0 , 1 \}$ and normalized plantar load $w _ { f } \in [ 0 , 1 ]$ for each foot $f \in \{ \mathrm { L } , \mathrm { R } \}$ resampled from 30 Hz to 50 Hz control steps:
+
+$$
+w _ {f} = \left\{ \begin{array}{l l} \frac {\rho_ {f}}{\rho_ {\mathrm{L}} + \rho_ {\mathrm{R}}}, & \text { if } \rho_ {\mathrm{L}} + \rho_ {\mathrm{R}} > 0, \\ 0, & \text { if } c _ {\mathrm{L}} = c _ {\mathrm{R}} = 0, \end{array} \right.\tag{7}
+$$
+
+where $\rho _ { f } \ge 0$ denotes the contact-gated support magnitude of foot $f \left( \rho _ { f } = 0 \right.$ whenever $c _ { f } = 0 \ :$ , giving <sub>�L</sub> $+ w _ { \mathrm { { R } } } = 1$ in single or double stance and $w _ { \mathrm { L } } = w _ { \mathrm { R } } = 0$ in bilateral flight). On real MotionPRO clips, synchronized pressure carpets are partitioned into left and right foot regions via tracked footprints; integrating regional pressure yields normal support force $N _ { f }$ setting $c _ { f } = 1$ when $N _ { f } > N _ { \mathrm { t h } }$ (0 otherwise) under contact threshold $N _ { \mathrm { t h } }$ and $\rho _ { f } = c _ { f } N _ { f }$ . On synthetic BEDLAM clips without pressure sensors, we compute a kinematic soft-contact score $\kappa _ { f } ~ \in ~ ( 0 , 1 ]$ from ground-truth 3D ankle and forefoot floor clearance and speed, thresholding at 0 5 to obtain $c _ { f }$ and setting $\rho _ { f } = c _ { f } \kappa _ { f }$ . These signals supervise only � and two diferentiable world-model terms:
+
+$$
+r _ {\text { con }} = \sum_ {f \in \{\mathrm{L}, \mathrm{R} \}} \left(c _ {f} \hat {c} _ {f} + (1 - c _ {f}) \tilde {h} _ {f}\right), \quad r _ {\text { slip }} = \sum_ {f \in \{\mathrm{L}, \mathrm{R} \}} w _ {f} \| v _ {f} \| _ {2},\tag{8}
+$$
+
+where $\hat { c } _ { f } \in [ 0 , 1 ]$ is a smooth robot soft-contact indicator from simulated foot height and speed, $\tilde { h } _ { f } \in [ 0 , 1 ]$ is normalized robot swing-foot clearance rewarded when $c _ { f } = 0 ,$ , and $\nu _ { f } \in$ $\mathbb { R } ^ { 2 }$ is robot horizontal foot velocity penalized proportionally to plantar load $w _ { f }$ . Because plantar pressure never enters $\pi _ { \phi }$ at test time, physically grounded foot support transfers directly to sensorless monocular deployment.
+
+Fine upper-limb and flight refinement. In $r _ { \mathrm { b o d y } }$ , pelvisrelative keypoint matching (10 cm scale) and uniform actionrate smoothing attenuate centimeter-level hand motions and fast arm swings. Keeping � frozen to preserve physically valid joint coordination and avoid wrist overshoot, $r _ { \mathrm { f i n e } }$ introduces a tighter (3 cm) torso-relative position kernel on left and right elbows and hands together with a dedicated forearm-tohand unit-direction term for wrist orientation, while relaxing action-rate regularization on arm joints relative to the legs so subtle upper-limb gestures decouple from lower-body drift. To counter conservative ground-hugging during jumps, across detected bilateral airborne windows (padded over take-of crouch and landing) we amplify vertical pelvis excursion above the take-of-to-landing baseline in the prior reference $\pmb { g } _ { k } ^ { * } ,$ upweight the distillation weight � (5×) in Eq. (5), and exempt these transitions from stance slip and leg smoothness penalties so push-of and landing remain unimpeded.
+
+## E. Real-Time Causal Adaptation and Deployment
+
+Stage III jointly applies the contact and fine-motion refinement of Sec. III-D while adapting $E _ { \nu }$ and � to streaming conditions and feeding closed-loop yaw and root errors into $E _ { \nu }$ via $z _ { \nu , t } = E _ { \nu } ( F _ { t } , \psi _ { t } , \Delta p _ { t } ) \colon$ (i) causal features and frame drops, restricting VIMO to past frames ending at � and holding the latest feature across dropped frames; (ii) control delay randomization, delaying visual features by 0–2 video frames; (iii) camera-frame heading and yaw feedback, combining the initial-aligned IMU torso heading (cos $\theta _ { t } , \sin \theta _ { t } )$ (with torso yaw angle $\theta _ { t } )$ and start-aligned human-minus-IMU pelvis yaw tracking errors across the causal window in $\psi _ { t }$ alongside a tightened heading reward to suppress turn lag and multi-turn yaw drift; and (iv) onboard IMU root-displacement feedback, closing the horizontal translation loop in the robot’s current planar heading frame $\pmb { R } _ { t } \in \mathrm { S O } ( 2 )$ without external tracking or the robot in view:
+
+$$
+\Delta \pmb {p} _ {t} = \pmb {R} _ {t} ^ {\top} \big (\Delta \pmb {p} _ {t} ^ {\mathrm{hum}} - \Delta \hat {\pmb {p}} _ {t} ^ {\mathrm{rob}} \big),\tag{9}
+$$
+
+where $\Delta { p } _ { t } ^ { \mathrm { h u m } } \in \mathbb { R } ^ { 2 }$ is the person’s start-aligned horizontal displacement from VIMO’s camera translation and $\Delta \hat { p } _ { t } ^ { \mathrm { r o b } } \in \mathbb { R } ^ { 2 }$ is the robot’s start-aligned horizontal displacement estimated causally from onboard IMU and joint history by a lightweight temporal convolutional net with a quiet-stance zero-velocity gate.
+
+At deployment, a GPU vision process reads a 1280 × 720 RGB stream at 30 frames/s, detects the person with
+
+TABLE I  
+QUANTITATIVE COMPARISON WITH TWO-STAGE CASCADES AND ORACLE BOUNDS ON UNITREE G1
+
+<table><tr><td rowspan="2">Method</td><td rowspan="2">Latency</td><td colspan="4">MotionPRO (real, 718 seqs)</td><td colspan="3">BEDLAM (synthetic, 2,565 seqs)</td></tr><tr><td>Fail↓</td><td>MAMPJPE↓ mm</td><td>Disp.↓ mm</td><td>Yaw↓ deg</td><td>Fail↓</td><td>MAMPJPE↓ mm</td><td>Disp.↓ mm</td></tr><tr><td colspan="9">Oracle references (unranked)</td></tr><tr><td>Ground Truth + IK (Stage-I)</td><td>-</td><td>1.0%</td><td>22.3</td><td>130</td><td>2.5</td><td>2.2%</td><td>33.5</td><td>247</td></tr><tr><td>Ground Truth + IK (SONIC)</td><td>-</td><td>2.9%</td><td>26.0</td><td>149</td><td>2.4</td><td>7.4%</td><td>34.0</td><td>547</td></tr><tr><td colspan="9">Two-stage cascades (Stage-I tracker)</td></tr><tr><td>TRAM + GMR</td><td>offline</td><td>4.6%</td><td>46.3</td><td>585</td><td>7.8</td><td>14.9%</td><td>71.3</td><td>797</td></tr><tr><td>BeyondRetarget*</td><td>0.56–0.87 s</td><td>0.8%</td><td>31.5</td><td>178</td><td>6.9</td><td>9.0%</td><td>63.3</td><td>440</td></tr><tr><td>TRAM + NMR</td><td>≥4 s</td><td>4.7%</td><td>40.8</td><td>186</td><td>8.1</td><td>5.8%</td><td>65.5</td><td>362</td></tr><tr><td>GVHMR† + GMR</td><td>1.4–2.2 s</td><td>0.6%</td><td>42.3</td><td>183</td><td>8.1</td><td>4.4%</td><td>66.5</td><td>235</td></tr><tr><td>GVHMR† + NMR</td><td>&gt;4 s</td><td>5.8%</td><td>44.7</td><td>130</td><td>7.3</td><td>3.2%</td><td>58.1</td><td>165</td></tr><tr><td colspan="9">Two-stage cascades (SONIC tracker [11])</td></tr><tr><td>TRAM + GMR</td><td>offline</td><td>7.8%</td><td>40.5</td><td>642</td><td>7.4</td><td>15.8%</td><td>59.4</td><td>710</td></tr><tr><td>TRAM (direct SMPL)</td><td>offline</td><td>6.3%</td><td>44.6</td><td>502</td><td>7.4</td><td>15.6%</td><td>55.9</td><td>700</td></tr><tr><td>BeyondRetarget*</td><td>0.56–0.87 s</td><td>2.4%</td><td>33.7</td><td>204</td><td>6.6</td><td>14.2%</td><td>60.1</td><td>581</td></tr><tr><td>TRAM + NMR</td><td>≥4 s</td><td>4.3%</td><td>42.6</td><td>187</td><td>8.6</td><td>7.7%</td><td>66.2</td><td>387</td></tr><tr><td>GVHMR† + GMR</td><td>1.4–2.2 s</td><td>2.1%</td><td>42.3</td><td>165</td><td>8.2</td><td>7.5%</td><td>62.5</td><td>333</td></tr><tr><td>GVHMR† (direct SMPL)</td><td>1.4–2.2 s</td><td>2.2%</td><td>43.2</td><td>165</td><td>7.2</td><td>6.6%</td><td>58.2</td><td>347</td></tr><tr><td>GVHMR† + NMR</td><td>&gt;4 s</td><td>6.1%</td><td>46.4</td><td>135</td><td>7.4</td><td>3.9%</td><td>60.3</td><td>202</td></tr><tr><td colspan="9">End-to-end closed-loop (ours)</td></tr><tr><td>MirrorMan (BEDLAM only)</td><td>0.26 s</td><td>2.6%</td><td>39.6</td><td>207</td><td>10.0</td><td>1.2%</td><td>42.7</td><td>184</td></tr><tr><td>MirrorMan (BEDLAM + MotionPRO)</td><td>0.26 s</td><td>1.8%</td><td>32.0</td><td>110</td><td>7.6</td><td>1.1%</td><td>43.6</td><td>167</td></tr></table>
+
+Fail reports failure rate over all 718 MotionPRO and 2,565 BEDLAM 10 s sequences; blocks are ranked by BEDLAM Fail (bold: best non-oracle; underlined: second best). <sup>∗</sup>Trained only on MotionPRO (zero-shot on BEDLAM); streaming latency measured at 30 frames/s. <sup>†</sup>Released GVHMR includes BEDLAM in training.
+
+YOLO11 [34], extracts causal VIMO features, and streams them to the 50 Hz control loop, where $E _ { \nu } , E _ { p } , D ,$ , and the IMU root estimator run on CPU. Shifting the robot’s execution clock 0.26 s behind camera capture—0.22 s to keep $\boldsymbol { F _ { t } } ^ { \prime } \mathrm { \boldsymbol { s } }$ lookahead window strictly within already captured frames plus 0.04 s for GPU inference and transport—unifies the 30 frames/s and 50 Hz clocks causally, holding the latest arrived feature on late or dropped frames. Compiling YOLO11 and VIMO into TensorRT fp16 sustains 30 frames/s on an RTX 2060 Laptop GPU (1.90 GB VRAM) for zero-shot Unitree G1 imitation without tactile sensors.
+
+## IV. EXPERIMENTS
+
+We organize our experiments around four questions: (1) Does closing the loop end-to-end outperform two-stage cascades across downstream controllers and datasets? (2) Can MirrorMan surpass pure prior distillation and approach perfect-perception bounds under causal streaming? (3) How do pressure-guided contact, fine upper-body optimization, flight refinement, onboard root feedback, closed-loop gradients, and real-time adaptation each contribute? (4) Can the system sustain low-latency 30 frames/s inference on consumer hardware for zero-shot real-robot control?
+
+## A. Experimental Setup
+
+Datasets. We train and evaluate on synthetic BEDLAM [13] and real MotionPRO [14] videos. On BEDLAM (cameracalibrated split [6]), we train on 23,750 tracks (31.2 h) and evaluate on 2,565 held-out 10 s sequences (including 226 jumping, 757 far-camera ≥10 m, and 441 zoom sequences). MotionPRO provides 1280×720 Azure Kinect videos synchronized with optical motion capture and plantar pressure carpets;
+
+we train on 228 clips (33.7 h) and evaluate on 12 held-out subject recordings both as 718 non-overlapping 10 s sequences and as 12 continuous ∼10 min whole-clip sequences. We report MirrorMan (BEDLAM only) (unseen MotionPRO) and MirrorMan (BEDLAM + MotionPRO), without MotionPRO checkpoint tuning.
+
+Baselines. Table I evaluates two-stage cascades under two 50 Hz MuJoCo controllers: our Stage-I tracker (isolating reference quality) and independent SONIC [11]. Cascades pair TRAM [6], GVHMR [7], and MotionPRO-trained $B e \mathrm { - }$ yondRetarget [26] with optimization-based GMR [8], learned NMR [9], or SONIC’s direct SMPL interface, alongside Ground Truth + IK oracle bounds.
+
+Metrics. Local pose error is measured by Procrustes-aligned MAMPJPE [26] (mm) over 18 morphology-scaled keypoints. A sequence fails if pelvis height deviates by > 0<sub>.</sub>25 m or torso tilt cosine exceeds 0<sub>.</sub>8; we report failure rate (Fail, %) over all 718 MotionPRO and 2,565 BEDLAM 10 s sequences. Global tracking is measured by start-aligned end pelvis displacement error (Disp., mm on 10 s sequences, m on whole clips) and heading error (Yaw, deg). Over the 12 whole MotionPRO clips (Table II), we measure wrist amplitude gain (ideal 1.0), torsorelative hand error, and pressure-carpet swing-phase F1 and stance slip speed (cm/s); over the 226 BEDLAM jumping sequences, we measure bilateral airborne share and median jump height ratio.
+
+## B. Comparison with Two-Stage Pipelines
+
+Overall accuracy, stability, and latency. As shown in Table I, MirrorMan achieves the lowest pose error, lowest failure rate, lowest causal displacement drift, and lowest latency (0.26 s) on BEDLAM: 42.7–43.6 mm MAMPJPE, 167– 184 mm displacement, and 1.1%–1.2% failure rate, cutting falls by 2.6–14× vs. cascades (3.2%–15.8%) and pose error by 12–28 mm (vs. 55.9–71.3 mm, even for BEDLAM-trained GVHMR). Without studio data, MirrorMan (BEDLAM only) reaches 39.6 mm (2.6% Fail) on MotionPRO, outperforming every general-purpose TRAM and GVHMR cascade at 2.2– 8.5× lower latency. Joint BEDLAM and MotionPRO training with IMU yaw and root feedback lowers MotionPRO error to 32.0 mm (1.8% Fail; 7.6<sup>◦</sup> yaw) and achieves the lowest displacement error in Table I (110 mm, 38% below BeyondRetarget’s 178 mm and below >4 s GVHMR+NMR at 130 mm) at less than half of BeyondRetarget’s latency (0.26 vs. 0.56–0.87 s).
+
+TABLE II  
+ABLATION OF PRESSURE-GUIDED CONTACT, FINE UPPER-BODY, FLIGHT, AND ONBOARD ROOT FEEDBACK
+
+<table><tr><td rowspan="2">Variant</td><td rowspan="2">BEDLAMmm / Fail↓(2,565 seqs)</td><td rowspan="2">MotionPROmm / Fail↓(718 seqs)</td><td colspan="6">MotionPRO 12 whole clips (~10 min avg.)</td><td rowspan="2">JumpsAir / Rise↑(226 seqs)</td></tr><tr><td>MPJPE↓mm</td><td>Wrist gain ideal 1.0</td><td>Hand err.↓ torso-rel.</td><td>Swing F1↑</td><td>Slip↓ cm/s</td><td>Disp.↓ m</td></tr><tr><td>w/o contact, fine, flight &amp; root*</td><td>43.6 / 1.2%</td><td>34.0 / 1.7%</td><td>31.4</td><td>0.630</td><td>0.666</td><td>0.508</td><td>2.63</td><td>0.95</td><td>46% / 0.62</td></tr><tr><td>w/o contact &amp; fine upper-body opt.</td><td>43.7 / 1.4%</td><td>34.3 / 1.5%</td><td>31.4</td><td>0.627</td><td>0.665</td><td>0.511</td><td>2.79</td><td>1.93</td><td>68% / 0.89</td></tr><tr><td>w/o fine upper-body opt.</td><td>43.7 / 1.2%</td><td>34.5 / 1.5%</td><td>32.0</td><td>0.652</td><td>0.673</td><td>0.545</td><td>2.40</td><td>1.19</td><td>68% / 0.89</td></tr><tr><td>w/o pressure contact opt.</td><td>43.1 / 1.3%</td><td>31.9 / 1.7%</td><td>29.4</td><td>0.724</td><td>0.646</td><td>0.489</td><td>2.85</td><td>1.39</td><td>64% / 0.86</td></tr><tr><td>w/o onboard root &amp; yaw fb.*</td><td>43.2 / 1.2%</td><td>32.4 / 1.3%</td><td>29.5</td><td>0.722</td><td>0.635</td><td>0.541</td><td>2.42</td><td>1.13</td><td>67% / 0.93</td></tr><tr><td>w/o window yaw feedback*</td><td>43.2 / 1.3%</td><td>32.0 / 1.8%</td><td>29.3</td><td>0.732</td><td>0.640</td><td>0.538</td><td>2.48</td><td>0.90</td><td>68% / 0.91</td></tr><tr><td>MirrorMan (full)*</td><td>43.6 / 1.1%</td><td>32.0 / 1.8%</td><td>29.6</td><td>0.753</td><td>0.654</td><td>0.517</td><td>2.59</td><td>0.82</td><td>67% / 0.90</td></tr></table>
+
+10 s: MAMPJPE (mm) / Fail (%); Jumps: airborne (%) / height ratio; rows up to w/o onboard root & yaw fb. omit onboard IMU root/yaw feedback. <sup>∗</sup>3-seed ranges — MirrorMan (full): 43.6–43.8 / 1.1%–1.4%, 32.0–32.5 / 1.8%–2.1%, MPJPE 29.6–30.0 mm, Disp. 0.82–0.85 m, Air/Rise 67–70% / 0.90–0.95; w/o window yaw fb.: 43.2 / 1.3%–1.4%, 32.0–32.2 / 1.4%–2.1%, 29.3–29.4 mm, 0.69–1.06 m, 65–68% / 0.85–0.91; w/o onboard root & yaw fb.: 43.2–43.3 / 1.2%–1.3%, 32.0–32.7 / 1.3%–1.8%, 1.13–1.85 m; w/o contact, fine, flight & root: 0.95–2.25 m.
+
+In-studio local pose trade-of vs. BeyondRetarget<sup>∗</sup>. Under Stage-I, studio-specialized BeyondRetarget<sup>∗</sup> remains 0.5 mm lower in MotionPRO MAMPJPE (31.5 vs. 32.0 mm) for three reasons: (i) it fine-tunes its visual network solely on MotionPRO’s single studio (collapsing to 63.3 mm and 9.0% Fail on BEDLAM), whereas MirrorMan freezes the generalist VIMO backbone across BEDLAM and MotionPRO without studio tuning; (ii) it bufers future frames (0.56–0.87 s lag) to smooth transient self-occlusions, whereas MirrorMan runs causally (0.26 s) under drop and delay randomization; and (iii) Procrustes-aligned MAMPJPE ignores foot slip and global drift—MirrorMan reaches 31.9 mm without pressure contact constraints (Table II), trading 0.1 mm locally to lock stance slip and cut displacement drift by 38% (110 vs. 178 mm), and surpasses BeyondRetarget<sup>∗</sup> under SONIC (32.0 vs. 33.7 mm).
+
+Comparison with oracle perception. Even with groundtruth 3D human motion (Ground Truth + IK), kinematic retargeting incurs higher BEDLAM failure rates than MirrorMan (2.2% under Stage-I and 7.4% under SONIC vs. 1.1%–1.2%, 45%–85% fewer falls for MirrorMan), showing that kinematically retargeted references often violate wholebody balance whereas closed-loop world-model optimization discovers balanced executions directly from video.
+
+Controller independence (SONIC). Under SONIC, twostage cascades fail on 3.9%–15.8% of BEDLAM sequences (3.2–14× higher than MirrorMan) with 55.9–66.2 mm error. On MotionPRO, MirrorMan outperforms every SONIC pipeline in failure rate (1.8% vs. 2.1%–7.8%), MAMPJPE, and displacement—including BeyondRetarget (32.0 vs. 33.7 mm; 1.8% vs. 2.4%; 110 vs. 204 mm) and direct SMPL conditioning (43.2–44.6 mm)—confirming gains across retargeters and
+
+TABLE III  
+CORE ARCHITECTURAL AND REAL-TIME ABLATIONS
+
+<table><tr><td rowspan="2">Variant</td><td rowspan="2">BEDLAMmm / Fail</td><td rowspan="2">MotionPROmm / Fail</td><td colspan="2">Whole (12)</td></tr><tr><td>Disp. m</td><td>Yaw°</td></tr><tr><td>w/o closed-loop reward (distill)</td><td>46.2 / 2.0%</td><td>39.5 / 2.4%</td><td>2.46</td><td>11.3</td></tr><tr><td>w/o distillation prior</td><td>46.2 / 1.0%</td><td>36.0 / 1.5%</td><td>4.25</td><td>13.0</td></tr><tr><td>w/o motion token (explicit ref.)</td><td>44.4 / 1.4%</td><td>35.3 / 1.4%</td><td>1.77</td><td>12.5</td></tr><tr><td>w/o causal feature training</td><td>43.9 / 1.5%</td><td>34.7 / 1.7%</td><td>2.78</td><td>12.8</td></tr><tr><td>w/o delay randomization</td><td>43.6 / 1.2%</td><td>34.3 / 1.5%</td><td>1.52</td><td>12.0</td></tr><tr><td>w/o contact, fine, flight &amp; root*</td><td>43.6 / 1.2%</td><td>34.0 / 1.7%</td><td>0.95</td><td>12.5</td></tr><tr><td>w/o heading input &amp; reward</td><td>43.2 / 1.4%</td><td>34.4 / 1.9%</td><td>1.53</td><td>75.2</td></tr><tr><td>w/o onboard root &amp; yaw fb.*</td><td>43.2 / 1.2%</td><td>32.4 / 1.3%</td><td>1.13</td><td>13.5</td></tr><tr><td>w/o window yaw feedback*</td><td>43.2 / 1.3%</td><td>32.0 / 1.8%</td><td>0.90</td><td>13.0</td></tr><tr><td>MirrorMan (full)*</td><td>43.6 / 1.1%</td><td>32.0 / 1.8%</td><td>0.82</td><td>12.7</td></tr></table>
+
+2,565 BEDLAM & 718 MotionPRO 10 s seqs + 12 whole clips; ablations ranked by BEDLAM error (unstarred rows omit one term from w/o contact, fine, flight & root). <sup>∗</sup>3-seed ranges — MirrorMan (full): 43.6–43.8 / 1.1%–1.4%, 32.0–32.5 / 1.8%–2.1%, 0.82–0.85 m, 12.4–12.7 ; w/o window yaw fb.: 0.69–1.06 m, 11.6–13.1 ; w/o onboard root & yaw fb.: 1.13–1.85 m; w/o contact, fine, flight & root: 0.95–2.25 m.
+
+trackers.
+
+Dynamic flight and camera robustness. Across the 226 BEDLAM jumping sequences, MirrorMan fails on only 2.2% vs. 4.9%–6.2% for ground-truth references and 11.1%–23.5% for two-stage cascades; flight-adaptive distillation with contact exemption raises median jump height ratio from 0.62 to 0.90– 0.91 (67%–68% bilateral airborne share, Table II). Under challenging camera geometry, cascades degrade sharply at distance ≥10 m (757 sequences; e.g., TRAM+NMR reaches 83.1 mm and 10.6% Fail) or under camera zoom (441 sequences; 95.3 mm, 8.4% Fail), whereas MirrorMan stays stable across distances (42.5–46.1 mm, 2.5% Fail at ≥10 m) and zoom (42.7 mm, 0.9% Fail).
+
+## C. Ablation Studies
+
+Tables II and III evaluate Stage-II and Stage-III design choices across held-out BEDLAM and MotionPRO benchmarks.
+
+Contact, fine upper-body, flight, and onboard IMU feedback. Table II builds from base causal adaptation (w/o contact, fine, flight & root), which under-jumps (46% airborne, 0.62 rise) and attenuates wrists (0.630 gain). Flight-adaptive distillation alone (w/o contact & fine upper-body opt.) restores jumping (68% airborne, 0.89 rise) but inflates 10 min drift to 1.93 m (2.79 cm/s slip). Adding plantar pressure contact without fine arm supervision (w/o fine upper-body opt.) achieves the highest swing F1 (0.545) and lowest foot slip (2.40 cm/s) while cutting drift by 38.3% to 1.19 m, yet leaves MotionPRO at 34.5 mm and wrist gain at 0.652. Conversely, fine upperbody supervision alone (w/o pressure contact opt.) lifts wrist gain to 0.724 and cuts whole-clip MPJPE to 29.4 mm, but degrades swing F1 (0.489) and slip (2.85 cm/s). Combining both (w/o onboard root & yaw fb.) reconciles both objectives (29.5 mm MPJPE, 0.722 wrist gain, 0.541 swing F1, 1.13 m drift). Closing the horizontal root loop (w/o window yaw feedback) lowers 10 min drift to 0.90 m, and adding causalwindow yaw feedback in MirrorMan (full) further cuts drift to 0.82 m (0.82–0.85 m across 3 seeds, 12.4–12.7<sup>◦</sup> yaw), lifts wrist gain to 0.753, and reaches the lowest BEDLAM failure rate (1.1%).
+
+![](images/a5ae978221da1687815921aeeab3c4989d81fc5bc816549b54d191bb61a191ab.jpg)  
+Fig. 3. Zero-shot real-robot deployment on a Unitree G1. Snapshots of two unseen demonstrators (right in each panel) imitated online by MirrorMan (left) from one static 30 frames/s RGB camera at a fixed 0.26 s lag using an RTX 2060 Laptop GPU and no foot-pressure sensors. Top (dynamic balance and flight): (a) bilateral airborne jump, (b) single-leg high side kick, (c) single-leg high-knee lift, and (d) martial-arts bow stance. Bottom (low center-of-mass and heading tracking, close-up with Azure Kinect): (e) deep split lunge, (f) low asymmetric crouch, (g) deep full squat, and (h) 90<sup>◦</sup> heading turn with arm spread.
+
+Closed-loop objective, prior, and motion-token interface. Table III isolates Stage-II and streaming components relative to w/o contact,fine,flight & root (43.6 / 34.0 mm, 0.95–2.25 m 3-seed drift). Prior distillation alone (w/o closed-loop reward) degrades BEDLAM to 46.2 mm / 2.0% Fail, MotionPRO to 39.5 mm / 2.4%, and 10 min drift to 2.46 m, confirming that MirrorMan surpasses pure prior distillation. Removing prior distillation (w/o distillation prior) keeps failures low (1.0%) but degrades accuracy to 46.2 / 36.0 mm and inflates drift to 4.25 m: closed-loop gradients drive balance and human alignment, whereas the prior anchors global trajectories. Replacing our motion token with an explicit joint-and-root head under the same closed-loop loss (w/o motion token) raises BEDLAM error to 44.4 mm (1.4% vs. 1.2% Fail; 35.3 vs. 34.0 mm on MotionPRO) and inflates 10 min drift to 1.77 m, validating direct optimization in the controller’s motion-token space.
+
+Real-time adaptation. Relative to w/o contact, fine, flight & root, removing camera-frame heading (w/o heading input & reward) causes severe multi-turn yaw drift (75.2<sup>◦</sup> vs. 12.5– 13.0<sup>◦</sup>). Omitting causal feature training (w/o causal feature training) raises 10 min drift to 2.78 m (1.5% BEDLAM failure rate), and omitting control delay randomization (w/o delay randomization) raises drift to 1.52 m. Stage-III refinement with onboard IMU yaw and root feedback (MirrorMan full) lowers MotionPRO error to 32.0 mm (7.6<sup>◦</sup> yaw) and 10 min drift to 0.82 m (12.7<sup>◦</sup> yaw).
+
+TABLE IV  
+REAL-TIME INFERENCE PROFILE OF THE DEPLOYED SYSTEM
+
+<table><tr><td>Metric</td><td>RTX 4090 D (TensorRT)</td><td>RTX 2060 Laptop (TensorRT)</td></tr><tr><td>Frames processed / s</td><td>30</td><td>30</td></tr><tr><td>Features / frame (med.)</td><td>6.8 ms</td><td>24.7 ms</td></tr><tr><td>Capture → policy (med./p95)</td><td>12.8 / 29.4 ms</td><td>29.3 / 35.6 ms</td></tr><tr><td>Latest frame on time</td><td>100%</td><td>97%</td></tr><tr><td>Vision GPU memory</td><td>3.2 GB</td><td>1.90 GB</td></tr><tr><td>Policy step (host CPU)</td><td>4.3 ms</td><td>3.6 ms</td></tr></table>
+
+## D. Real-Time and Real-Robot Evaluation
+
+Table IV profiles streaming execution on 30 frames/s MotionPRO videos. An RTX 4090 D workstation processes all 30 frames/s at 12.8 ms median capture-to-policy latency. On a consumer RTX 2060 Laptop GPU, compiling both YOLO11 and VIMO into TensorRT fp16 sustains the full 30 frames/s at 29.3 ms median latency (97% on-time delivery) using only 1.90 GB VRAM, matching ofline feature accuracy without degradation. Each 50 Hz policy step (including the IMU trajectory estimator) takes 3.6 ms on the laptop CPU.
+
+Real-world deployment. Using this laptop-GPU pipeline, we deploy MirrorMan (BEDLAM + MotionPRO) zero-shot on a Unitree G1 observing unseen demonstrators via one static Azure Kinect RGB camera (Fig. 3). Running at 30 frames/s with a fixed 0.26 s lag and no tactile sensors, the policy tracks dynamic balance and flight skills—bilateral airborne jumps (Fig. 3a), single-leg kicks and knee lifts (Fig. 3b–c), and wide martial-arts stances (Fig. 3d)—plus deep lunges, asymmetric crouches, full squats, and 90<sup>◦</sup> turns (Fig. 3e–h).
+
+## V. CONCLUSION
+
+Conclusion. We presented MirrorMan, an end-to-end framework closing the loop over monocular video-driven humanoid imitation by optimizing one system-level human–robot objective directly on executed motion via a diferentiable world model, demoting pose estimation and retargeting to training priors. Combined with asymmetric pressure-guided contact, fine upper-limb, and flight optimization plus causal adaptation and onboard IMU yaw and root feedback, MirrorMan surpasses pure prior distillation, cuts falls by 2.6–14× over twostage cascades, outperforms ofline cascades under 30 frames/s streaming at 0.26 s lag, and deploys zero-shot on a Unitree G1 with one RGB camera and a laptop GPU.
+
+Limitations. Fine hand accuracy remains bounded by the frozen VIMO backbone, which joint visual fine-tuning could improve. Deployment also assumes a static camera and level terrain, with 0.82 m 10 min root drift (0.82–0.85 m across 3 seeds vs. 1.13–1.85 m without IMU feedback) from onboard IMU feedback alone. Extending closed-loop video learning to moving cameras, uneven terrain, and rich scene contact is a promising avenue.
+
+## REFERENCES
+
+[1] T. He, Z. Luo, W. Xiao, C. Zhang, K. Kitani, C. Liu, and G. Shi, “Learning human-to-humanoid real-time whole-body teleoperation,” in 2024 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS). IEEE, 2024, pp. 8944–8951.
+
+[2] Z. Fu, Q. Zhao, Q. Wu, G. Wetzstein, and C. Finn, “HumanPlus: Humanoid shadowing and imitation from humans,” arXiv preprint arXiv:2406.10454, 2024.
+
+[3] A. Allshire, H. Choi, J. Zhang, D. McAllister, A. Zhang, C. M. Kim, T. Darrell, P. Abbeel, J. Malik, and A. Kanazawa, “Visual imitation enables contextual humanoid control,” in Conference on Robot Learning (CoRL), 2025.
+
+[4] S. Goel, G. Pavlakos, J. Rajasegaran, A. Kanazawa, and J. Malik, “Humans in 4D: Reconstructing and tracking humans with transformers,” in Proceedings of the IEEE/CVF International Conference on Computer Vision, 2023, pp. 14 783–14 794.
+
+[5] S. Shin, J. Kim, E. Halilaj, and M. J. Black, “WHAM: Reconstructing world-grounded humans with accurate 3d motion,” in Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, 2024, pp. 2070–2080.
+
+[6] Y. Wang, Z. Wang, L. Liu, and K. Daniilidis, “TRAM: Global trajectory and motion of 3d humans from in-the-wild videos,” in European Conference on Computer Vision. Springer, 2024, pp. 467–487.
+
+[7] Z. Shen, H. Pi, Y. Xia, Z. Cen, S. Peng, Z. Hu, H. Bao, R. Hu, and X. Zhou, “World-grounded human motion recovery via gravity-view coordinates,” in SIGGRAPH Asia 2024 Conference Papers, 2024, pp. 1–11.
+
+[8] J. P. Araujo, Y. Ze, P. Xu, J. Wu, and C. K. Liu, “Retargeting matters: General motion retargeting for humanoid motion tracking,” arXiv preprint arXiv:2510.02252, 2025.
+
+[9] Q. Zhao, K. Yang, X. Wang, S. Zhao, Y. Lu, X. Zhang, Q. Shen, X.-X. Long, and X. Cao, “Make tracking easy: Neural motion retargeting for humanoid whole-body control,” arXiv preprint arXiv:2603.22201, 2026.
+
+[10] Q. Liao, T. E. Truong, X. Huang, Y. Gao, G. Tevet, K. Sreenath, and C. K. Liu, “BeyondMimic: From motion tracking to versatile humanoid control via guided difusion,” arXiv preprint arXiv:2508.08241, 2025.
+
+[11] Z. Luo, Y. Yuan, T. Wang, C. Li, S. Chen, F. Castaneda, Z.-A. Cao, J. Li, D. Minor, Q. Ben et al., “SONIC: Supersizing motion tracking for natural humanoid whole-body control,” arXiv preprint arXiv:2511.07820, 2025.
+
+[12] Q. Liao, Y. Shao, J. Long, K. Zakka, R. Horowitz, P. Abbeel, and K. Sreenath, “SuperMimic: Scaling humanoid whole-body control with one diferentiable world model,” arXiv preprint arXiv:2610.28480, 2026.
+
+[13] M. J. Black, P. Patel, J. Tesch, and J. Yang, “BEDLAM: A synthetic dataset of bodies exhibiting detailed lifelike animated motion,” in Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2023, pp. 8726–8737.
+
+[14] S. Ren, Y. Lu, J. Huang, J. Zhao, H. Zhang, T. Yu, Q. Shen, and X. Cao, “MotionPRO: exploring the role of pressure in human MoCap and beyond,” in Proceedings ofthe Computer Vision and Pattern Recognition Conference, 2025, pp. 27 760–27 770.
+
+[15] H. Zhang, S. Ren, H. Yuan, J. Zhao, F. Li, S. Sun, Z. Liang, T. Yu, Q. Shen, and X. Cao, “MMVP: A multimodal mocap dataset with vision and pressure sensors,” in Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, 2024, pp. 21 842–21 852.
+
+[16] Y. Lu, S. Ren, T. Xiong, Z. Li, J. Li, H. Zhang, T. Yu, Q. Shen, and X. Cao, “PressMimic: Pressure-guided motion capture and control for humanoid robot imitation,” arXiv preprint arXiv:2606.26741, 2026.
+
+[17] X. B. Peng, P. Abbeel, S. Levine, and M. van de Panne, “DeepMimic: example-guided deep reinforcement learning of physics-based character skills,” ACM Trans. Graph., vol. 37, no. 4, p. 143, 2018.
+
+[18] Z. Luo, J. Cao, K. Kitani, W. Xu et al., “Perpetual humanoid control for real-time simulated avatars,” in Proceedings of the IEEE/CVF International Conference on Computer Vision, 2023, pp. 10 895–10 904.
+
+[19] T. He, J. Gao, W. Xiao, Y. Zhang, Z. Wang, J. Wang, Z. Luo, G. He, N. Sobanbab, C. Pan et al., “ASAP: Aligning simulation and real-world physics for learning agile humanoid whole-body skills,” arXiv preprint arXiv:2502.01143, 2025.
+
+[20] W. Xie, J. Han, J. Zheng, H. Li, X. Liu, J. Shi, W. Zhang, C. Bai, and X. Li, “KungfuBot: Physics-based humanoid whole-body control for learning highly-dynamic skills,” Advances in Neural Information Processing Systems, vol. 38, pp. 62 406–62 433, 2026.
+
+[21] M. Ji, X. Peng, F. Liu, J. Li, G. Yang, X. Cheng, and X. Wang, “ExBody2: Advanced expressive humanoid whole-body control,” arXiv preprint arXiv:2412.13196, 2024.
+
+[22] T. He, Z. Luo, X. He, W. Xiao, C. Zhang, W. Zhang, K. M. Kitani, C. Liu, and G. Shi, “OmniH2O: Universal and dexterous human-tohumanoid whole-body teleoperation and learning,” in Conference on Robot Learning. PMLR, 2025, pp. 1516–1540.
+
+[23] Y. Ze, S. Zhao, W. Wang, A. Kanazawa, R. Duan, P. Abbeel, G. Shi, J. Wu, and C. K. Liu, “TWIST2: Scalable, portable, and holistic humanoid data collection system,” arXiv preprint arXiv:2511.02832, 2025.
+
+[24] H. Weng, Y. Li, N. Sobanbabu, Z. Wang, Z. Luo, T. He, D. Ramanan, and G. Shi, “HDMI: Learning interactive humanoid whole-body control from human videos,” arXiv preprint arXiv:2509.16757, 2025.
+
+[25] X. Xu, J. Yu, X. Chen, S. Qian, Z. Ma, L. Liu, L. Shi, and H. Zhang, “Beyond retargeting: Low-latency and robust humanoid whole-body teleoperation with learned atomic motion primitives,” arXiv preprint arXiv:2610.07891, 2026.
+
+[26] T. Xiong, Y. Lu, J. Wang, Z. Liang, D. Lei, X. Zhou, X.-x. Long, Q. Shen, and X. Cao, “BeyondRetarget: Learning executable humanoid motions directly from monocular video,” arXiv preprint arXiv:2609.29850, 2026.
+
+[27] Z. He, T. Bian, Z. Yang, H. Li, N. Jiang, J. Cui, B. Jia, Y. Wang, S. Huang, and Y. Zhu, “ViT-H: Generative video-to-humanoid control with motion tracking feedback,” arXiv preprint arXiv:2610.32966, 2026.
+
+[28] D. Hafner, T. Lillicrap, J. Ba, and M. Norouzi, “Dream to control: Learning behaviors by latent imagination,” in International Conference on Learning Representations (ICLR), 2020.
+
+[29] D. Hafner, J. Pasukonis, J. Ba, and T. Lillicrap, “Mastering diverse domains through world models,” arXiv preprint arXiv:2301.04104, 2023.
+
+[30] J. Xu, V. Makoviychuk, Y. Narang, F. Ramos, W. Matusik, A. Garg, and M. Macklin, “Accelerated policy learning with parallel diferentiable simulation,” in International Conference on Learning Representations (ICLR), 2022.
+
+[31] Y. Lu, S. Ren, Q. Shen, and X. Cao, “Leveraging rgb-pressure for wholebody human-to-humanoid motion imitation,” in Proceedings of the 32nd ACM International Conference on Multimedia, 2024, pp. 8932–8941.
+
+[32] E. Todorov, T. Erez, and Y. Tassa, “MuJoCo: A physics engine for model-based control,” in 2012 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), 2012, pp. 5026–5033.
+
+[33] Bones Studio, “BONES-SEED: Skeletal everyday embodiment dataset,” https://huggingface.co/datasets/bones-studio/seed, 2026.
+
+[34] G. Jocher and J. Qiu, “Ultralytics YOLO11,” https://github.com/ ultralytics/ultralytics, 2024.

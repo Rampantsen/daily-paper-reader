@@ -1,0 +1,425 @@
+# Keep-In-Touch (KIT): Preserving Task-Critical Contact in Humanoid Loco-Manipulation Using Generated Human Video
+
+Hojune Kim<sup>1</sup>, Vishal Subbiah<sup>2</sup>, Kota Kondo<sup>1</sup>, Evonne Johnson<sup>2</sup>, Timothy Chen<sup>1</sup>, Mac Schwager<sup>1</sup> <sup>1</sup>Stanford University <sup>2</sup>Rovo Labs
+
+One instruction, three images
+
+“Load the box onto the wheeled object, then move and park it”
+
+![](images/ddb4d9fb66928ea6288810c89f0bc8d9d87293a515130434c6ee451ddca4c1ab.jpg)  
+Fig. 1. Starting from one image and a task instruction, we generate a human demonstration, extract task-critical contact patches and human motion priors from the video, retarget them to the robot, and train contact-rich loco-manipulation skills in a multi-object SuperMimic framework. Left: three instructions for the same start image. Right: one instruction with three different start images (showing the hand truck, suitcase, and cart). Top Row: the generated human video and critical contact patches. Middle Row: the G1 retargeted reference motion and contact patches. Bottom Row: the learned policies executing all six skills on the real Unitree G1. Real-robot panels are composited from segmented video frames, and instructions are abridged.
+
+Abstract—Recording human demonstrations for every new humanoid loco-manipulation task is costly. A video model can instead generate one from an image and an instruction. Errors in 3D reconstruction and retargeting can shift the hands away from the demonstrated contacts, leaving the policy to rediscover how to grasp each object. We present Keep-In-Touch (KIT), which represents when and where the body contacts objects and the floor in a generated demonstration. The same contacts guide 3D human reconstruction, retargeting to a humanoid with dexterous hands, and policy learning through a differentiable world model of the robot and multiple objects. We evaluate KIT on three multi-object tasks, each learned from one generated video. The humanoid loads a box onto a wheeled carrier and moves the carrier by its handle. The retargeted hands meet the reference proximity and penetration criteria in over 99% of evaluated hand-frames. Successful delivery alone can conceal substantial differences in grasp fidelity. On the suitcase task, policies trained on KIT and OmniRetarget references both deliver the load in 98.1% of trials, yet only 92.5% and 17.2%, respectively, also reproduce the demonstrated grasps. Across all three tasks, KIT achieves 83.8–92.5% success. Removing contact supervision during training lowers success on all three tasks. KIT averages 2.7 GPU hours per policy. With the same number of simulator steps, PPO completes no deliveries in testing. In extended runs with modified settings, PPO first delivers both objects in validation after 10–18 times as many steps. We demonstrate all three tasks on a real Unitree G1 humanoid. Project website: https://hojjunekim.github.io/kit
+
+## I. INTRODUCTION
+
+Common sources of demonstrations for humanoid locomanipulation include motion capture [1, 2] and recorded [3] or generated video [4, 5, 6]. Many of these methods retarget human motion to the robot and train a policy to track the resulting reference. Motion capture provides 3D trajectories but requires a capture setup, the physical objects, and a demonstrator for each new task. In contrast, a video model can show a new task from an image and an instruction, without anyone performing it (Fig. 1). However, video cannot measure contact, so it has to be estimated from the images. Estimating the body, hands, and objects separately can leave the reconstructed hands hovering above or penetrating an object [4]. These errors can propagate to the learned grasp [3]. Joint reconstruction can improve hand–object alignment [4, 7], but retargeting to a robot with different proportions can shift the hands again.
+
+OmniContact and LUCID compose skills for tasks involving multiple objects [8, 9]. HAIC [10] uses a single policy to load a box onto a cart and push the cart. A central challenge in these tasks is preserving where and when each hand contacts each object. Some methods constrain contact in the robot reference [1, 11], while others reward it during training [2, 3,
+
+10]. GRAIL [4] uses the contact intervals recovered from video to activate its grasp reward. PRISM [7] and ReContact [12] use contact information throughout reconstruction, retargeting, and policy learning. Their evaluations focus on manipulating one object at a time. Loading and moving a carrier requires the same hand to release one object and grasp another. A policy can complete the transport even if it misses the demonstrated grip during this transition.
+
+Learning these transitions efficiently presents a second challenge. Several methods use PPO [13] to track retargeted human demonstrations [3, 2, 10, 14]. SuperMimic [15] trains a whole-body tracker by differentiating the return through a learned dynamics model. For multi-object manipulation, we also need to predict how hand motion affects contact loads and the trajectories of both objects.
+
+Keep-In-Touch (KIT) uses one generated video to train a single policy for the full task (Fig. 2). For example, the right hand presses against the box during the lift, then wraps around the handle to pull the hand truck. KIT records the interval of each hold and the hand pose relative to the grasped object. These records guide 3D reconstruction and retargeting. During policy learning, they specify which hand–object contacts to reward at each step. We extend SuperMimic [15] to model the coupled motion of the robot, box, and carrier and to predict the load for each hand–object pair. We differentiate the return through these predictions to train a residual policy on top of the frozen SONIC tracker [16].
+
+We evaluate KIT in simulation on three tasks that require loading a box onto a wheeled carrier and moving it by the handle. With the same learner and reward, policies trained on KIT and OmniRetarget references both deliver the loaded suitcase in 98.1% of trials. When success also requires the demonstrated grasps, the rates are 92.5% with KIT references and 17.2% with OmniRetarget references. We demonstrate six skills on the Unitree G1 (Fig. 1).
+
+Our contributions are:
+
+• We introduce KIT, a pipeline that represents grasp and support contacts relative to objects or the floor. KIT uses the same contact records for 3D human reconstruction from generated video, humanoid retargeting, and policy learning.
+
+• We extend SuperMimic to multi-object loco-manipulation with a differentiable world model that predicts coupled robot and object motion and contact loads. Gradients through these predictions train a residual policy.
+
+• We develop an evaluation protocol that separates object delivery from grasp fidelity. For each hold, we assess whether the hand sustains load and maintains the demonstrated contact geometry.
+
+## II. RELATED WORK
+
+Humanoid loco-manipulation from generated video. GRAIL [4] uses known scene geometry and camera parameters to reconstruct human and object motion from generated videos. GenHOI [5] uses contact regions inferred from generated video to refine robot trajectories. KinoGen [6] fits robot and object models directly to generated views of the robot. PRISM [7] generates variations of a few recorded demonstrations to train across object instances. KIT varies the layout after reconstructing a single generated human demonstration. This requires adapting the pickup to the new box position while preserving the release on the carrier.
+
+Preserving contact across embodiments. Matching body poses across embodiments [17] can shift the hands relative to the object. OmniRetarget [1] preserves spatial relationships through an interaction mesh and adapts motions to new object placements. HOI-Retarget [11] expresses each labeled contact as a target in the object’s frame.
+
+HDMI [3] shows that a policy can complete a motion despite losing contact. SceneBot [18] conditions a tracking policy on per-link contact labels. ReContact [12] carries an objectcentric contact plan through reconstruction and retargeting, then rewards the policy for applying force at planned locations and in specified directions. In KIT, each hold specifies a hand, an object, and a target pose in that object’s frame, allowing a single plan to cover both the box lift and the subsequent handle grasp.
+
+World models for manipulation. SuperMimic [15] optimizes a whole-body tracking policy by differentiating the return through short rollouts of a learned dynamics model. HAIC [10] estimates object velocities and accelerations from proprioceptive history, while LUCID [9] uses imagined rollouts to select sequences of skills for multi-object rearrangement. Model gradients have also been used for humanoid grasping and lifting [19] and for object-trajectory tracking with a robot arm in ObjMimic [20]. Shen et al. [21] combine contact-guided retargeting from recorded video with a residual policy trained through predictions of object motion and contact. In KIT, policy gradients flow through both objects’ predicted trajectories and a contact head that estimates the load for each hand–object pair.
+
+## III. CONTACT-PRESERVING SKILL LEARNING
+
+## A. Problem formulation
+
+Given a scene image I, a natural-language instruction ℓ, and the measured object dimensions, our goal is to train a policy $\pi _ { \theta }$ that enables a Unitree G1 humanoid with Dex3 hands to perform the instructed task across varying initial configurations and object placements. We also specify which hands grasp each object and whether the carrier may tilt (Fig. 2).
+
+We insert a person into the scene at the start and end positions. For the multi-object tasks, GPT-6 Sol [22] expands the instruction into a timed sequence of actions using the image and object dimensions. MiniMax H3 Max [23] generates a video from the two frames and this prompt. We reconstruct object meshes from I with SAM 3D [24] and scale them to the measured dimensions.
+
+Our motion reference R contains the human or robot states $x _ { t } ,$ the pose $T _ { t } ^ { k } \in \mathrm { S E } ( 3 )$ of each object k at time $t ,$ and a set of contact records C. Each record $c = ( b , k , \mathcal { T } _ { c } , G _ { c } )$ specifies the body part $b ,$ object $k ,$ contact interval $\mathcal { T } _ { c } ,$ and relative pose $G _ { c } \in \mathrm { S E } ( 3 )$ . For a hand, the origin $p _ { c }$ and normal $n _ { c }$ of the grasp frame identify the contact patch. For support contacts, the same representation specifies where a foot, knee, or pelvis rests on an object or the floor. We use the world frame for floor contacts $( T _ { t } ^ { k } = I _ { 4 } )$
+
+![](images/5ddf6d744a10d5cda77899978521542fa4f000e2e1ead339e6bb0feddb7348a2.jpg)  
+Fig. 2. From one generated video to a loco-manipulation policy. From a scene image I and an instruction ℓ, we construct start and end frames and a prompt for video generation (1). We reconstruct the person and each object in 3D at the scale set by the measured object sizes (2) and construct contact records C, each stating that body part b touches object k or the floor during $\mathcal { T } _ { c }$ at pose $G _ { c }$ in the object frame or, for floor contacts, the world frame. The records correct the human fit (3), refine the retargeted robot reference (4) and transfer to new starts and object placements (5). A residual policy on top of a frozen tracker is trained by backpropagating tracking and contact rewards through a learned world model $f _ { \phi }$ that predicts robot states, object states, and normalized contact loads (6). Red marks contact.
+
+For either embodiment, the contact objective has the schematic form
+
+$$
+E _ {\mathcal {C}} (x) = \sum_ {c \in \mathcal {C}} \sum_ {t \in \mathcal {T} _ {c}} d \bigl (P _ {b} (x _ {t}), T _ {t} ^ {k} G _ {c} \bigr) + \sum_ {t} \mathrm{pen} (x _ {t})\tag{1}
+$$
+
+where $P _ { b } ( x _ { t } )$ is the body-part pose and $T _ { t } ^ { k } G _ { c }$ its world-frame target. The distance d measures position error for supports and combines position and orientation errors for hands. The last term penalizes penetration into objects and the floor. We adapt the hand targets to the robot in Eq. (3).
+
+## B. Contact-consistent human reconstruction
+
+We fit an SMPL-X body with GVHMR and estimate the hands with HaMeR [25, 26, 27]. After aligning the body and hand estimates with the scene, we generate object pose candidates in each frame with FoundationPose [28] and a second estimator that aligns the scaled mesh with the object segmentation mask predicted by SAM 2 [29]. The alignment objective maximizes the soft intersection over union between the projected mesh and the mask. We score candidate poses by mask overlap and agreement with the estimated depth.
+
+We estimate contact intervals from proximity and relative motion, then review them against the video. For the suitcase task, we specify the intervals manually (Appendix D). For automatic estimation, we require the hand to lie within 3 cm of the object, allowing 25 cm of uncertainty along the camera ray, and to move below 0.5 m/s relative to the object. We bridge gaps shorter than 0.25 s and discard holds shorter than 0.25 s.
+
+For each hold, we fit a flat palm to the box or a wrap grasp to the handle in the object frame. We solve for a B-spline correction $\Delta$ to the root pose and joint rotations
+
+$$
+\min _ {\Delta} E _ {\mathrm{kp}} (\Delta) + E _ {\mathcal {C}} \big (x (\Delta) \big) + E _ {\mathrm{reg}} (\Delta),\tag{2}
+$$
+
+where $E _ { \mathrm { k p } }$ penalizes deviations from the image keypoints and $E _ { \mathrm { r e g } }$ keeps the correction small and smooth.
+
+## C. Contact-constrained retargeting
+
+We first retarget the corrected human motion to the G1 with UMR [30]. We fit B-spline corrections to the base and joints to preserve the human motion and support contacts while keeping the trajectory smooth. We enforce joint and velocity limits and require clearance from obstacles. This gives the body reference q¯ used in the ablation without hand contact refinement.
+
+The human and Dex3 hands differ in size and geometry. For each hold, we use $G _ { c }$ to fit a Dex3 wrist pose $\tilde { G } _ { c }$ and finger angles that clear the mesh. Holding the root and legs of q¯ fixed in this step, we refine the waist and arm joints $q ^ { \mathrm { a } }$ by Gauss–Newton. The main terms are
+
+$$
+\begin{array}{r l} & {\underset {q ^ {\mathrm{a}}} {\min} \sum_ {t} \sum_ {c \in \mathcal {C} _ {t}} \left\| m _ {b} (q _ {t}) - T _ {t} ^ {k} \tilde {G} _ {c} \bar {m} _ {b} \right\| ^ {2}} \\ & {\quad + \sum_ {t} \left\| W _ {t} [ e (q _ {t}) - e (\bar {q} _ {t}) ] \right\| ^ {2} + E _ {\mathrm{dir}} + E _ {\mathrm{col}},} \end{array}\tag{3}
+$$
+
+where $\mathcal { C } _ { t }$ contains only active hand holds. For hand $b , m _ { b }$ gives the world positions of four wrist markers $\bar { m } _ { b }$ at the origin and 11 cm along each local axis. The vector $e ( q _ { t } )$ stacks wrist and elbow positions. The diagonal matrix $W _ { t }$ weights each joint separately. Over the 0.6 s before a hold, the wrist weight falls to zero and the elbow weight decreases but remains positive. Both recover after release. We also preserve limb directions, penalize collisions, and smooth the motion. For the cart, a final reach correction shifts the pelvis by less than 5 mm while preserving foot poses. The shared-reward comparison uses identical finger trajectories.
+
+Variation from one demonstration. Moving the box changes where the robot must pick it up, but the box still has to land on the same carrier. For each new start and box placement (Sec. IV-A), we use MotionBricks [31] to generate the approach. We move the reach and grasp rigidly with the box, then blend the carry back into the demonstrated release while keeping planted feet fixed. During reference generation, we resample layouts if the starting pose or adapted motion violates kinematic or collision constraints. All methods use the same accepted layouts.
+
+## D. Policy learning through a differentiable world model
+
+Residual policy. The frozen SONIC tracker [16] outputs 29 normalized body joint commands $a _ { t } ^ { \mathrm { { t r k } } }$ . A task-specific policy adds a bounded correction
+
+$$
+a _ {t} ^ {\mathrm{body}} = a _ {t} ^ {\mathrm{trk}} + \beta \tanh (u _ {t} / \beta), \qquad \beta = 2,\tag{4}
+$$
+
+where $u _ { t }$ is the policy output for the body. For joint $j ,$ we express the correction in units of $0 . 2 5 \tau _ { j } ^ { \mathrm { m a x } } / k _ { j }$ rad, with torque limit $\tau _ { j } ^ { \mathrm { m a x } }$ and PD stiffness $k _ { j }$ . The correction can therefore contribute at most $\tau _ { j } ^ { \operatorname* { m a x } } / 2$ to the commanded torque.
+
+For each Dex3 hand, a single closure value interpolates between fixed open and closed poses. The policy adjusts this value relative to the reference, leaving the finger coordination unchanged. The actor observes the reference, proprioception, previous actions, and each object’s pose relative to the robot.
+
+Differentiable contact. A small change in wrist pose can determine whether a finger touches the handle at all. Such changes make gradients through rigid contact unreliable. Following SuperMimic [15], we learn a differentiable model $f _ { \phi }$ from simulator transitions with a normalized multistep loss. Given the state, action, and randomized dynamics parameters, the model predicts changes in the robot state and in each object’s pose and velocity.
+
+For each pair g of a body part and an object, a contact head predicts the normalized compressive load $\hat { c } _ { g , t }$ with target min $( f _ { g , t } / ( 1 \mathrm { N } ) , 1 )$ for simulated force $f _ { g , t }$ . From replay states, the actor maximizes the expected return
+
+$$
+J (\theta) = \mathbb {E} \left[ \sum_ {j = 0} ^ {L - 1} \gamma^ {j} \rho_ {j} r \left(\hat {s} _ {j + 1}, \hat {c} _ {j + 1}, a _ {j}, \mathcal {R}\right) + \gamma^ {L} \rho_ {L} V \left(\hat {s} _ {L}\right) \right],\tag{5}
+$$
+
+where $\hat { s } = \left( \hat { s } _ { r } , \hat { s } _ { o } \right)$ contains robot and object states. The head predicts $\hat { c } _ { j + 1 }$ from the current state, current and previous actions, dynamics parameters, and control delay. The reward r combines motion tracking, load, hand placement, wrist tracking, and command penalties. We fit the critic V to simulator rollouts. During actor updates, we differentiate through the dynamics model, contact head, and tracker with their weights fixed. Appendix A specifies the survival weights $\rho _ { j }$
+
+Grasp supervision. Fingertip contact can satisfy the load criterion even when the palm misses the demonstrated contact patch. We therefore reward both load and hand placement. Active holds $\mathcal { C } _ { t }$ define required pairs ${ \mathcal G } _ { t } ^ { + }$ . Their load targets count only contacts within 7.5 cm of the designated patch center and landmark target (Appendix D). Throughout the clip, $\mathcal { G } _ { t } ^ { - }$ covers contacts between either object and any robot part except the hands. We use
+
+$$
+r _ {t} ^ {\mathrm{load}} = \underset {g \in \mathcal {G} _ {t} ^ {+}} {\mathrm{mean}} \hat {c} _ {g, t} - \lambda \underset {g \in \mathcal {G} _ {t} ^ {-}} {\mathrm{mean}} \hat {c} _ {g, t},\tag{6}
+$$
+
+$$
+r _ {t} ^ {\mathrm{place}} = \underset {c \in \mathcal {C} _ {t}} {\mathrm{mean}} K _ {c} (\hat {s} _ {t}),\tag{7}
+$$
+
+where $\lambda \ = \ 2$ and κ is a two-scale exponential kernel (3 and 15 cm) [3] (Appendix $\mathrm { A } )$ . For each hold $c , K _ { c }$ averages $\kappa ( \sqrt { d _ { c i } ^ { 2 } + \epsilon ^ { 2 } } - \epsilon )$ over its assigned hand landmarks $i ,$ with $\epsilon = 1$ mm. In the object frame, $d _ { c i }$ is the distance from the predicted landmark to its target, 2 mm inside the surface. Empty sets contribute zero. We also reward the wrist pose and penalize closing the hand away from its targets.
+
+To detect a missed grasp during training, we count load anywhere on the intended object. We end the episode when the hand can no longer meet the 80% load criterion even with continuous load for the rest of the trimmed hold (Sec. IV-B).
+
+## IV. EXPERIMENTAL SETUP
+
+## A. Tasks and test cases
+
+We use the same instruction with three scene images to generate one demonstration per carrier (Fig. 1, right). The robot lifts a box with both palms, loads it onto the carrier, then switches to the handle. It tilts and pulls the hand truck with its right hand, tows the upright suitcase with its left, or pushes the level cart with both hands. It then parks the carrier, releases the handle, and stands beside it. Appendix B gives the prompt and Table VI lists the contact intervals. We use the single-box skills only for hardware demonstrations.
+
+From each demonstration we construct 256 training, 48 validation, and 64 test cases, each with its own layout and reference (Sec. III-C). We sample test layouts and dynamics independently of training and validation. We vary the robot’s starting pose, box placement, physical parameters, sensor noise, and delays (Table V).
+
+## B. Metrics
+
+Delivery. The robot must complete the rollout upright and bring both the box and the carrier within 10 cm of their respective goals. Each object’s 3D displacement must reach at least 90% of its reference displacement, with root-meansquare tracking errors below 8 cm in position and 0.4 rad in orientation.
+
+Grip fidelity. Each hand must pass separate load and geometry tests for every scheduled hold. We exclude the first and last 0.5 s of each hold (Appendix A). The normal load within 7.5 cm of the designated patch center must reach 1 N for at least 80% of the remaining interval. Appendix D specifies which contacts contribute to this load.
+
+We round hold boundaries to the nearest policy frame and check geometry every other frame (25 Hz). In at least 80% of sampled frames, the palm must lie within 5 mm of the object on the designated patch. To distinguish a wrap grasp from a palm resting on a handle, we also require a finger within 5 mm of the handle on the same patch and an angle of at least $9 0 °$ between the palm and finger contact normals (Fig. 3).
+
+Success and coverage. Success requires delivery and both grip tests for every hold. We disable missed-grasp termination during evaluation so that we can measure delivery separately. All methods use the same contact intervals and patches. We average the fraction of sampled frames passing the geometry test over holds and then cases to obtain contact coverage (Cont.), assigning zero to failed deliveries.
+
+![](images/6559f174318e33863543a579c3547338dee5650a67ee3f69e77f1155b3d8c02e.jpg)  
+Fig. 3. Colors indicate whether each robot hand matches the demonstrated contact patch and finger opposition in the frame shown. Refinement restores the grasp on both handles. KIT, PPO after extended training, and adapted OmniRetarget [1] with its own reward all deliver the load in these nominal trials. Of the three policies, only KIT matches the demonstrated handle grasp in both examples.
+
+## C. Compared methods
+
+OmniRetarget [1] uses our corrected human motion. GRAIL [4] starts from the uncorrected estimate and uses our contact intervals in place of its GPT-4o labels. We first train each adapted baseline with our learner and simulator using its own rewards and termination rules (Appendix C). To compare references, we then substitute each baseline’s reference for KIT’s, keeping the learner, observations, finger trajectories, rewards, terminations, and contact targets fixed.
+
+We separately ablate hand contact refinement and contact supervision during training (Sec. V-C). To compare learning algorithms, we train PPO [13] to predict the same bounded correction with KIT’s reference and reward.
+
+## D. Training and evaluation
+
+We simulate at 400 Hz in MuJoCo Warp [32, 33] and run the policy at 50 Hz. On RTX PRO 6000 Blackwell GPUs, we give KIT and PPO approximately 38.5 million simulator transitions each across 1,024 parallel environments. This yields 15,000 KIT updates or 1,565 PPO updates (Appendices A and C). At the end of training, we evaluate KIT’s exponentially averaged weights and PPO’s final actor weights.
+
+Table II reports results for one fixed policy per task and method on the same 64 test layouts. We evaluate each layout under five draws of simulator conditions matched across methods, for 320 trials per policy. The two baselines trained with their own rewards use one draw each, for 64 trials per policy. Variation across draws measures how each fixed policy responds to changes in simulator conditions.
+
+## V. RESULTS
+
+## A. Reference contact quality
+
+Before training a policy, we check whether the retargeted hands reach the intended surfaces and whether they could support the moving box (Table I).
+
+During a scheduled box hold, the palm must lie within 5 mm of the target patch on the box. On a handle, either the palm or an inner finger pad can satisfy this condition. In both cases, no part of the hand may penetrate an object by more than 3 mm. KIT meets these conditions in 99.1–99.8% of hand-frames across the three tasks, compared with 10.8–45.4% for OmniRetarget and at most 0.6% for GRAIL. In GRAIL’s references, the hand penetrates an object by more than 3 mm in 61.0–82.7% of hand-frames.
+
+TABLE I  
+REFERENCE QUALITY BEFORE TRAINING
+
+<table><tr><td>Reference</td><td>Peak depth (mm) ↓</td><td>Penetrating (%) ↓</td><td>Contact (%) ↑</td><td>Feasible (%) ↑</td></tr><tr><td colspan="5">Single-box carries (OMOMO, 112 sequences)</td></tr><tr><td>GMR [17]</td><td>113.1</td><td>71.1</td><td>79.6</td><td>0</td></tr><tr><td>HOI-Retarget [11]</td><td>16.2</td><td>20.3</td><td>18.8</td><td>1.8</td></tr><tr><td>GRAIL [4]</td><td>98.8</td><td>76.9</td><td>94.4</td><td>0</td></tr><tr><td>OmniRetarget [1]</td><td>12.8</td><td>18.3</td><td>7.2</td><td>0</td></tr><tr><td>Ours</td><td>2.7</td><td>0.5</td><td>96.7</td><td>71.4</td></tr><tr><td colspan="5">Multi-object tasks (truck, suitcase, cart; one demonstration each)</td></tr><tr><td>GMR</td><td>72.8</td><td>16.3</td><td>0</td><td>4.3</td></tr><tr><td>HOI-Retarget</td><td>26.7</td><td>44.4</td><td>0</td><td>5.6</td></tr><tr><td>GRAIL</td><td>85.0</td><td>71.7</td><td>0.2</td><td>0</td></tr><tr><td>OmniRetarget</td><td>4.6</td><td>9.1</td><td>31.8</td><td>78.4</td></tr><tr><td>Ours</td><td>3.1</td><td>0.6</td><td>99.3</td><td>100</td></tr></table>
+
+OMOMO geometry averages over 109 common sequences. Feasibility is the fraction of 112 sequences passing all checks. For multi-object tasks, we score feasibility per unsupported carry frame and weight the three tasks equally. Peak depth uses the full clip for OMOMO and scheduled box holds for multi-object tasks. Contact and penetration criteria differ across groups (Sec. V-A).
+
+For each unsupported carry frame (Appendix D), we compute the minimum friction coefficient $\mu ^ { \star }$ at which contact forces can balance the wrench required by the box trajectory. A frame is feasible if $\mu ^ { \star } \leq 0 . 9$ and neither hand penetrates the box by more than 3 mm. All 225 such frames in KIT’s references are feasible. Over the full clips, peak hand penetration into the box reaches 3.4 mm on the hand truck and 5.4 mm on the suitcase. The mean limb-angle error relative to the human motion is 8.8<sup>◦</sup> for KIT and $7 . 3 ^ { \circ }$ for OmniRetarget.
+
+Motion-capture comparison. To isolate retargeting from reconstruction errors, we use 112 box carries from the OmniRetarget release of OMOMO [34, 1]. Because an interpenetrating hand can pass a proximity test, we also measure penetration over the entire clip (Appendix D).
+
+TABLE II  
+POLICY PERFORMANCE ON 64 TEST LAYOUTS (%)
+
+<table><tr><td rowspan="2">Method</td><td colspan="3">Truck</td><td colspan="3">Suitcase</td><td colspan="3">Cart</td></tr><tr><td>Deliv.</td><td>Cont.</td><td>Success</td><td>Deliv.</td><td>Cont.</td><td>Success</td><td>Deliv.</td><td>Cont.</td><td>Success</td></tr><tr><td colspan="10">Adapted baselines with their own rewards</td></tr><tr><td>GRAIL [4]</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>OmniRetarget [1]</td><td>0</td><td>0</td><td>0</td><td>6.3</td><td>2.0</td><td>0</td><td>59.4</td><td>22.5</td><td>0</td></tr><tr><td colspan="10">Baseline reference, our reward</td></tr><tr><td>GRAIL ref.</td><td>0</td><td>0</td><td>0</td><td>87.8</td><td>65.4</td><td>3.1</td><td>86.2</td><td>82.0</td><td>65.0</td></tr><tr><td>OmniRetarget ref.</td><td>89.7</td><td>79.3</td><td>47.5</td><td>98.1</td><td>81.1</td><td>17.2</td><td>94.1</td><td>89.4</td><td>75.9</td></tr><tr><td colspan="10">Ablations</td></tr><tr><td>w/o contact refinement</td><td>93.1</td><td>76.6</td><td>47.5</td><td>95.6</td><td>94.7</td><td>93.1</td><td>15.6</td><td>7.1</td><td>0</td></tr><tr><td>w/o contact in training</td><td>99.4</td><td>63.7</td><td>0.3</td><td>96.2</td><td>82.9</td><td>32.2</td><td>96.2</td><td>59.6</td><td>0</td></tr><tr><td>Ours</td><td>98.4</td><td>95.6</td><td>88.1</td><td>98.1</td><td>96.8</td><td>92.5</td><td>93.4</td><td>90.3</td><td>83.8</td></tr></table>
+
+Cont. averages grasp geometry coverage over holds, with zero for failed deliveries. Success requires delivery, load, and geometry (Sec. IV-B). We report one draw for the first two rows and five-draw means elsewhere. Across draws, sample standard deviations of success rates round to at most 6.3 percentage points except for the suitcase without contact supervision (8.5). Bold marks column maxima.
+
+A sequence passes if the wrench test holds throughout the carry and peak penetration stays within 3 mm throughout the clip. KIT passes 80 of 112 sequences (71.4%), counting three solver failures as infeasible. Each of the four baselines in Table I passes at most two sequences (1.8%) [17, 11, 4, 1].
+
+## B. Main comparison
+
+With the same learner and reward, policies trained on KIT references outperform those trained on OmniRetarget references by 40.6 percentage points on the hand truck, 75.3 on the suitcase, and 7.8 on the cart (Table II). The suitcase gap arises primarily at the handle. Both policies deliver the load in 314 of 320 trials. With OmniRetarget references, 251 deliveries pass the load and box geometry checks, but only 55 also pass the handle geometry check. With KIT references, all 296 deliveries that pass the first two checks also pass the handle check.
+
+Substituting GRAIL references yields success rates of 0 to 65.0%. Neither adapted baseline achieves task success with its own reward. OmniRetarget delivers the loaded cart in 59.4% of cases but fails to reproduce the demonstrated grasps.
+
+KIT most often misses the demonstrated grasp during the box lift. In these trials, the hand applies force for at least 94% of the hold, yet the palm misses its target for more than 20%. On the hand truck and cart, a thumb or finger often presses against the box while the palm remains a few millimeters away (Appendix E).
+
+## C. Ablations
+
+Removing hand contact refinement leaves a 95th-percentile hand-to-patch distance of 47–50 mm across tasks. With all training rewards unchanged, success drops from 88.1% to 47.5% on the hand truck and from 83.8% to zero on the cart (Table II). On the suitcase, success rates are similar with and without refinement (92.5% and 93.1%, respectively).
+
+To remove contact supervision during training, we keep the reference fixed and omit Eqs. (6)–(7), the wrist-pose term, the closure penalty and the termination on a missed grasp. Delivery stays at 96–99%, yet success falls to 0.3% on the hand truck, 32.2% on the suitcase and 0 on the cart. Ranking policies by delivery alone would favor this ablation over KIT on two tasks.
+
+![](images/93c0a232e0de72950bd748709d93875b13c5d8f3f2db5cb580fc92d45a3304be.jpg)  
+Fig. 4. Delivery rates on 48 validation cases per task. Solid curves count deliveries that meet the load requirement for every hold. The test metric in Table II also checks grasp geometry. Dots mark KIT’s training budget (38.5M transitions) and the last PPO update shown (3B transitions). Only the PPO curves use a seven-checkpoint moving average (Appendix C).
+
+## D. Learning efficiency
+
+Training the three KIT policies took an average of 2.7 h per policy on one RTX PRO 6000 Blackwell GPU. Given the same 38.5 million simulator transitions, PPO never delivers both objects in testing.
+
+In extended runs with modified settings (Appendix C), PPO first delivers the load in validation after 10.4–17.6 times KIT’s transition budget (Fig. 4). Across the three tasks, PPO takes an average of 80.9 h per policy to reach 3B transitions.
+
+For each task, we count validation cases in which the policy delivers both objects and meets the load criterion for every hold. Across checkpoints, PPO reaches a maximum of 34 of 48 cases on the hand truck, 8 on the suitcase, and 1 on the cart. At its fixed budget, KIT meets these criteria in 47, 43, and 45 cases, respectively. The test metric in Table II additionally requires the demonstrated grasp geometry.
+
+## E. Real-robot deployment
+
+We demonstrate all six skills on the Unitree G1 with Dex3-1 hands (Fig. 1, bottom row). Figure 5 shows successive frames from four of the six skills. In the hand truck and suitcase sequences, the robot lifts the box with both hands, places it on the carrier, then grasps the handle with one hand to pull the load. An off-board CPU runs the policy at 50 Hz, and the controller sends joint targets at 500 Hz. OptiTrack supplies pelvis and object poses. We randomize sensor noise, dropouts, and latency during training (Table V).
+
+Pull 9.9 s  
+Grasp 2.0 s  
+Load 4.75 s  
+Kneel to push the box, then wipe the forehead  
+Step onto the box and wave  
+![](images/ff61dfef1ab986872143d20e065a26a9e982a0b84f944715148ead4e204d8348.jpg)
+
+![](images/e46bb2df7b16b948a242f8515fcf849aa0a91289b295f0f78440d804994081af.jpg)  
+Load and pull the hand truck
+
+![](images/648a76337a4b441c726b9efa4fc657e22106a66b98e09cff6098c115ea895bd2.jpg)
+
+![](images/18419a73e6282d51ada490812a600c5b38435a7277888333a34f5aee931c0e31.jpg)
+
+![](images/523cf15b06e8db379dca6e51150098023a254c7b5df3f16f9e03b74800bab2cb.jpg)  
+Grasp 2.0 s
+
+![](images/4bf3c06ef4422039eaeac8a66e2d576fc0a4db58f50f85cc0584eb02c04d243a.jpg)  
+Load 4.0 s
+
+![](images/af42eb533f337c286d1609e922ec84f52507c43e8db5c709c8790c419f0689cd.jpg)
+
+Load and tow the suitcase  
+![](images/6486bdd68568851c8f187f8c8a1430c013a6416ef9d1360cf50caaf13aaffd55.jpg)
+
+![](images/2fbec8a09d53859110c471b10c87d67d35d11166ca04fe24a1c4b46381f95944.jpg)
+
+![](images/731c41f833b9c1643be9fa6720b83d44d691be1d050180c81070b1d96d4d1de3.jpg)  
+Tow 11.0 s
+
+Fig. 5. Four KIT skills on the Unitree G1. Frames are ordered from left to right and labeled by elapsed time.
+
+## VI. LIMITATIONS AND FUTURE WORK
+
+KIT learns each skill from a single generated demonstration with known object dimensions. We vary initial configurations and dynamics, but generalization to unseen object geometries and substantially different demonstrations remains unexplored. Occlusions can also require manual annotation of contact intervals. Future work could combine multiple demonstrations and infer contacts under uncertainty.
+
+Our grasp evaluation measures hand contact geometry and load but may miss how other body parts support the object. The hardware demonstrations establish the feasibility of transferring the learned skills to the real robot. Repeated hardware trials would help quantify robustness, while onboard perception could extend deployment beyond motion-capture environments.
+
+## VII. CONCLUSION
+
+KIT uses a common representation of grasp and support contacts from video reconstruction through retargeting and policy learning. The differentiable world model lets the policy optimize where the hands make contact and how they support each object. On the cart, removing contact supervision still yields 96.2% delivery, yet no trial passes all grasp checks. Within the same simulation budget, KIT learns all three tasks, whereas PPO never delivers both objects in testing. Across all three tasks, evaluating the grasp throughout each hold reveals differences that delivery alone obscures.
+
+## REFERENCES
+
+[1] L. Yang, X. Huang, Z. Wu, A. Kanazawa, P. Abbeel, C. Sferrazza, C. K. Liu, R. Duan, and G. Shi, “OmniRetarget: Interaction-Preserving Data Generation for Humanoid Whole-Body Loco-Manipulation and Scene Interaction,” arXiv preprint arXiv:2509.26633, 2025.
+
+[2] S. Zhao, Y. Ze, Y. Wang, C. K. Liu, P. Abbeel, G. Shi, and R. Duan, “ResMimic: From General Motion Tracking to Humanoid Whole-body Loco-Manipulation via Residual Learning,” arXiv preprint arXiv:2510.05070, 2025.
+
+[3] H. Weng, Y. Li, N. Sobanbabu, Z. Wang, Z. Luo, T. He, D. Ramanan, and G. Shi, “HDMI: Learning Interactive Humanoid Whole-Body Control from Human Videos,” arXiv preprint arXiv:2509.16757, 2025.
+
+[4] T. Xie, H. Zhang, J. Park, Z. Wang, B. Wen, J. Li, X. Li, Q. Ben, H. Weng, Y. Ye, D. Minor, T. Wang, C. Jiang, S. Fidler, J. Kautz, L. Fan, Y. Zhu, Z. Luo, U. Iqbal, and Y. Yuan, “GRAIL: Generating
+
+Humanoid Loco-Manipulation from World Models,” arXiv preprint arXiv:2606.05160, 2026.
+
+[5] Z. Bi, Q. Zhang, G. Zhao, J. Cao, X. Luo, Y. Zhang, J. Xu, R. Geng, Y. Li, A. F. Luo, and J. Ma, “GenHOI: Contact-Aware Humanoid-Object Interaction by Imitating Generated Videos without Task-Specific Training,” arXiv preprint arXiv:2606.12995, 2026.
+
+[6] Q. Wu, L. Zhao, S. Hahn, R. Yennu, E. Yang, D. Zhang, T. Pang, J. Wang, and K. Fang, “KinoGen: Customizable Humanoid Loco-Manipulation References via Kinematically Grounded Video Generation,” arXiv preprint arXiv:2610.20552, 2026.
+
+[7] Z. Wang, Z. Wu, P. Abbeel, R. Duan, J. Malik, C. Sferrazza, C. K. Liu, G. Shi, and A. Kanazawa, “Counterfactual Video Generation Enables Scalable Humanoid Loco-Manipulation,” arXiv preprint arXiv:2609.38172, 2026.
+
+[8] R. Yu, X. Lin, J. Ma, Y. Wang, K. Luo, J. Ji, H. Wang, W. Wang, R. Zhang, P. Tan, T. Wu, R. Dai, Q. Chen, and L. Han, “OmniContact: Chaining Meta-Skills via Contact Flow for Generalizable Humanoid Loco-Manipulation,” arXiv preprint arXiv:2606.26201, 2026.
+
+[9] C. Guo, M. Ni, A. Cangelosi, and A. Ajoudani, “LUCID: Latent-Skill Unified Control via Imagined Dynamics for Long-Horizon Humanoid Loco-Manipulation,” arXiv preprint arXiv:2608.07746, 2026.
+
+[10] D. Li, X. Chen, Q. Wu, B. Chen, S. Wu, H. Wu, G. Zhang, L. Li, M. Zhou, D. Xiang, J. Ma, Q. Zhang, and R. Xu, “HAIC: Humanoid Agile Object Interaction Control via Dynamics-Aware World Model,” arXiv preprint arXiv:2602.11758, 2026.
+
+[11] J. Shin, A. López Escoriza, J. He, M. Heyrman, and M. Hutter, “HOI-Retarget: Contact-Centric Retargeting for Human-Object Interaction,” arXiv preprint arXiv:2609.34674, 2026.
+
+[12] Z. Gu, Y. Liu, W. Zhu, and M. Hayashibe, “ReContact: Reconstruct and Retarget Human Contacts from Video for Contact-Rich Humanoid Manipulation,” arXiv preprint arXiv:2611.02968, 2026.
+
+[13] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal Policy Optimization Algorithms,” arXiv preprint arXiv:1707.06347, 2017.
+
+[14] Y. Wang, Q. Zhao, Y. F. Lau, R. Yu, H. W. Tsui, Q. Chen, J. Wang, J. Pang, and P. Tan, “HumanX: Toward Agile and Generalizable Humanoid Interaction Skills from Human Videos,” arXiv preprint arXiv:2602.02473, 2026.
+
+[15] Q. Liao, Y. Shao, J. Long, K. Zakka, R. Horowitz, P. Abbeel, and K. Sreenath, “SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model,” arXiv preprint arXiv:2610.28480, 2026.
+
+[16] Z. Luo, Y. Yuan, T. Wang, C. Li, F. Castañeda, S. Chen, Z.-A. Cao, J. Li, D. Minor, Q. Ben, J. Park, D. Sami, Z. Wang, X. Da, R. Ding, C. Hogg, L. Song, E. Lim, E. Jeong, T. He, H. Xue, W. Xiao, S. Yuen, J. Kautz, Y. Chang, U. Iqbal, L. Fan, and Y. Zhu, “SONIC: Supersizing Motion Tracking for Natural Humanoid Whole-Body Control,” arXiv preprint arXiv:2511.07820, 2025.
+
+[17] J. P. Araujo, Y. Ze, P. Xu, J. Wu, and C. K. Liu, “Retargeting Matters: General Motion Retargeting for Humanoid Motion Tracking,” arXiv preprint arXiv:2510.02252, 2025.
+
+[18] S. Chen, S. Zhao, Z. Wu, J. Li, G. Shi, and C. K. Liu, “SceneBot: Contact-Prompted General Humanoid Whole Body Tracking with Scene-Interaction,” arXiv preprint arXiv:2606.27581, 2026.
+
+[19] J. Amigo, R. Khorrambakht, N. Mansard, and L. Righetti, “Coupled Local and Global World Models for Efficient First Order RL,” arXiv preprint arXiv:2602.06219, 2026.
+
+[20] Z. He, J. Hu, J. Liang, H. Huang, S. Yuan, and Y. Fang, “Amortizing Object-Trajectory Tracking with a Differentiable Contact World Model,” arXiv preprint arXiv:2611.39343, 2026.
+
+[21] W. Shen, Y. Liu, Z. Liang, Y. Meng, Y. Qin, Y. Yan, X. Yang, F. Yang, L. Xu, X. Guan, and Y. Mu, “Human, Meta-Human, Humanoid: One Small Step Toward Scaling Whole-Body Dexterous Humanoid Data from Third-Person Videos,” arXiv preprint arXiv:2612.23185, 2026.
+
+[23] MiniMax, “MiniMax H3: An Open Model Breaking the Boundaries Between Tasks and Modalities,” https://www.minimax.io/blog/minimax-h3, 2026.
+
+[24] SAM 3D Team, X. Chen, F.-J. Chu, P. Gleize et al., “SAM 3D: 3Dfy Anything in Images,” arXiv preprint arXiv:2511.16624, 2025.
+
+[25] Z. Shen, H. Pi, Y. Xia, Z. Cen, S. Peng, Z. Hu, H. Bao, R. Hu, and X. Zhou, “World-Grounded Human Motion Recovery via Gravity-View Coordinates,” in SIGGRAPH Asia 2024 Conference Papers, 2024.
+
+[26] G. Pavlakos, V. Choutas, N. Ghorbani, T. Bolkart, A. A. A. Osman, D. Tzionas, and M. J. Black, “Expressive Body Capture: 3D Hands, Face, and Body from a Single Image,” in IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2019.
+
+[27] G. Pavlakos, D. Shan, I. Radosavovic, A. Kanazawa, D. Fouhey, and J. Malik, “Reconstructing Hands in 3D with Transformers,” in IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2024.
+
+[28] B. Wen, W. Yang, J. Kautz, and S. Birchfield, “FoundationPose: Unified 6D Pose Estimation and Tracking of Novel Objects,” in IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2024.
+
+[29] N. Ravi, V. Gabeur, Y.-T. Hu, R. Hu, C. Ryali, T. Ma, H. Khedr, R. Rädle, C. Rolland, L. Gustafson, E. Mintun, J. Pan, K. V. Alwala, N. Carion, C.-Y. Wu, R. Girshick, P. Dollár, and C. Feichtenhofer, “SAM 2: Segment Anything in Images and Videos,” in International Conference on Learning Representations (ICLR), 2025.
+
+[30] H. Cao, Y. Fang, T. Kwon, R. Yu, J. Ma, J. Tan, Y. Zhou, B. Du, Y. Gu, Y. Gao, R. Dai, L. Han, and R. Xu, “Unified Motion Retargeting for Humanoids with Learned Point Cloud Correspondence,” arXiv preprint arXiv:2609.02134, 2026.
+
+[31] T. Wang, O. Dionne, M. De Ruyter, D. Minor, D. Rempe, K. Zhao, M. Petrovich, Y. Yuan, C. Li, Z. Luo, B. Robison, X. Blackwell, B. Antoniazzi, X. B. Peng, Y. Zhu, and S. Yuen, “MotionBricks: Scalable Real-Time Motions with Modular Latent Generative Model and Smart Primitives,” arXiv preprint arXiv:2604.24833, 2026.
+
+[32] E. Todorov, T. Erez, and Y. Tassa, “MuJoCo: A Physics Engine for Model-Based Control,” in IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), 2012.
+
+[33] Google DeepMind and NVIDIA, “MuJoCo Warp: GPU-Optimized MuJoCo,” https://github.com/google-deepmind/mujoco\_warp, 2025.
+
+[34] J. Li, J. Wu, and C. K. Liu, “Object Motion Guided Human Motion Synthesis,” ACM Transactions on Graphics, vol. 42, no. 6, 2023.
+
+[35] D. P. Kingma and J. Ba, “Adam: A Method for Stochastic Optimization,” in International Conference on Learning Representations (ICLR), 2015.
+
+[36] C. Schwarke, M. Mittal, N. Rudin, D. Hoeller, and M. Hutter, “RSL-RL: A Learning Library for Robotics Research,” arXiv preprint arXiv:2509.10771, 2025.
+
+[37] Q. Liao, T. E. Truong, X. Huang, Y. Gao, G. Tevet, K. Sreenath, and C. K. Liu, “BeyondMimic: From Motion Tracking to Versatile Humanoid Control via Guided Diffusion,” arXiv preprint arXiv:2508.08241, 2025.
+
+[38] J. Schulman, P. Moritz, S. Levine, M. I. Jordan, and P. Abbeel, “High-Dimensional Continuous Control Using Generalized Advantage Estimation,” in International Conference on Learning Representations (ICLR), 2016.
+
+TABLE IV REWARD WEIGHTS AND SCALES (∆t = 0.02 S)
+
+## APPENDIX A
+
+## IMPLEMENTATION AND TRAINING DETAILS
+
+Table III lists the settings shared across tasks. We bound each hand closure offset to one full open-to-closed range in either direction and taper body corrections to zero over 0.5 s during the initial and final standing holds. Each 193-dimensional observation includes body and hand joint positions and velocities, gyroscope readings, gravity direction, the previous action, pelvis-relative object poses with measurement age and validity, pelvis tracking error, and the tracker command. We start 20% of rollouts at the beginning of the clip. For the remaining 80%, we sample a state from the approach, manipulation, or finishing phase with respective base weights of 0.2, 0.6, and 0.2, favoring phases with intermediate recent success rates.
+
+TABLE III KIT TRAINING PARAMETERS
+
+<table><tr><td>Control</td><td>50 Hz policy; MuJoCo Warp, 8 substeps of 2.5 ms; frozen SONIC tracker with 10-step memory</td></tr><tr><td>Actor</td><td>Encoder and decoder MLPs with layers2048–1024–512–256 (ELU). The encoder maps 10 future reference frames to 32 features. The decoder combines these with 10 observations and a 32-dimensional shape embedding to predict 31 corrections. Its output layer starts at zero.</td></tr><tr><td>Exploration</td><td>Gaussian action noise 0.1 (body), 0.02 (closure); 25% of environments noise-free</td></tr><tr><td>World model</td><td>MLP 3 × 2048 (SiLU, LayerNorm); predicts increments of root pose and velocity, 43 joint positions and velocities, and each object&#x27;s pose and velocity; inputs include the action, dynamics parameters and control delay</td></tr><tr><td>World-model loss</td><td>8-step recursive rollout; per-dimension errors divided by max(std, floor), squared and averaged</td></tr><tr><td>Contact head</td><td>MLP 256–128 (SiLU), sigmoid; target min( $f_g$ /1 N, 1); MSE; Adam [35],  $2 \times 10^{-4}$ </td></tr><tr><td>Replay</td><td>Last 1,000 steps of 1,024 environments; first 500 updates fit the world model only</td></tr><tr><td>Imagined return</td><td> $L = 32$ ,  $\gamma = 0.99$ , 1,024 replay starts; one Adam step per update ( $\beta = (0.9, 0.95)$ ), gradient-norm clip 1.0</td></tr><tr><td>Critic</td><td>MLP 256–128 (ELU) on privileged state; TD( $\lambda$ =0.95) targets from replayed 33-step simulator windows; 5 epochs of 4 minibatches</td></tr><tr><td>Learning rate</td><td> $2 \times 10^{-4}$ , cosine decay to 3% over 24,000 updates (actor, world model, critic)</td></tr><tr><td>Per update</td><td>Mean of 2.5 simulator steps per environment; 10 world-model batches of 1,024 windows</td></tr><tr><td>Budget</td><td>15,000 updates;  $(64 + 37,500) \times 1,024 = 38.5M$  transitions</td></tr><tr><td>Reported weights</td><td>Exponential moving average, decay 0.999</td></tr></table>
+
+Rewards and termination. We multiply the weighted sum in Table IV by ∆t. We score tracking errors with Gaussian kernels $\exp ( - \bar { e } / \sigma ^ { 2 } )$ , where e¯ is the mean squared error. For placement and wrist tracking we use $\kappa ( d ) = { \textstyle { \frac { 1 } { 7 } } } ( e ^ { - d \hat { / } ( 3 \mathrm { c m } ) } + e ^ { - d / ( 1 5 \mathrm { \hat { \mathrm { c m } } } ) } )$ ).
+
+We end a training episode when root height error exceeds 0.25 m, tilt error $| R _ { 3 3 } - R _ { 3 3 } ^ { \mathrm { r e f } } |$ exceeds 0.8, or object position error exceeds 0.25 m. Here R is the root rotation. We take the larger of the carrier error in world coordinates and the box error in the carrier frame. Once both reference objects remain within 1 cm of their goals, we also check the world-frame box error and tighten the object threshold to 0.10 m.
+
+For missed grasps, training and evaluation both exclude the first and last 0.5 s of each hold. In Eq. (5), $\rho _ { 0 } = 1$ and $\rho _ { j + 1 } = \rho _ { j } p _ { j }$ . The survival probability $p _ { j }$ is the product of sigmoid approximations of the three checks, with widths 0.02 m, 0.04, and 0.03 m (0.012 m for the final object check).
+
+## APPENDIX B
+
+## TASK SPECIFICATIONS AND RANDOMIZATION
+
+Randomization. All splits use the ranges in Table V. During training, we sample dynamics once per environment and resample joint offsets, sensor errors, and delays each episode.
+
+<table><tr><td>Term</td><td>Weight</td><td>Scale</td></tr><tr><td>Body position, orientation</td><td>1, 1</td><td> $\sigma = 0.3 \text{ m}, 0.4 \text{ rad}$ </td></tr><tr><td>Body linear, angular velocity</td><td>1, 1</td><td> $\sigma = 1 \text{ m/s}, 3.14 \text{ rad/s}$ </td></tr><tr><td>Root position, orientation</td><td>0.5, 0.5</td><td> $\sigma = 0.3 \text{ m}, 0.4 \text{ rad}$ </td></tr><tr><td>Carrier position</td><td>0.5</td><td> $\sigma = 0.1 \text{ m}$ </td></tr><tr><td>Box position on the carrier</td><td>0.5</td><td> $\sigma = 0.05 \text{ m}$ </td></tr><tr><td>Orientation, linear and angular velocity per object</td><td>0.2, 0.17, 0.07</td><td> $\sigma = 0.25 \text{ rad}, 0.35 \text{ m/s}, 1 \text{ rad/s}$ </td></tr><tr><td>Contact placement, Eq. (7)</td><td>2.0</td><td> $\kappa$ ; target 2 mm inside</td></tr><tr><td>Contact load, Eq. (6)</td><td>0.5</td><td> $\lambda = 2$ ; required load within 7.5 cm of the patch</td></tr><tr><td>Wrist pose</td><td>1.0</td><td> $\kappa$  (position), orientation $\sigma = 0.4$ ; ramps in 0.5 s before contact</td></tr><tr><td>Excess hand closure over reference</td><td>-1.0</td><td>squared excess if no hold or nearest landmark &gt; 5 cm from target</td></tr><tr><td>Action rate</td><td>-0.1</td><td> $\|a_t - a_{t-1}\|^2$ </td></tr><tr><td>Joint limits</td><td>-50</td><td>excess over soft limits</td></tr><tr><td>Floor penetration</td><td>-1.0</td><td>beyond 5 mm</td></tr></table>
+
+TABLE V TABLE V  
+RANDOMIZED PARAMETERS
+
+<table><tr><td>Robot start (carrier frame)</td><td>-12.5 to +50 cm outward, ±31 cm sideways, ±30°</td></tr><tr><td>Box placement</td><td>within 20 cm, ±15°</td></tr><tr><td>Carrier, box mass</td><td>3.5–6.5 kg, 0.2–1.0 kg</td></tr><tr><td>Object, robot friction</td><td>0.6–1.0, 0.3–1.2</td></tr><tr><td>Torso center of mass</td><td>±2.5 cm forward and back, ±5 cm sideways and vertically</td></tr><tr><td>Joint stiffness, damping</td><td>0.8–1.1×, 0.9–1.1×, per joint</td></tr><tr><td>Joint offset</td><td>±0.02 rad</td></tr><tr><td>Observation noise (uniform half-widths)</td><td>joint position 0.01 rad, velocity 0.5 rad/s, gyro 0.2 rad/s, gravity direction 0.05 (unitless)</td></tr><tr><td>Motion capture</td><td>bias ±5 mm, ±1°; jitter 2 mm, 0.3°; 4% dropouts; age up to 0.1 s</td></tr><tr><td>Delays</td><td>pose 5–40 ms; control 0–10 ms</td></tr></table>
+
+Demonstrations. The cardboard box measures 31 × 23.5 × 17 cm. For all carriers in Table VI, the instruction reads “Load the box onto the wheeled object, then move the loaded object toward image-left, park it stably, release it, and finish standing idle beside it”. We specify a 1.35 m character and a 15 s duration in the prompt. Each generated clip spans 15.1 s at 768p and 24 frames per second. We add standing holds at both ends.
+
+TABLE VI  
+OBJECTS AND UNTRIMMED CONTACT INTERVALS (DEMONSTRATION SECONDS)
+
+<table><tr><td></td><td>Truck</td><td>Suitcase</td><td>Cart</td></tr><tr><td>Handle height (m)</td><td>1.09</td><td>0.92</td><td>0.79</td></tr><tr><td>Carrier motion</td><td>tilted, pulled</td><td>upright, towed</td><td>level, pushed</td></tr><tr><td>Box, left palm</td><td>1.17–5.25</td><td>1.58–5.71</td><td>1.08–6.50</td></tr><tr><td>Box, right palm</td><td>1.38–5.13</td><td>1.58–5.42</td><td>1.25–6.58</td></tr><tr><td>Handle, left hand</td><td>-</td><td>8.54–14.08</td><td>8.63–13.96</td></tr><tr><td>Handle, right hand</td><td>7.92–13.75</td><td>-</td><td>8.54–13.92</td></tr></table>
+
+## APPENDIX C
+
+## BASELINES AND TRAINING PROTOCOLS
+
+PPO. We use rsl-rl [36] with the motion-tracking settings of Beyond-Mimic [37]. PPO [13] shares KIT’s actor architecture, observations, residual action, reward, and termination rules. The critic uses the same privileged state and hidden layers of 512, 256, and 128 units.
+
+Each update uses 24 steps per environment and five epochs of four minibatches. We set the clipping parameter to 0.2, the clipped value loss coefficient to $1 . 0 , \gamma = 0 . 9 9$ , and GAE [38] λ = 0.95. The learning rate starts at $1 0 ^ { - 3 }$ and adapts to a target KL divergence of 0.01.
+
+Matched budget. We use 1,024 environments for 1,565 updates with an entropy coefficient of 0.005 and a learned Gaussian standard deviation initialized to 1.0.
+
+Extended runs. We use 4,096 environments, disable the entropy bonus, and initialize exploration standard deviations to 0.1 for the body and 0.02 for the hands. For the suitcase task, we use fixed exploration noise, a constant learning rate of $1 0 ^ { - 4 }$ , and an adjusted initial box pose to avoid interpenetration with the suitcase.
+
+Validation. At each extended PPO checkpoint, we count deliveries satisfying the load criterion for every hold on 48 validation cases per task. We report the maximum raw count per task and smooth only the PPO curves in Fig. 4.
+
+PPO first delivered both objects in validation after 13.9 h on the hand truck, 14.6 h on the suitcase, and 8.2 h on the cart. Elapsed times to 3B transitions were 79.9, 79.2, and 83.5 h, respectively. We evaluate every 150 updates and compare runs through update 30,600, the first validation checkpoint beyond 3B transitions.
+
+Retargeting baselines. Both adapted baselines use full-clip episodes, KIT’s object masses, and a residual policy over the frozen tracker. In KIT’s separate refinement ablation, we remove the hand constraints but retain the finger trajectories.
+
+OmniRetarget. We retain the released Gaussian tracking rewards for body poses and velocities, the torso anchor, and object poses. Penalties cover action rate, joint limits, and unwanted contacts. Termination thresholds are 0.5 m for anchor height, 0.8 for tilt, 0.25 m for endeffector height, and 0.25 m and 0.8 rad for object pose. We sample starts more often near failures. The hands open for the box and close on the handle according to the reference schedule. There is no contact reward or grasp termination. Both actor and critic observe the objects. Only the hand truck and suitcase use the original start perturbations and external pushes.
+
+GRAIL. GRAIL adjusts each hand along the camera ray for one object at a time. This step omits finger geometry and penetration penalties. Retargeting uses no contact constraints. We retain the 64- dimensional latent residual (scale 0.1), discrete hand primitive, tracking reward, contact-gated object reward, grasp, finger-direction and contactcenter rewards, and undesired-contact penalty. During training, failure to grasp within 50 steps of contact onset ends the rollout. Episodes start before contact without dynamics randomization. We use a straightthrough gradient estimator for the quantizer.
+
+## APPENDIX D
+
+## CONTACT AND REFERENCE EVALUATION
+
+Contact records. For the suitcase task, we manually specified contact intervals and annotated box corners. For each hold, we selected the fitted pose whose object-relative palm position was closest to the coordinatewise median over the hold. For the cart, we inferred the occluded hand’s release from the visible hand and cart motion. We checked the fitted wrap grasps against each handle mesh.
+
+Contact load. At the final simulator substep of each control cycle, we sum compressive forces within 7.5 cm of both the patch center and the assigned target. The reaction on the hand must have a positive dot product with the outward object normal and a negative one with the designated hand normal. For handles, the palm and at least one index or middle finger pad must also lie within 7.5 cm of their respective targets.
+
+Finger opposition. On an idealized circular handle with $\mu = 1$ , the planar friction cones have half-angles of $4 5 ^ { \circ }$ . This motivates the 90 threshold in Sec. IV-B as a test of opposition. It does not establish spatial force closure.
+
+Geometry. For OMOMO, we target opposite faces of a 5 kg box with two spherical hands. We score proximity when both hands are within 5 mm of the box during the carry, independently of penetration. We measure penetration above 3 mm over the full clip. HOI-Retarget uses its released box scale of 0.83.
+
+For multi-object tasks, each scheduled hand-frame must pass both proximity and penetration tests to count as contact. We measure peak box penetration during scheduled holds and estimate carrier penetration within 30 mm of its surface.
+
+Wrench feasibility. We evaluate frames in which the lowest point of the box is more than 5 cm above its initial height. For multi-object tasks, we also require a scheduled box hold and more than 2 cm of clearance from the carrier. We estimate motion derivatives with a cubic Savitzky–Golay filter over nine frames. The required force is $m ( a - g )$ and the required torque about the center of mass is $I _ { \mathrm { b o x } } \alpha + \omega \times \left( I _ { \mathrm { b o x } } \omega \right)$ , with inertia and angular velocities expressed in the world frame.
+
+We project hand vertices with signed distance at most 2 cm from the box onto the corresponding face planes. At each vertex of the resulting convex hulls, eight rays approximate the friction cone. A linear program tests whether a nonnegative combination of these rays produces the required wrench without imposing actuator limits. We find $\mu ^ { \star }$ by bisection on [0, 10] to a tolerance of $1 0 ^ { - 3 }$
+
+## APPENDIX E
+
+## ADDITIONAL EXPERIMENTAL RESULTS
+
+Grasp failures. Missed palm contact during the lift accounts for 9.4% of all hand-truck trials, 5.6% of suitcase trials, and 8.4% of cart trials with KIT. Increasing the palm tolerance from 5 to 6 mm raises success from 88.1% to 90.3% on the hand truck, 92.5% to 93.4% on the suitcase, and 83.8% to 88.4% on the cart. Handle grasps fail in at most 1.3% of trials. The opposition test rejects no additional KIT trials.
+
+Delivery failures. Delivery failures are most frequent on the cart (6.6%). In all six failed suitcase deliveries, an object deviated from its path and the robot remained upright through the last recorded frame. In three of these trials, the handle registered no qualifying hand load. For the hand truck and cart, the logs do not distinguish falls from object tracking failures.

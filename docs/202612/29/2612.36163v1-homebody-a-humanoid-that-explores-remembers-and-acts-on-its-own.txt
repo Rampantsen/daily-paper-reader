@@ -1,0 +1,452 @@
+# HomeBody: A Humanoid That Explores, Remembers, and Acts on Its Own
+
+Gio Huh<sup>1,2</sup> Cayden Gu<sup>1</sup> Takara E. Truong<sup>1</sup> Justin Gu<sup>1</sup> C. Karen Liu<sup>1,†</sup> Guy Tevet<sup>1,†</sup> <sup>1</sup> Stanford University <sup>2</sup> Caltech <sup>†</sup> Equal advising
+
+![](images/d9d685af4e9446d5b3ad539dc062a6592167928bb1f36b5a83f33e452375f313.jpg)  
+Fig. 1. HomeBody enables an off-the-shelf vision-language model (VLM) to perform tasks in unfamiliar environments without additional policy training Exploration and reconstruction provide spatial and semantic context for open-ended tasks at deployment. GPT-6 Astra plans all three stages autonomously.
+
+Abstract—We introduce HomeBody, a platform that enables humanoids to perform open-ended tasks in unfamiliar environments. Our method combines off-the-shelf frontier visionlanguage models (VLMs), self-collected scene context, and reusable robot skills to support generalization across tasks and environments without task-specific training or human intervention. HomeBody acquires spatial and semantic context through autonomous exploration and reconstruction. It draws on this understanding across tasks, composing robot skills for each goal and adapting its plan through execution feedback. We demonstrate this approach on a Unitree G1 through real-world tasks ranging from retrieving medicine for a person to continuously tidying a kitchen. Our experiments show that combining spatial and semantic context improves task completion and that our method generalizes more effectively to diverse, multi-step tasks than a vision-language-action baseline. Evaluating various VLMs also reveals a trade-off between task performance and inference cost. We open-source HomeBody so others can build on this platform to develop humanoids that explore unfamiliar environments and carry out open-ended tasks.
+
+Code and videos are available at tml.stanford.edu/homebody.
+
+## I. INTRODUCTION
+
+A central goal of humanoid robotics is to develop systems for complex everyday tasks in unfamiliar environments, such as homes, offices, and classrooms. These tasks require world knowledge and visual reasoning to understand the scene, planning to break a task into steps, and orchestration to select the right action at each step. The robot also needs context and memory specific to its environment, including the room layout, the locations of objects outside the current view, and changes observed during the task. Finally, the robot needs physical skills to carry out each step, such as walking to a cabinet, opening it, and grasping an object inside.
+
+Prior work addresses different subsets of these requirements. Humanoid policies learn coordinated walking and manipulation from data [44, 18], while navigation policies handle unfamiliar layouts with the narrower goal of reaching a destination [42, 53]. Some systems that plan from language rely on a prerecorded tour [47] or a map of the environment [35, 51] for navigation. Dynamic semantic memories also support exploration and object retrieval [26]. The remaining challenge is to combine these capabilities on a humanoid that operates out of the box, acquiring its own scene context and sequencing skills for new tasks in unfamiliar environments.
+
+Frontier vision-language models (VLMs) already have much of the world knowledge, visual reasoning, and planning ability needed for everyday tasks. They can infer where an object belongs from an indirect instruction [47], ground task-relevant targets in images [48], and select the next robot skill based on the outcome of the last one [35, 51].
+
+To bring these capabilities together, we introduce Home-Body, a platform that enables humanoids to fulfill open-ended requests in unfamiliar environments (Fig. 2). Our method combines the reasoning of an off-the-shelf frontier VLM with reusable robot skills and self-collected scene context, including a map of the environment and scene memory. HomeBody builds both through autonomous exploration and reconstruction. The map captures the room layout, while scene memory links semantic descriptions of objects and landmarks to their locations on the map. Together, these representations allow the VLM to reason about the environment and plan how to accomplish open-ended tasks. At deployment, the VLM composes robot skills for each goal in a closed perception–action loop, adapting their targets and sequence through execution feedback.
+
+We realize this approach on real-world hardware using a Unitree G1 humanoid. HomeBody retrieves medicine for a person, continuously tidies a kitchen, delivers coffee to a lab meeting, and retrieves a finished 3D print using the same skills without task-specific training or human intervention.
+
+We study what enables our method to generalize across tasks and environments. We find that combining the map and scene memory is important for completing tasks, with success in simulation dropping from 76% with both inputs to at most 12% with one or neither. This finding motivates collecting both spatial and semantic context before deployment. To build this context, we find complementary benefits from LiDAR-based SLAM for scene geometry and wide-FOV video for visual semantics. Together, they yield the lowest reconstruction error among the four sensing configurations we evaluate. With VLM reasoning and reusable robot skills, our method generalizes more effectively to diverse, multi-step tasks than a visionlanguage-action baseline. Finally, to inform deployment within a given budget, we compare VLMs and find that Luna, Terra, Sonnet, and Astra lie on the cost–progress Pareto frontier (Fig. 8).
+
+## II. RELATED WORK
+
+## A. Humanoid Loco-Manipulation
+
+Whole-body teleoperation [8, 10, 2] enables demonstration collection for training humanoid vision-language-action (VLA) models [44, 18]. These models learn to coordinate locomotion and manipulation from images and language instructions. However, collecting humanoid demonstrations is expensive, and their coverage limits generalization to new tasks and environments. For example, $\Psi _ { 0 }$ [44] adapts its action expert to new tasks using humanoid demonstrations.
+
+Learned systems such as $\Psi _ { 0 }$ and VLK also separate action prediction from low-level control [44, 43]. Recent advances in humanoid motion tracking [24, 23] have led to general-purpose whole-body controllers that can follow a range of high-level commands, including target velocities and body poses [39, 28]. Such controllers allow a high-level policy to specify the desired motion without reasoning about balance or joint-level control. We adopt this approach for navigation, combining AMO’s velocity controller [21] with continuous localization using Super Odometry [52] to reach target positions and orientations on the map.
+
+## B. Visual and Spatial Memory
+
+Several VLAs, including $\pi _ { 0 . 7 } .$ , condition their actions on past observations [36, 41, 30]. MemER [38] learns to retrieve task-relevant keyframes, while WholeBodyMem [3] selects frames based on changes in object visibility and position.
+
+Returning to a previously seen object also requires knowing where to look. RAVEN [12] indexes past views by pose and time, while 3D-Mem [50] links snapshots to the 3D locations of visible objects. When objects move, robots can update a 3D map [26] or search both past observations and the current scene [6].
+
+Some systems assume access to a prior survey of the environment. Mobility VLA [47] builds a graph of viewpoints from a prerecorded tour. OK-Robot [25] builds a semantic map from a handheld scan. In HomeBody, the humanoid collects its own observations through autonomous exploration. Like LiteReality-Agent [15], we use a coding agent for reconstruction. We express object locations and past viewpoints in the reconstruction’s frame so the VLM can reason about spatial relationships and plan actions across the explored environment.
+
+## C. Orchestrating Physical Skills with Foundation Models
+
+SayCan [16] combines a language model’s estimate of how well a skill advances the task with a learned estimate of whether the robot can execute it. Other approaches ground plans in execution feedback [14] or 3D scene graphs [33]. Foundation models can also compose perception, planning, and control modules by generating programs [22, 13] or computation graphs [4]. BUMBLE [35] uses a VLM to select mobile manipulation skills and targets from annotated images, while Being-0 [51] trains a visual connector to translate high level plans into humanoid skill calls.
+
+Foundation models can instruct learned policies in natural language [37], monitor execution and recover from failures [5, 9], or directly command robot motions [1]. Studies examine how observations, tools, and intervention frequency affect task success [11, 19, 7]. On humanoids, HITCH [27] fine-tunes a VLM to query 3D positions by pointing in camera images and issue whole-body commands. Building on these orchestration methods, HomeBody uses an off-the-shelf frontier VLM for skill selection and visual grounding, without taskor environment-specific fine-tuning. We integrate autonomous exploration and reconstruction to acquire scene context for open-ended humanoid tasks in unfamiliar environments.
+
+## III. METHOD
+
+To enable humanoids to carry out open-ended tasks in unfamiliar environments, HomeBody operates in three autonomous stages: exploration, scene reconstruction, and task execution (Fig. 1).
+
+![](images/2d0783e603c8820012313ae9f9c5ca720760d00de76ed7460872062fc788db39.jpg)  
+Fig. 2. HomeBody architecture. The VLM uses scene context and observations to select skills and targets, then updates its plan from execution feedback. Its capabilities can grow as developers add or refine skills in the open-source, modular framework.
+
+The robot first explores its environment autonomously (Sec. III-A). HomeBody then reconstructs the scene from the robot’s observations (Sec. III-B). The resulting map captures the layout, and scene memory links objects and landmarks to their locations.
+
+At deployment (Sec. III-C), a frontier VLM uses this context to translate a natural language instruction into a sequence of robot skills (Sec. III-D), adapting its plan based on each skill’s outcome (Fig. 2). Appendix A describes the hardware setup, and Appendix D explains how to add new skills.
+
+## A. Exploration
+
+Deployed in a new scene, HomeBody first explores the environment to build a static digital twin that serves as the basis for its spatial and semantic memory. To this end, a frontier VLM directs an autonomous exploration session to capture the scene’s geometry and visual semantics.
+
+After the user specifies the robot’s intended role, the VLM uses egocentric views, the robot position, and a LiDAR occupancy map to select the next target position. A navigation planner then generates a path to that position. Throughout exploration, the VLM reasons over past egocentric views and the outcomes of previous actions to determine which areas remain unexplored. It concludes the session when it judges that the collected observations provide sufficient coverage for reconstruction.
+
+During exploration, HomeBody records wide-angle iPhone video at 0.5×, LiDAR–inertial SLAM data, robot poses, and joint states. These complementary observations provide the geometric and visual information needed to reconstruct the environment (Sec. III-B).
+
+## B. Real2Sim Reconstruction
+
+From the data collected during exploration, HomeBody reconstructs the environment to provide spatial and semantic context for task planning (Fig. 3). A Real2Sim coding agent powered by GPT-6 Astra builds the scene using Isaac Lab [29], Blender, and MuJoCo [40]. It first fits the room’s layout and scale to the LiDAR–inertial SLAM geometry, then uses RGB views to identify objects and reconstruct their appearance. The agent refines the scene by comparing renderings with recorded images and geometry with LiDAR scans.
+
+From this scene, HomeBody generates collision geometry and a map and associates object descriptions with locations. The reconstructed scene serves a second purpose. It provides a low-cost way to test individual skills and full task sequences in simulation before real-world deployment, allowing developers to identify which skills to adapt and which new skills to add.
+
+In Fig. 4, we show qualitative examples from HomeBody’s exploration of a kitchen, pairing each camera view with the corresponding view in the reconstructed scene.
+
+## C. Deployment
+
+At deployment, HomeBody uses the reconstructed scene and an extensible library of reusable robot skills to carry out openended tasks specified in natural language. A frontier VLM serves as a robot-use agent [17], calling one skill at a time in a closed loop (Fig. 2).
+
+![](images/492de936a97a8700470ee011547e3ce745dd30a1403cb841d73d7bd9ec769304.jpg)
+
+Fig. 3. Real2Sim pipeline. Autonomous exploration collects images and LiDAR scans for a Real2Sim agent to reconstruct the environment.  
+![](images/c4e81b07ea511e77d0d7ecf8b3da16ff2be89518e44f00143d30b4ca3fcb9d7d.jpg)  
+Fig. 4. HomeBody Real2Sim results. Each diagonal pairs a G1 camera view from exploration (left) with the corresponding view in simulation (right).
+
+HomeBody’s spatial memory consists of scene memory and visual keyframes in the reconstruction’s frame. Scene memory links descriptions of objects and landmarks to their locations. Each keyframe pairs an image and description with the robot’s position and heading at capture. The VLM retrieves the views closest to a given position and heading to reason about spatial and semantic relationships beyond its current egocentric view.
+
+At each step t, the map $m _ { t }$ shows the robot position. Live observations $o _ { t }$ include egocentric RGB-D, a local topdown projection, robot pose, and hand status. The scene and execution context $h _ { t }$ combines scene memory and retrieved keyframes with recent skill calls and outcomes.
+
+The skill library $\mathcal { S } = \{ s ^ { ( 1 ) } , \ldots , s ^ { ( K ) } \}$ describes each skill’s inputs and outcomes. Given the user’s instruction r, the VLM selects a skill $s _ { t } \in S$ and its parameters $p _ { t }$ according to
+
+$$
+(s _ {t}, p _ {t}) = \pi_ {\mathrm{VLM}} (r, m _ {t}, o _ {t}, h _ {t}; \mathcal {S}).\tag{1}
+$$
+
+After each skill, the VLM uses the outcome and new observations to decide whether to continue or revise its plan.
+
+## D. Skill Library
+
+Each skill is a code-based policy that combines perception and motion control to translate parameters specified by the VLM into physical actions. The VLM specifies targets through map or egocentric point-and-click interfaces and sequences skills for each task. Below, we describe the core skills and their reported outcomes (Fig. 5), then explain how developers can reconfigure and extend the library for new tasks.
+
+Pick. The VLM selects a hand and a point on the object in the camera image. On hardware, SAM 2.1 [34] segments the selected object and SAMURAI [49] tracks it. The skill projects the masked depth from Fast-FoundationStereo [46] into 3D to estimate a grasp pose. The arm planner fits a spline through the approach, grasp, and lift poses, solves inverse kinematics along the path, and checks for collisions. If the hand closes without contact, the skill can try another grasp or adjust the robot’s stance and replan. After a bounded number of retries, it returns the reason for failure to the VLM.
+
+Place. The place skill constructs a local top-down view from the current RGB-D point cloud. The VLM specifies the hand holding the object and selects a release point in this view. The skill combines this point with the release height to determine the 3D placement position relative to the robot’s torso. The arm planner uses inverse kinematics to check reachability. If reachable, the skill moves the object to the release position, opens the hand, and retracts the arm. Otherwise, it keeps the hand closed and reports the failure so the VLM can choose a closer position and retry.
+
+Open drawer. The VLM selects a hand and a target drawer in the camera image. The skill segments the drawer and projects its masked depth into a 3D point cloud, from which it estimates the handle position. The robot hooks its fingers under the handle and steps backward to pull the drawer open. The skill reports the outcome to the VLM.
+
+Pick from drawer. Once the drawer is open, the VLM selects a hand and clicks the object. The skill segments the object and uses depth to locate it. It moves the hand above the object, descends for a top-down grasp, and lifts the object out of the drawer. Local retries allow another grasp attempt before the skill reports the outcome to the VLM.
+
+Navigate. The VLM selects a destination and a point to face on arrival. HomeBody plans a path to the destination using an occupancy grid derived from the reconstructed scene. To follow the waypoints, HomeBody uses the robot’s current position and heading, localized in the reconstructed map, to update forward, lateral, and angular velocity commands. The pretrained AMO controller [21] executes these commands while maintaining balance.
+
+Adding skills and controllers. To add a skill or controller, developers implement a module specifying its inputs, planning and execution routines, required robot commands, and possible failures. A single registry entry then lets the VLM combine the new skill with existing ones in the same plan (Appendix D).
+
+![](images/4a53726bc1b454dac2fe3f113b7afb2136c0659b513f8cabed4263e0e76d62c1.jpg)  
+Fig. 5. Physical skills on the G1. We implement five skills as code-based policies spanning locomotion and manipulation.
+
+## IV. EXPERIMENTS
+
+We study how scene context, skill composition, and model choice support HomeBody’s multi-step task execution across varied environments without additional policy training. We ask how well HomeBody can reuse the same skills as objects, goals, and room layouts change. To this end, we construct 25 multi-object tasks in 20 distinct BEHAVIOR-1K scenes [20] (Fig. 6 and Appendix B). Tasks range from tidying a living room to distributing food samples in a classroom and sorting maintenance items in a shared office.
+
+These underspecified, room-scale tasks require semantic understanding of the environment, task decomposition, navigation beyond the current egocentric view, and coordination of multiple physical actions. For example, the hotel brunch task asks the robot to place a soda cup “where guests get their cold drinks.” The robot must infer which table serves drinks, then navigate across the dining room to pick up the cup and two jars and deliver each to a different table.
+
+We use these scenes for the map, scene memory, and VLM ablations. We simulate the G1 in MuJoCo [40] and initialize the map and scene memory from the simulator to evaluate task execution independently of exploration. We cap each episode at 75 VLM decisions to limit API costs and prevent impractically long run times.
+
+At the end of each episode, we check which objects are at their intended destinations. We report success rate as the fraction of the 25 tasks with all three objects correctly placed. To capture partial completion, we also report progress rate as the fraction of the 75 requested placements that are correct.
+
+## A. How Do the Map and Scene Memory Contribute to Home-Body’s Performance?
+
+We measure how the map and scene memory affect task success and tool use by removing each separately and then both together. In all four settings, Opus 5.5 orchestrates the skills and sees past egocentric views, recent skill calls, and their outcomes.
+
+With the map, the VLM observes the robot’s pose and selects navigation goals in the map frame. Scene memory links objects and landmarks to their locations on the map. Without the map, the VLM navigates using robot-relative commands, and scene memory describes where objects are relative to one another or to nearby landmarks. Without scene memory, the VLM receives no initial semantic context about objects, landmarks, or their locations.
+
+We find that combining the map and scene memory allows HomeBody to achieve a higher task success rate with fewer tool calls (Fig. 7). With both inputs, HomeBody completes 76% of tasks, compared with at most 12% when either the map or scene memory is missing. On 15 of the 25 tasks, HomeBody succeeds only with both. The full system averages 16.7 tool calls per run, at least 40% fewer than with the map alone, scene memory alone, or neither.
+
+![](images/8cf4ef2e4fcbce6b3ff50ca325e0bd2b14273e167c50599d1093281b2d4254eb.jpg)  
+Fig. 6. Eight tasks in distinct BEHAVIOR-1K scenes. Tasks range from placing a candle by a bed in a guest room to returning a cordless drill to a shelf in a shared office. Tables V and VI list all 25 tasks and their objects.
+
+We attribute these gains to the complementary roles of the two inputs. Scene memory helps the VLM infer where objects belong, while the map helps it plan how to reach them and their destinations. These findings motivate autonomous exploration before deployment, which lets HomeBody build the map and scene memory from the robot’s own observations.
+
+![](images/22224c727b7c2c84d8bbc0a284ed1da8104beacd5eefdda7f95646e720e43582.jpg)  
+Fig. 7. Map and memory improve task completion (run with Opus 5.5). B. How Do Model Choice and Reasoning Effort Affect Performance, Cost, and Response Time?
+
+We study the trade-offs between task performance, inference cost, and response time across 12 VLMs from the GPT, Claude, and Qwen families. We evaluate each model on the same 25 tasks using HomeBody with both the map and scene memory. We report mean tool calls and estimated API cost per episode, along with mean response time per valid decision.
+
+Our comparison shows how much progress HomeBody can make within a given inference budget. On the cost–progress frontier, Astra reaches 92% progress at \$3.95 per run with xhigh reasoning effort (Fig. 8), while Luna, Terra, and Sonnet offer lower-cost alternatives under \$2.50 per run. At high reasoning effort, Astra, Fable, and Opus tie at 72% task success. Among the three, Astra achieves the highest progress, the lowest cost per run, and the shortest mean response time (Table I).
+
+TABLE I  
+MODEL AND REASONING-EFFORT COMPARISON.
+
+<table><tr><td>Model</td><td>Success rate</td><td>Progress rate</td><td>Est. cost ($/run)</td><td>Tool calls</td><td>Response time (s)</td></tr><tr><td colspan="6">GPT-6 Astra</td></tr><tr><td>Xhigh</td><td>84%</td><td>92.0%</td><td>3.95</td><td>14.36</td><td>35.0</td></tr><tr><td>High</td><td>72%</td><td>89.3%</td><td>3.75</td><td>14.48</td><td>12.6</td></tr><tr><td>Medium</td><td>48%</td><td>77.3%</td><td>3.52</td><td>14.08</td><td>14.7</td></tr><tr><td>GPT-5.6 Sol</td><td>32%</td><td>73.3%</td><td>1.95</td><td>17.92</td><td>17.4</td></tr><tr><td>GPT-5.6 Terra</td><td>48%</td><td>74.7%</td><td>1.15</td><td>20.56</td><td>20.7</td></tr><tr><td>GPT-5.6 Luna</td><td>32%</td><td>62.7%</td><td>0.18</td><td>30.76</td><td>28.8</td></tr><tr><td colspan="6">Claude Fable 5.2</td></tr><tr><td>Max</td><td>80%</td><td>90.7%</td><td>29.23</td><td>13.84</td><td>353.1</td></tr><tr><td>High</td><td>72%</td><td>86.7%</td><td>8.71</td><td>15.04</td><td>27.9</td></tr><tr><td>Medium</td><td>68%</td><td>88.0%</td><td>6.29</td><td>13.92</td><td>10.2</td></tr><tr><td>Claude Opus 5.5</td><td>72%</td><td>86.7%</td><td>4.55</td><td>16.36</td><td>16.2</td></tr><tr><td>Claude Sonnet 5.5</td><td>56%</td><td>78.7%</td><td>2.44</td><td>19.00</td><td>10.8</td></tr><tr><td>Claude Haiku 4.5</td><td>0%</td><td>10.7%</td><td>3.89</td><td>60.00</td><td>23.2</td></tr><tr><td>Qwen3.5 397B</td><td>40%</td><td>66.7%</td><td>1.46</td><td>39.24</td><td>90.5</td></tr><tr><td>Qwen3.5 122B</td><td>16%</td><td>56.0%</td><td>0.93</td><td>37.84</td><td>266.8</td></tr><tr><td>Qwen3.5 9B</td><td>20%</td><td>42.7%</td><td>0.15</td><td>49.76</td><td>123.5</td></tr><tr><td>Qwen3.5 4B</td><td>4%</td><td>26.7%</td><td>0.05</td><td>27.12</td><td>117.6</td></tr></table>
+
+Bold and underlined values mark the best and second-best results.  
+![](images/d7e93bb463b16dda4d286e6499470d62f37ecd74d4b43a71817a5af4f8ff1505.jpg)  
+Fig. 8. Cost and progress for configurations reaching at least 60% progress. We use high reasoning effort where available unless specified.
+
+To study how orchestration performance scales with model size, we compare four Qwen3.5 models [32] by total parameter count. We find that larger models consistently place more objects correctly, with progress rising from 26.7% at 4B to 66.7% at 397B. Task success also rises overall, from 4% to 40%, but dips slightly between 9B and 122B.
+
+We additionally observe that higher reasoning effort improves task completion for GPT-6 Astra and Claude Fable 5.2, although the increase in response time at the highest setting is strongly model-dependent (Table I). Raising effort from medium to high improves success by 24 percentage points for Astra and 4 for Fable. At the highest settings, we allow more time per decision. Moving from high to xhigh raises Astra’s success rate from 72% to 84% with roughly 3× the mean response time. Moving from high to max raises Fable’s success rate from 72% to 80% with roughly 13× the mean response time.
+
+## C. How Does HomeBody Generalize Compared with a VLA?
+
+We compare HomeBody with $\Psi _ { 0 } ,$ , a humanoid visionlanguage-action (VLA) model [44], on single-object and multiobject tasks in the simulated kitchen where $\Psi _ { 0 }$ was trained. We evaluate HomeBody without fine-tuning in both settings. The single-object task, LocoPick in SIMPLE [31, 45], is indistribution (ID) for $\Psi _ { 0 }$ . It requires the G1 to move a cracker box into a basket on another table. We evaluate HomeBody on the 30 benchmark starting states.
+
+For the multi-object comparison, we introduce new objects and ten new tasks in $\Psi _ { 0 } \mathbf { \dot { s } }$ training kitchen. These tasks are out of distribution (OOD) for $\Psi _ { 0 }$ and each requires three deliveries in one episode. A high-level VLM planner assigns $\Psi _ { 0 }$ one subtask at a time. A System 1.5 monitor tracks the robot’s progress in simulation and reports whether $\Psi _ { 0 }$ completed the subtask. The planner then moves on or revises its instruction.
+
+We evaluate both systems from the same three starting states per new task, with identical scoring. Progress measures completed deliveries out of 90. Success measures fully completed episodes out of 30.
+
+On multi-step tasks with new objects, HomeBody achieves a success rate of 36.7% (11 of 30 episodes), compared with 0% for VLM-assisted $\Psi _ { 0 }$ (Table II). Across all 30 episodes, $\Psi _ { 0 }$ makes just one delivery, the original cracker box. HomeBody completes seven of the ten tasks at least once.
+
+Both systems use a VLM for task planning. In the baseline, the VLM passes each subtask to $\Psi _ { 0 } { \bf \dot { s } }$ learned policy as a language instruction. In HomeBody, the VLM uses visual reasoning to select reusable skills and specify their targets. These skills translate the targets into robot actions without requiring additional task-specific demonstrations. Our results suggest that this approach helps HomeBody generalize to new objects and multi-step tasks. Some tables in this kitchen fall below the skills’ intended height range, which may partly explain why HomeBody succeeds less often here than on our multi-object tasks in BEHAVIOR-1K scenes.
+
+TABLE II  
+VLA COMPARISON OVER 30 EPISODES PER SETTING.
+
+<table><tr><td rowspan="2">System</td><td>Single Object (ID for  $\Psi_0$ )</td><td colspan="2">Multi-Object (OOD for  $\Psi_0$ )</td></tr><tr><td>Success = progress</td><td>Success rate</td><td>Progress rate</td></tr><tr><td>HomeBody</td><td>70.0%</td><td>36.7%</td><td>76.7%</td></tr><tr><td> $\Psi_0$ </td><td>60.0%</td><td>0.0%</td><td>1.1%</td></tr></table>
+
+## D. How Reliable Are the Individual Skills?
+
+We evaluate picking, placing, and navigation independently in simulation and on the physical G1 (Table III).
+
+For picking and placing, we run 39 trials per skill in simulation (13 objects, three trials each) and 21 per skill on hardware (Fig. 14 and Appendix E). We vary the object and its position on the table for picking. A pick succeeds if the robot lifts the object clear of the table and holds it for five seconds. To evaluate placing independently, we start with the object in hand and vary the position of a target plate. The released object must come to rest on the plate with its center inside the rim.
+
+We find that both manipulation skills are robust across the tested objects and target positions within their intended operating range. Picking and placing succeed in 92.3% and 97.4% of simulation trials, respectively. On hardware, both succeed in 85.7% of trials. We suspect that segmentation errors and differences in contact dynamics contribute to the slight decrease on hardware. When individual attempts fail, HomeBody supports recovery through local skill retries and VLM replanning.
+
+We evaluate navigation across 20 goals in a real kitchen and its digital twin. We measure position and absolute heading errors relative to the requested pose. Ground-truth poses come from motion capture in the real kitchen and the simulator in its digital twin. Median position error is lower on hardware (12.1 vs. 17.3 cm in simulation), while median heading error is slightly higher (3.68<sup>◦</sup> vs. 2.85<sup>◦</sup>). This level of navigation accuracy helps bring targets within the robot’s reachable workspace for manipulation-based skills. The VLM can additionally retry navigation to adjust the robot’s position if needed.
+
+TABLE III  
+SKILL PERFORMANCE IN SIMULATION AND THE REAL WORLD.
+
+<table><tr><td>Skill</td><td>Metric</td><td>Simulation</td><td>Real world</td></tr><tr><td>Pick</td><td>Success rate</td><td>36/39 (92.3%)</td><td>18/21 (85.7%)</td></tr><tr><td>Place</td><td>Success rate</td><td>38/39 (97.4%)</td><td>18/21 (85.7%)</td></tr><tr><td rowspan="2">Navigation</td><td>Position error</td><td>17.3 cm</td><td>12.1 cm</td></tr><tr><td>Heading error</td><td> $2.85^{\circ}$ </td><td> $3.68^{\circ}$ </td></tr></table>
+
+## E. Which Sensing Modalities Improve Reconstruction?
+
+We study which combination of sensing modalities during exploration yields the most accurate reconstruction. In the same kitchen, we compare wide- and narrow-FOV video, each with and without SLAM.
+
+We align a held-out LiDAR scan from a separate traversal to the exploration map using the floor and room perimeter. To avoid overrepresenting any one surface type, we evaluate two worktops, two cabinet fronts, and a wall. For each region, we compute the mean distance from LiDAR points to the nearest reconstructed surface. We average the five regional errors so that each region contributes equally, regardless of scan density.
+
+We find that combining SLAM with wide-FOV video yields the lowest mean reconstruction error. The error more than quadruples when we omit SLAM or switch to the narrow-FOV camera (Table IV).
+
+1 Pick up the carton 2 Carry it out of the room
+
+Fig. 9 shows why HomeBody combines SLAM with wide-FOV video. Without SLAM, the reconstruction still captures objects on the worktops but distorts the room’s geometry. The resulting map can misrepresent the space available for navigation. When we remove the wide-FOV camera but retain SLAM, the reconstruction misses much of the worktop, along with the bottle and countertop oven. This leaves the VLM with less information about where to find and place objects. Without either input, the reconstruction fails to recover both the room layout and the worktop details.
+
+TABLE IV  
+RECONSTRUCTION ERROR AGAINST THE HELD-OUT LIDAR MAP (CM).
+
+<table><tr><td>Configuration</td><td>Mean error ↓</td><td>Δ vs. HomeBody</td></tr><tr><td>HomeBody (Ours)</td><td>6.5</td><td>—</td></tr><tr><td>w/o SLAM</td><td>28.0</td><td>+21.5</td></tr><tr><td>w/o wide-FOV camera</td><td>32.2</td><td>+25.8</td></tr><tr><td>w/o both</td><td>82.2</td><td>+75.7</td></tr></table>
+
+Same metric scale as the four reconstructions below.  
+Preserves room geometry
+
+![](images/4490e991f39966194b1e1a27155af3de7052841690f21a94ab39d60d31cc7351.jpg)  
+w/o SLAM Distorts room geometry
+
+## F. Can HomeBody Complete Real-World Tasks?
+
+We demonstrate that HomeBody enables the G1 to explore previously unseen real-world environments and complete multi-step tasks autonomously. In Fig. 1, the robot combines memory retrieval, navigation, manipulation, and human interaction to fulfill a single request. It recalls which drawer holds the medicine, walks to it, retrieves the bottle, hands it to a person, and then discards a carton of spoiled milk.
+
+The same skills let the G1 handle similar objects differently depending on the task. In one run, the G1 tidies a kitchen through four consecutive pick-and-place cycles, keeping some items and discarding others, including a milk carton. In another, it carries a carton out of the room (Fig. 10a–b).
+
+Fig. 9. Real2Sim sensing ablation. Reconstructions using wide-FOV iPhone video (top) or narrow-FOV video from the downward-facing D435i (bottom), with SLAM (left) or without SLAM (right), from the same viewpoint.  
+![](images/8f7e39a7e7608901574f694fdde7c668734fc9e5a0fbeba29c9ce9445c531ced.jpg)  
+Fig. 10. Continuous real-world tasks with GPT-6 Astra.
+
+It delivers coffee to a lab meeting in one environment and retrieves a finished 3D print in another (Fig. 10c–d).
+
+## V. LIMITATIONS
+
+Reconstructing a new environment takes time and incurs API costs. During a task, the G1 pauses between skills while the VLM reasons about the next steps. This lets HomeBody adapt its plan to each skill’s outcome, but the delays add up over longer tasks. Higher reasoning effort can improve task success at the cost of longer response times (Table I).
+
+The G1’s reach and dexterity limit which objects it can handle, and prolonged use can overheat its finger servos. A single laptop with an RTX 4090 GPU runs our current skills and perception models, but more demanding skills may require additional computing power.
+
+## VI. CONCLUSION
+
+HomeBody shows that combining frontier-model reasoning, self-collected scene context, and reusable robot skills enables humanoids to perform multi-step tasks in unfamiliar environments without task-specific demonstrations. Our studies show that spatial and semantic context improve task execution, complementary sensing improves reconstruction, and our method generalizes better than the VLA baseline to diverse multi-step tasks. Our VLM ablations identify the cost–progress frontier and quantify how additional reasoning affects task success and response time. We open-source this recipe for others to use and extend in developing humanoids that explore unfamiliar environments and act on open-ended requests.
+
+## ACKNOWLEDGMENTS
+
+We thank the Stanford Institute for Human-Centered Artificial Intelligence and the Wu Tsai Human Performance Alliance for supporting this work. Gio Huh participated in the Stanford Undergraduate Visiting Research Intern (UGVI) program with support from Caltech as a Mark Reinecke SURF Fellow. We thank the Stanford Robotics Center for providing access to the kitchen used in our experiments and Alan Yu and Sarthak Kamat for insightful discussions.
+
+## REFERENCES
+
+[1] Omid Bagherieh, Naveen Nikamanth Appiah Balaji, Chen Chen, Jesse T. Gonzalez, Negin Heravi, Fahad Islam, Xueting Li, Jean-Baptiste Regli, Kejia Ren, Petr Svec, David J. Yoon, Matthias M <sup>ˇ</sup> uller, and Vladlen¨ Koltun. On agentic manipulation policies, 2026. URL https://arxiv.org/abs/2611.09892.
+
+[2] Qingwei Ben, Feiyu Jia, Jia Zeng, Junting Dong, Dahua Lin, and Jiangmiao Pang. HOMIE: Humanoid Loco-Manipulation with Isomorphic Exoskeleton Cockpit. In Proceedings of Robotics: Science and Systems, Los Angeles, CA, USA, June 2025. doi: 10.15607/RSS.2025. XXI.070.
+
+[3] Chenyuan Chen, Ran Ding, Lechen Zhang, Zewen He, and Yoshihiko Nakamura. Memory before goal: Role of pre-history memory for humanoid loco-manipulation, 2026. URL https://arxiv.org/abs/2610.31166.
+
+[4] Kaiyuan Chen, Shuangyu Xie, Letian Fu, Justin Yu, William Pacini, Sandeep Bajamahal, Hudson Kim, Jaimyn Drake, Daehwa Kim, Haoru Xue, et al. GaP: A graph-as-policy multi-agent self-learning harness for variational automation (VA) tasks. In Conference on Robot Learning, 2026. https://arxiv.org/abs/2607.05369.
+
+[5] Siyi Chen, Hugo Hadfield, Alex Zook, Mikaela Angelina Uy, Chan Hee Song, Erwin Coumans, Xuning Yang, Faisal Ladhak, Qing Qu, Stan Birchfield, Jonathan Tremblay, and Valts Blukis. VoLo: A physical orchestrator for open-vocabulary long-horizon manipulation. In Conference on Robot Learning, 2026. URL https: //arxiv.org/abs/2606.07723.
+
+[6] Taijing Chen, Sateesh Kumar, Junhong Xu, Georgios Pavlakos, Joydeep Biswas, and Roberto Mart´ın-Mart´ın. Searching in space and time: Unified memory-action loops for open-world object retrieval. In 2026 IEEE International Conference on Robotics and Automation (ICRA), pages 6010–6017. IEEE, June 2026. doi: 10.1109/icra57385.2026.11696368. URL http://dx.doi. org/10.1109/icra57385.2026.11696368.
+
+[7] Kaipeng Fang, Yuhao Wang, Ji Zhang, Yunsong Zhou, Jingkuan Song, and Lianli Gao. Boundary-aware policy learning for agent-orchestrated robot manipulation, 2026. URL https://arxiv.org/abs/2611.32238.
+
+[8] Zipeng Fu, Qingqing Zhao, Qi Wu, Gordon Wetzstein, and Chelsea Finn. HumanPlus: Humanoid shadowing and imitation from humans. In Pulkit Agrawal, Oliver Kroemer, and Wolfram Burgard, editors, Proceedings of
+
+The 8th Conference on Robot Learning, volume 270 of Proceedings ofMachine Learning Research, pages 2828– 2844. PMLR, 2025. URL https://proceedings.mlr.press/ v270/fu25a.html.
+
+[9] Liane Galanti, Dhruv Shah, and Tri Dao. Addressing the orchestration gap in generalist robots via physical agency, 2026. URL https://arxiv.org/abs/2607.21725.
+
+[10] Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong Zhang, Weinan Zhang, Kris M. Kitani, Changliu Liu, and Guanya Shi. OmniH2O: Universal and dexterous humanto-humanoid whole-body teleoperation and learning. In Pulkit Agrawal, Oliver Kroemer, and Wolfram Burgard, editors, Proceedings of The 8th Conference on Robot Learning, volume 270 of Proceedings of Machine Learning Research, pages 1516–1540. PMLR, 2025. URL https://proceedings.mlr.press/v270/he25b.html.
+
+[11] Jiaheng Hu, Mohit Shridhar, Caden Lu, Dhruv Shah, Hao-Tien Lewis Chiang, Jie Tan, and Annie Xie. What matters in orchestrating robot policies: A systematic study of hierarchical VLA agents, 2026. URL https: //arxiv.org/abs/2606.10267.
+
+[12] Yixun Hu, Zhicheng Zheng, Lihan Zha, Chunwei Xing, Rajdeep Singh, Omar Hossain, Antonio Loquercio, and Dhruv Shah. RAVEN: Long-horizon reasoning & navigation with a visuo-spatio-temporal memory. arXiv preprint arXiv:2606.25206, 2026.
+
+[13] Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li, Jiajun Wu, and Li Fei-Fei. VoxPoser: Composable 3D value maps for robotic manipulation with language models. In Jie Tan, Marc Toussaint, and Kourosh Darvish, editors, Proceedings of The 7th Conference on Robot Learning, volume 229 of Proceedings of Machine Learning Research, pages 540–562. PMLR, 2023. URL https://proceedings.mlr.press/v229/huang23b.html.
+
+[14] Wenlong Huang, Fei Xia, Ted Xiao, Harris Chan, Jacky Liang, Pete Florence, Andy Zeng, Jonathan Tompson, Igor Mordatch, Yevgen Chebotar, Pierre Sermanet, Tomas Jackson, Noah Brown, Linda Luu, Sergey Levine, Karol Hausman, and Brian Ichter. Inner monologue: Embodied reasoning through planning with language models. In Karen Liu, Dana Kulic, and Jeff Ichnowski, editors, Proceedings of The 6th Conference on Robot Learning, volume 205 of Proceedings ofMachine Learning Research, pages 1769–1782. PMLR, 2023. URL https://proceedings.mlr.press/v205/huang23c.html.
+
+[15] Zhening Huang, Yueyan Li, Johnathan Chiu, Xiaoyang Lyu, Matt Zhou, Yuxin Yao, Joan Lasenby, and Shangzhe Wu. LiteReality-Agent: An agentic system for interactable 3D indoor scene reconstruction, 2026. URL https://arxiv.org/abs/2610.01863.
+
+[16] Brian Ichter, Anthony Brohan, Yevgen Chebotar, et al. Do As I Can, Not As I Say: Grounding language in robotic affordances. In Karen Liu, Dana Kulic, and Jeff Ichnowski, editors, Proceedings of The 6th Conference on Robot Learning, volume 205 of Proceedings of Machine Learning Research, pages 287–318. PMLR, 2023.
+
+URL https://proceedings.mlr.press/v205/ichter23a.html.
+
+[17] Phillip Isola. Robot-Use Agents, September 2026. URL https://web.mit.edu/phillipi/www/writing/ robot-use-agents.html.
+
+[18] Haoran Jiang, Jin Chen, Qingwen Bu, et al. Whole-BodyVLA: Towards Unified Latent VLA for Wholebody Loco-manipulation Control. In International Conference on Learning Representations, 2026. URL https: //openreview.net/forum?id=OCJmVjyzN7.
+
+[19] Yuxiang Lai, Jike Zhong, Yu-Jhe Li, Lan Wang, Chengzhi Liu, Youbao Tang, Ming Li, Xi Xiao, Wei-Lun Chao, Konstantinos Psounis, Xiaofeng Yang, Liang Zhao, Zheda Mai, and Ruixi Fan. Toward agentic robotics: A large-scale study of harness design for robot-use agents, 2026. URL https://arxiv.org/abs/2611.34778.
+
+[20] Chengshu Li, Ruohan Zhang, Josiah Wong, et al. BEHAVIOR-1K: A benchmark for embodied AI with 1,000 everyday activities and realistic simulation. In Proceedings of The 6th Conference on Robot Learning, volume 205 of Proceedings of Machine Learning Research, pages 80–93. PMLR, 2023.
+
+[21] Jialong Li, Xuxin Cheng, Tianshu Huang, Shiqi Yang, Ri-Zhao Qiu, and Xiaolong Wang. AMO: Adaptive motion optimization for hyper-dexterous humanoid wholebody control. In Proceedings of Robotics: Science and Systems, Los Angeles, CA, USA, June 2025. doi: 10.15607/RSS.2025.XXI.061.
+
+[22] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code as policies: Language model programs for embodied control. In 2023 IEEE International Conference on Robotics and Automation (ICRA), 2023. doi: 10.1109/ICRA48891.2023.10160591.
+
+[23] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka, Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath. SuperMimic: Scaling humanoid whole-body control with one differentiable world model, 2026. In Conference on Robot Learning. https://arxiv.org/abs/2610.28480.
+
+[24] Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman Gao, Guy Tevet, Koushil Sreenath, and C. Karen Liu. BeyondMimic: From motion tracking to versatile humanoid control via guided diffusion. Science Robotics, 11(117), August 2026. ISSN 2470-9476. doi: 10.1126/scirobotics.adx8924. URL http://dx.doi.org/10. 1126/scirobotics.adx8924.
+
+[25] Peiqi Liu, Yaswanth Orru, Jay Vakil, Chris Paxton, Nur Muhammad Mahi Shafiullah, and Lerrel Pinto. Demonstrating OK-Robot: What Really Matters in Integrating Open-Knowledge Models for Robotics. In Proceedings of Robotics: Science and Systems, Delft, Netherlands, July 2024. doi: 10.15607/RSS.2024.XX.091.
+
+[26] Peiqi Liu, Zhanqiu Guo, Mohit Warke, Soumith Chintala, Chris Paxton, Nur Muhammad Mahi Shafiullah, and Lerrel Pinto. DynaMem: Online dynamic spatio-semantic memory for open world mobile manipulation. In 2025 IEEE International Conference on Robotics and Automa-
+
+tion (ICRA), pages 13346–13355. IEEE, May 2025. doi: 10.1109/icra55743.2025.11127619.
+
+[27] Qingzhou Lu, Chenxin Liu, Xinming Wang, Liu Cao, Yanjiang Guo, Mengdi Xu, and Jianyu Chen. HITCH: Teaching a vision-language model to operate a humanoid through a whole-body harness, 2026. URL https://arxiv. org/abs/2611.08039.
+
+[28] Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando Castaneda, Sirui Chen, Zi-Ang Cao, Jiefeng Li,˜ David Minor, Qingwei Ben, Jinhyung Park, David Sami, Zi Wang, Xingye Da, Runyu Ding, Cyrus Hogg, Lina Song, Edy Lim, Eugene Jeong, Tairan He, Haoru Xue, Wenli Xiao, Simon Yuen, Jan Kautz, Yan Chang, Umar Iqbal, Linxi “Jim” Fan, and Yuke Zhu. SONIC: Supersizing motion tracking for natural humanoid whole-body control. Science Robotics, 11(117), August 2026. ISSN 2470-9476. doi: 10.1126/scirobotics.aed4592. URL http://dx.doi.org/10.1126/scirobotics.aed4592.
+
+[29] Mayank Mittal et al. Isaac Lab: A GPU-accelerated simulation framework for multi-modal robot learning. arXiv preprint arXiv:2511.04831, 2025.
+
+[30] Physical Intelligence, Bo Ai, Ali Amin, et al. π<sub>0.7</sub>: a steerable generalist robotic foundation model with emergent capabilities, 2026. In Conference on Robot Learning. https://arxiv.org/abs/2604.15483.
+
+[31] Physical Superintelligence Lab. SIMPLE: Simulation Benchmarking Results. GitHub repository, December 3, 2026.
+
+[32] Qwen Team. Qwen3.5: Towards native multimodal agents, February 2026. Technical overview and model collection.
+
+[33] Krishan Rana, Jesse Haviland, Sourav Garg, Jad Abou-Chakra, Ian Reid, and Niko Suenderhauf. SayPlan: Grounding large language models using 3D scene graphs for scalable robot task planning. In Jie Tan, Marc Toussaint, and Kourosh Darvish, editors, Proceedings of The 7th Conference on Robot Learning, volume 229 of Proceedings of Machine Learning Research, pages 23– 72. PMLR, 2023. URL https://proceedings.mlr.press/ v229/rana23a.html.
+
+[34] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, et al. SAM 2: Segment anything in images and videos. In International Conference on Learning Representations, 2025.
+
+[35] Rutav Shah, Albert Yu, Yifeng Zhu, Yuke Zhu, and Roberto Mart´ın-Mart´ın. BUMBLE: Unifying reasoning and acting with vision-language models for buildingwide mobile manipulation. In 2025 IEEE International Conference on Robotics and Automation (ICRA), pages 13337–13345. IEEE, May 2025. doi: 10.1109/icra55743. 2025.11128444.
+
+[36] Hao Shi, Bin Xie, Yingfei Liu, Lin Sun, Fengrong Liu, Tiancai Wang, Erjin Zhou, Haoqiang Fan, Xiangyu Zhang, and Gao Huang. MemoryVLA: Perceptualcognitive memory in vision-language-action models for robotic manipulation. In The Fourteenth International
+
+Conference on Learning Representations, 2026. URL https://openreview.net/forum?id=54U3XHf7qq.
+
+[37] Lucy Xiaoyang Shi, Brian Ichter, Michael Robert Equi, Liyiming Ke, Karl Pertsch, Quan Vuong, James Tanner, Anna Walling, Haohuan Wang, Niccolo Fusai, Adrian Li-Bell, Danny Driess, Lachy Groom, Sergey Levine, and Chelsea Finn. Hi Robot: Open-ended instruction following with hierarchical vision-language-action models. In Aarti Singh, Maryam Fazel, Daniel Hsu, Simon Lacoste-Julien, Felix Berkenkamp, Tegan Maharaj, Kiri Wagstaff, and Jerry Zhu, editors, Proceedings ofthe 42nd International Conference on Machine Learning, volume 267 of Proceedings of Machine Learning Research, pages 54919–54933. PMLR, 13–19 Jul 2025. URL https://proceedings.mlr.press/v267/shi25d.html.
+
+[38] Ajay Sridhar, Jennifer Pan, Satvik Sharma, and Chelsea Finn. Scaling up memory for robotic control via experience retrieval. In C. Vondrick, B. Hariharan, C. Raffel, L. Pinto, D. Yang, and A. Faust, editors, International Conference on Learning Representations, volume 2026, pages 97142–97166, 2026. URL https://proceedings.iclr.cc/paper files/paper/2026/file/ 9da515b1ad19d032a7398f00f5ff9b0c-Paper-Conference. pdf.
+
+[39] Chen Tessler, Yifeng Jiang, Alec Otto, Yi Shi, Umar Iqbal, Gal Chechik, and Xue Bin Peng. METATRON: A promptable whole-body execution layer for humanoids, 2026. URL https://arxiv.org/abs/2610.38027.
+
+[40] Emanuel Todorov, Tom Erez, and Yuval Tassa. Mu-JoCo: A physics engine for model-based control. In 2012 IEEE/RSJ International Conference on Intelligent Robots and Systems, pages 5026–5033, 2012. doi: 10.1109/IROS.2012.6386109.
+
+[41] Marcel Torne, Karl Pertsch, Homer Walke, Kyle Vedder, Suraj Nair, Brian Ichter, Allen Z. Ren, Haohuan Wang, Jiaming Tang, Kyle Stachowicz, Karan Dhabalia, Michael Equi, Quan Vuong, Jost Tobias Springenberg, Sergey Levine, Chelsea Finn, and Danny Driess. MEM: Multi-scale embodied memory for vision language action models, 2026. In Conference on Robot Learning. https://arxiv.org/abs/2603.03596.
+
+[42] Weizhuo Wang, Yanjie Ze, C. Karen Liu, and Monroe Kennedy. Learning humanoid navigation from human data. IEEE Robotics and Automation Letters, 11(9): 10449–10456, September 2026. ISSN 2377-3774. doi: 10.1109/lra.2026.3710346.
+
+[43] Yen-Jen Wang, Jiaman Li, Sirui Chen, Takara E. Truong, Pei Xu, Pieter Abbeel, Rocky Duan, Koushil Sreenath, Angjoo Kanazawa, Carmelo Sferrazza, Guanya Shi, and C. Karen Liu. VLK: Learning humanoid locomanipulation from synthetic interactions in reconstructed scenes. In Conference on Robot Learning, 2026.
+
+[44] Songlin Wei, Hongyi Jing, Boqian Li, et al. Ψ<sub>0</sub>: An open foundation model towards universal humanoid locomanipulation. In Proceedings of Robotics: Science and Systems, Sydney, Australia, July 2026. doi: 10.15607/
+
+RSS.2026.XXII.021.
+
+[45] Songlin Wei, Zhenhao Ni, Jie Liu, et al. SIMPLE: Simulation-based policy learning and evaluation for humanoid loco-manipulation. In Conference on Robot Learning, 2026. URL https://arxiv.org/abs/2606.08278.
+
+[46] Bowen Wen, Shaurya Dewan, and Stan Birchfield. Fast-FoundationStereo: Real-time zero-shot stereo matching. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2026.
+
+[47] Zhuo Xu, Hao-Tien Lewis Chiang, Zipeng Fu, et al. Mobility VLA: Multimodal instruction navigation with long-context VLMs and topological graphs. In Pulkit Agrawal, Oliver Kroemer, and Wolfram Burgard, editors, Proceedings of The 8th Conference on Robot Learning, volume 270 of Proceedings of Machine Learning Research, pages 3866–3887. PMLR, 2025. URL https: //proceedings.mlr.press/v270/xu25b.html.
+
+[48] Haotian Xue, Yunhao Ge, Yu Zeng, Zhaoshuo Li, Ming-Yu Liu, Yongxin Chen, and Jiaojiao Fan. Point-It-Out: Benchmarking embodied reasoning for vision language models in multi-stage visual grounding. Transactions on Machine Learning Research, 2026. ISSN 2835-8856. URL https://openreview.net/forum?id=9e0hRhFsal.
+
+[49] Cheng-Yen Yang, Hsiang-Wei Huang, Wenhao Chai, Zhongyu Jiang, and Jenq-Neng Hwang. SAMURAI: Adapting segment anything model for zero-shot visual tracking with motion-aware memory. arXiv preprint arXiv:2411.11922, 2024.
+
+[50] Yuncong Yang, Han Yang, Jiachen Zhou, Peihao Chen, Hongxin Zhang, Yilun Du, and Chuang Gan. 3D-Mem: 3D scene memory for embodied exploration and reasoning. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 17294–17303, June 2025.
+
+[51] Haoqi Yuan, Yu Bai, Yuhui Fu, Bohan Zhou, Yicheng Feng, Xinrun Xu, Yi Zhan, Borje F. Karlsson, and¨ Zongqing Lu. Being-0: A humanoid robotic agent with vision-language models and modular skills, 2025. URL https://arxiv.org/abs/2503.12533.
+
+[52] Shibo Zhao, Hengrui Zhang, Peng Wang, Lucas Nogueira, and Sebastian Scherer. Super Odometry: IMUcentric LiDAR-visual-inertial estimator for challenging environments. In 2021 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), pages 8729–8736, 2021.
+
+[53] Haokun Zhu, Zongtai Li, Zihan Liu, Kevin Guo, Zhengzhi Lin, Yuxin Cai, Guofei Chen, Chen Lv, Wenshan Wang, Jean Oh, and Ji Zhang. SysNav: Multilevel systematic cooperation enables real-world, crossembodiment object navigation. IEEE Robotics and Automation Letters, 11(9):10577–10584, September 2026. ISSN 2377-3774. doi: 10.1109/lra.2026.3713730.
+
+## APPENDIX
+
+## A. Hardware and Compute for Exploration and Deployment
+
+We use an iPhone only during exploration to record wideangle video at 0.5× for reconstruction. We open-source the design of our 3D-printable chest mount (Fig. 11). At deployment, the G1 relies primarily on its onboard D435i RGB-D camera for perception.
+
+In both stages, a single laptop with an NVIDIA RTX 4090 GPU runs HomeBody’s perception models, motion planners, and robot skills. The laptop connects to the G1 via Ethernet and queries the remotely hosted VLM.
+
+![](images/0f96911ee534fda017f8ea88b6bfe0258f0aa433938f0812176291f0b202546d.jpg)  
+Fig. 11. The G1 during exploration (left) and the chest mount (right). The mount holds the iPhone in landscape orientation.
+
+## B. Task and Environment Diversity
+
+We designed 25 tasks across 20 BEHAVIOR-1K scenes spanning homes, offices, classrooms, and a hotel dining room (Fig. 6). The tasks involve 74 object categories (Fig. 12). Whether preparing a guest room or sorting maintenance items in an office, the robot must use the instruction and its surroundings to infer where each object belongs.
+
+Tables V and VI list all 25 tasks, their scenes and objects, and per-task scores for Astra, Fable, and Opus.
+
+![](images/8acdb94c8cc1dd3ba611973685bc34ddc88faed690e1044df7c4d2d23901860d.jpg)  
+Bell pepper
+
+![](images/c32bcd7c67eec2041f8520e186f7ce942ca763e288dad6a0989d20ec538fa639.jpg)  
+Cupcake
+
+![](images/0f34bbd50730d08645d6875f82e514d75402648b59543f594dfd407965d4e235.jpg)  
+Juice carton
+
+![](images/3dfd9ad2fb683c0209b2c99485590fa9604fa8830fe8827a44e2cb249209577c.jpg)  
+Soda cup
+
+![](images/2d9cb281436fd0dacecd822d885037f1e16becebc3f3279efab36099c4198d2d.jpg)  
+Teacup
+
+![](images/14b506359a6629d7f3b8867b2bccca311aede6dbca2f67d0f3c5ae20f71181c0.jpg)  
+Cream pitcher
+
+![](images/c03fe15c5c40910a1e12ca83419b4d918696072864e6d5ff1d7d9614457fc4f5.jpg)  
+Soap dispenser
+
+![](images/2000f46385328d3be860d2161bd510428019c970e01e0613cfd0d7075142371f.jpg)  
+Medicine bottle
+
+![](images/0262f983441f3cf1d49f0d7e62790836b9f8051e20717131cf2e7a0399297c8a.jpg)  
+Potted plant
+
+![](images/bf203809e442a8a833d9b361daa64bc347fab4fc3c073db1abbab007f5f8e780.jpg)  
+Drill
+
+![](images/4605e69f1b9b6e81d330592f5db4b01555769f7efec009096840f18f9ca3707c.jpg)
+
+![](images/d910860e74cbf72b3ee02fcb6d57b19bb68fd032a0136a3cf5a1ab94500c5696.jpg)  
+Spotlight  
+Toy figure
+
+## C. Comparison with Human Handheld Video
+
+We compare HomeBody’s reconstruction with one built from handheld video recorded by a human in the same kitchen. Both reconstructions capture the island and counters, but the handheld baseline distorts the kitchen’s overall layout. HomeBody more faithfully preserves the spatial arrangement visible in the G1’s LiDAR map (Fig. 13).
+
+Fig. 12. Sample objects from the BEHAVIOR-1K tasks (not to scale).  
+HomeBody (Ours)  
+![](images/0d8210e3d6a137844d565cf2ca90fc1b8f30663ebd00dae872b19a55cd7e7cc6.jpg)
+
+Human Handheld Video Baseline  
+![](images/39898fa07acf343a4c61b5340af7576f0e0b1336e53214788084cb6b22a35ca1.jpg)
+
+![](images/571b5e99c0cfddedfed8f037d3f62af06348843102b11df170c7e363e283f06e.jpg)  
+LiDAR/SLAM Input from Exploration
+
+Fig. 13. Real2Sim comparison. The LiDAR map below the two reconstructions comes from the G1’s initial exploration of the kitchen.
+
+## D. Extending HomeBody
+
+Each new skill expands the VLM’s action vocabulary, allowing it to combine new and existing skills to perform a wider range of tasks. Each skill module describes its purpose and inputs, declares the robot commands it needs and the failures it can report, and implements prepare and execute routines. Adding the module’s name to SKILLS in skills/registry.py makes its description available to the VLM. Developers can also remove entries to choose the skills available at deployment.
+
+The released pick.py module illustrates this interface. The VLM selects a hand and a point on the object in the camera image. The skill plans a grasp from observations, executes it through the shared Robot interface, and returns a status code and message for the VLM’s next decision.
+
+A shared skill interface lets developers test new skills and task sequences in simulation without the cost of running each trial on the physical G1. In both settings, HomeBody logs each skill call, its inputs, and its outcome. If a task fails, developers can check which skill and target the VLM chose and whether the robot executed the skill successfully.
+
+## E. Real-World Evaluation of Picking and Placing
+
+We run 21 trials per skill on the G1 using the seven household objects shown in Fig. 14. The objects vary in shape and rigidity, from a rectangular juice carton and a cylindrical soup can to a flexible bag of coffee.
+
+We vary the object’s position on the table for picking and the target plate’s position for placing. Each placement trial starts with the object in hand so we can score the two skills independently (Table III).
+
+![](images/2e2662d792a1b00fd80434cc7b729b8b29f1343114a3df6fbc59824a8ba16fd5.jpg)  
+Fig. 14. Objects used to evaluate picking and placing on the G1.
+
+TABLE V  
+TASKS IN BEHAVIOR-1K SCENES (1/2). BOLD INDICATES THAT ALL THREE OBJECTS REACHED THEIR DESTINATIONS.
+
+<table><tr><td rowspan="2">Scene</td><td rowspan="2">Task</td><td rowspan="2">Simulated objects</td><td colspan="3">Correct placements (of 3)</td></tr><tr><td>GPT-6 Astra</td><td>Claude Fable 5.2</td><td>Claude Opus 5.5</td></tr><tr><td>Benevolence 1</td><td>Put misplaced kitchen items back where they are used.</td><td>Jar of mayonnaiseJar of bath saltBox of baking soda</td><td>3</td><td>3</td><td>2</td></tr><tr><td>School computer lab and infirmary</td><td>Distribute food samples to each team for a lesson on food labels.</td><td>Box of granola barsCan of cornCan of beans</td><td>3</td><td>1</td><td>3</td></tr><tr><td>Pomaria 0</td><td>Prepare the office for Dad&#x27;s morning routine.</td><td>CarafeBottle of supplementsCream pitcher</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Ihlen 1</td><td>Set up for cocktails and put misplaced items away.</td><td>Fire sprinklerShakerJigger</td><td>2</td><td>3</td><td>1</td></tr><tr><td>Wainscott 0</td><td>Tidy the living room before Grandma visits.</td><td>TeacupPotted plantBottle of cologne</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Wainscott 1</td><td>Prepare the guest room for a sister and baby.</td><td>Dip candlePicture frameJar of baby food</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Beechwood 0</td><td>Clear the office workspace before a video call.</td><td>Coffee jarAppleOrange</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Merom 0</td><td>Prepare the children&#x27;s play shop and return borrowed items.</td><td>Box of yogurtCarton of pineapple juiceTomato</td><td>2</td><td>3</td><td>3</td></tr><tr><td>School chemistry lab</td><td>Prepare the chemistry lab for a lesson on food properties.</td><td>Sesame seed jarPizza sauce bottleFace cream bottle</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Pomaria 1</td><td>Clear the breakfast table and put items away.</td><td>Bottle of pestoBottle of perfumeSage shaker</td><td>3</td><td>2</td><td>1</td></tr><tr><td>Rs</td><td>Reset the living area before a dinner guest arrives.</td><td>PomegranateCupcakeBattery</td><td>1</td><td>2</td><td>3</td></tr></table>
+
+TASKS IN BEHAVIOR-1K SCENES (2/2). BOLD INDICATES THAT ALL THREE OBJECTS REACHED THEIR DESTINATIONS.  
+TABLE VI
+
+<table><tr><td rowspan="2">Scene</td><td rowspan="2">Task</td><td rowspan="2">Simulated objects</td><td colspan="3">Correct placements (of 3)</td></tr><tr><td>GPT-6 Astra</td><td>Claude Fable 5.2</td><td>Claude Opus 5.5</td></tr><tr><td>Single-floor house</td><td>Clear the dining room and return items to the kitchen.</td><td>TeacupSoap dispenserCanteen</td><td>2</td><td>2</td><td>3</td></tr><tr><td>Wainscott 0</td><td>Prepare the kitchen for dinner and clear the dining table.</td><td>Bell pepperBottle of poppy seedsBottle of tomato paste</td><td>3</td><td>2</td><td>2</td></tr><tr><td>Beechwood 0</td><td>Prepare for letter writing, shopping collection, and baking.</td><td>Ink bottleBox of baking mixBeaker</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Merom 1</td><td>Clear kitchen workspaces before cooking.</td><td>Box of almond milkBottle of vinegarToy figure</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Single-floor house</td><td>Separate dinner ingredients from spare pantry items.</td><td>Jar of peppercornsJar of orange sauceCan of tomatoes</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Pomaria 2</td><td>Clear the tiler&#x27;s workspace and put temporarily stored food away.</td><td>Can of oatmealJar of kidney beansCan of tomato paste</td><td>3</td><td>2</td><td>2</td></tr><tr><td>Office with vending machine</td><td>Sort maintenance items before the facilities team arrives.</td><td>Cordless drillBottle of paint removerBottle of lighter fluid</td><td>3</td><td>3</td><td>3</td></tr><tr><td>Wainscott 1</td><td>Organize the playroom and office before a camping trip.</td><td>Box of sanitary napkinsToilet paperBox of cereal</td><td>2</td><td>3</td><td>3</td></tr><tr><td>Large office</td><td>Return mixed-up break-room items to their places.</td><td>Jar of pepper seasoningCan of coffeeBottle of tea leaves</td><td>3</td><td>3</td><td>2</td></tr><tr><td>School geography classroom</td><td>Return project samples to the right geography desks.</td><td>Box of cane sugarBottle of barbecue sauceBaby bottle</td><td>3</td><td>3</td><td>3</td></tr><tr><td>School biology lab</td><td>Set out each group&#x27;s materials for biology practicals.</td><td>Bottle of medicineBottle of alcoholJar of turmeric</td><td>2</td><td>3</td><td>3</td></tr><tr><td>Office with bicycle</td><td>Return personal and shared items to the right office desks.</td><td>Cumin shakerJar of chilli powderSmall black cylindrical spotlight</td><td>2</td><td>0</td><td>1</td></tr><tr><td>Hotel dining room</td><td>Set up for Sunday brunch in the hotel dining room.</td><td>Soda cupJar of jellyJar of clove</td><td>3</td><td>3</td><td>3</td></tr><tr><td>School chemistry lab</td><td>Prepare the lab for pupils&#x27; food-preservation projects.</td><td>Sardine canTurkey legPaprika shaker</td><td>3</td><td>3</td><td>3</td></tr></table>

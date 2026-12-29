@@ -1,0 +1,409 @@
+# Learning Multi-Style and Terrain-Aware Humanoid Locomotion via Adaptive Imitated Motion Primitives
+
+Irfan Tito Kurniawan, Guanda Li, Wei Zhu, and Mitsuhiro Hayashibe
+
+Abstract—Diverse locomotion styles help humanoid robots communicate intent and gain social acceptance. With deep reinforcement learning (DRL), making each style controllable and terrain-adaptive typically requires dedicated rewards, motion data across speeds and terrains, or extra networks and training stages. We present Adaptive Imitated Motion Primitives (AI-MP), a single-stage framework that trains one policy for 12 styles from one flat-ground, single-speed clip each (0.9–8.4 s). The policy adapts each clip to velocity commands and terrain by adjusting its playback rate and adding joint-angle residuals. In simulation, AI-MP reaches 1.89 times each style’s nominal speed on average (vs. DeepMimic’s 1.42) and 99.8% stair success, with lower imitation error in both cases. Without a reward prescribing the playback rate, the policy learns to raise it both to speed up and to take short, quick steps that fit stair treads. AI-MP shows humanlike energetics, with matched-speed cost of transport 42– 50% (flat) and 18–33% (stairs) below end-to-end DRL. Deployed zero-shot on a Unitree G1, AI-MP completes 41 of 42 outdoor stair crossings across seven styles while keeping them distinct.
+
+Note to Practitioners—Humanoid robots are being developed to work among people in manufacturing, service, and entertainment. In these settings, a humanlike gait helps people anticipate the robot’s motion, and a distinct walking style can convey its character or mood. Because each style must also work across speeds and uneven terrain, learned controllers typically need human motion recordings in all those conditions, each cleaned and adapted to the robot. Our method instead needs one short flat-ground recording per style at a single speed. A controller trained on these recordings sets its own step timing to follow speed commands and, given an elevation map, adapts the styles to uneven terrain such as stairs. The same controller performs all styles and switches between them while moving. In simulation, these gaits use less mechanical energy per meter traveled than a reference-free learned controller, which could extend operating time per battery charge. Several limitations remain. Adding a style requires retraining, and the method covers only cyclic motions such as walking and running, not one-off actions such as sitting down. On stairs, the robot moves more slowly than commanded, trading speed for reliable traversal. On hardware, terrain-aware operation relies on accurate LiDARbased odometry and elevation mapping. During descents, the elevation map had blurry step edges, and the robot skipped a tread in half of its successful attempts. Future work includes adding styles without retraining, one-off actions, robustness to odometry and mapping errors, and automatic style selection from task context. Adapting recorded motion cycles in this way may also apply to other legged robots and repetitive industrial tasks such as wiping or polishing.
+
+Index Terms—Humanoid robots, legged locomotion, reinforcement learning, imitation learning, motion primitives.
+
+## I. INTRODUCTION
+
+W <sup>ITH</sup> <sup>their</sup> <sup>humanlike</sup> <sup>morphology,</sup> <sup>humanoid</sup> <sup>robots</sup> <sup>can</sup> work in spaces designed for people without remodeling them [1], [2]. In such settings, how a robot moves matters alongside where it goes. Humanlike robot motion is easier for people to interpret and predict [3], [4] and makes the robot more readily accepted as an interaction partner [5]. In roles such as entertainment, where a robot portrays a character [6] or conveys a mood [7], a recognizable walking style is itself a requirement. Deploying humanoids across these roles therefore calls for locomotion in multiple styles, each responsive to velocity commands and robust to uneven terrain.
+
+Model-free deep reinforcement learning (DRL) has enabled robust locomotion for quadrupedal [8]–[10] and bipedal robots [11]–[15]. Without a motion reference, however, policies trained with under-specified rewards often learn unnatural or physically infeasible behaviors [16]. Obtaining a particular gait requires dedicated reward design [11], [17], and each additional style adds objectives that can compete with the others. Humanoid controllers that combine several behaviors in one policy rely on mixtures of experts [18] or multiple critics [19] to balance these objectives.
+
+Combining imitation learning with DRL instead lets a policy acquire style directly from human motion data [20]–[24]. However, imitation shifts the authoring effort from reward design to data collection. To track a range of velocity commands, these methods typically learn from references that densely cover the commanded speeds and turns [23]–[25]. Large motion datasets [26], [27] contain mostly flat-ground locomotion [18], so they offer little data for stylized locomotion on uneven terrain. Existing works thus need to collect their own perterrain motion data [19], [28] or introduce additional training stages [18]. Each new style then requires recording, cleaning, and retargeting motion across many speeds and terrains, so authoring styles remains costly.
+
+Locomotion is periodic, and within a gait, humans change speed largely by varying cadence and stride length [29], [30]. Motion primitives exploit this regularity by composing movement from reusable rhythmic patterns [31], [32]. Learningbased controllers build on this idea by letting a policy correct a rhythmic reference rather than generate motion from scratch [33]–[36]. These controllers cover a single gait [33], train one policy per time-scaled reference [34], learn from clips recorded at several speeds [36], or take gait frequency as an external command [35]. None of them lets a single policy adapt a library of distinct full-body styles, each demonstrated on flat ground at a single speed, to velocity commands and uneven terrain (Table I).
+
+![](images/5cc08472da5ea999e616bd9bee35543477bd55c3518c3111b75931277ad0ef18.jpg)  
+(a)
+
+![](images/e4423588be8615dc0b98c8edff73832bb6d341cf8b3a0189e55eb7d57e4ae5f2.jpg)  
+(b)  
+Fig. 1. One neural network policy enables terrain-adaptive locomotion with multiple gait styles on the Unitree G1 humanoid robot. Using terrain elevation observations, the robot traverses a 0.3 m box while retaining each gait’s characteristics, shown here for (a) Normal Walk and (b) Hug Run. Each gait is adapted from one motion clip demonstrating locomotion at a single speed on flat ground.
+
+In this paper, we propose Adaptive Imitated Motion Primitives (AI-MP), a framework in which a DRL policy learns multi-style, terrain-aware humanoid locomotion from one motion clip per style (Fig. 1). Each style is represented by a motion primitive: a short, looped clip of human motion containing at least one stride, retargeted to the robot. The policy adapts the commanded primitive online through frequency modulation, which changes cadence by scaling the clip’s playback rate, and joint-angle residuals, which reshape the motion for balance, steering, and uneven terrain. Because the policy learns to set the playback rate rather than deriving it from a command, it can adapt cadence to both speed and terrain. With 12 primitives of 0.9–8.4 s each (43 s in total), one policy executes all styles, switches between them, and tracks speed and heading commands. Given elevation observations, the policy also adapts the styles to uneven terrain.
+
+The main contributions of this work are as follows:
+
+1) AI-MP: A single-stage framework for multi-style locomotion from one flat-ground, single-speed clip per style, without style-specific rewards or discriminators. Its policy adapts each clip to velocity commands and uneven terrain by adjusting its playback rate and adding joint-angle residuals.
+
+2) Generalization beyond the clips: In simulation, AI-MP reaches 1.89× each style’s nominal speed on average (vs. DeepMimic’s 1.42×) and 99.8% stair success, with lower imitation error in both cases. From clips with no turns or transitions, it travels 768 m along a figure-eight path through 106 style switches without falling.
+
+3) Emergent cadence and energetics: Without prescribing cadence, the policy learns to raise the playback rate both to speed up on flat ground and to take short, quick steps that fit stair treads. AI-MP also reproduces humanlike walking and running energetics while achieving lower matched-speed cost of transport than end-to-end DRL and DeepMimic on both terrains.
+
+4) Hardware validation: Using onboard elevation mapping, a terrain-aware policy transfers zero-shot to a real Unitree G1, completing 41 of 42 outdoor stair crossings across seven styles while keeping them distinct.
+
+## II. RELATED WORK
+
+Prior work specifies a locomotion style either through rewards (Sec. II-A) or through motion data (Sec. II-B). Sec. II-C reviews controllers that exploit the periodicity of locomotion by correcting a rhythmic reference with learned residuals, the idea on which AI-MP builds. Table I compares their capabilities and requirements.
+
+## A. Reward-Specified Locomotion
+
+End-to-end DRL has produced robust and agile locomotion on physical bipedal and humanoid robots [11], [12], including blind walking over outdoor and challenging terrain [14], [15] and perceptive traversal of stairs, gaps, and platforms from depth images [40]. Without a motion reference, however, policies trained with under-specified rewards often learn unnatural behaviors, such as flailing limbs or violent vibrations [16]. Specific gaits are therefore obtained through dedicated reward terms, such as periodic reward composition [11] or gaitconditioned, human-inspired rewards [17]. HugWBC trains a single humanoid policy with such rewards and exposes gait frequency and other gait parameters as commands, which must then be set externally for each task [37]. Such reward terms must be designed and balanced for every behavior, and expressive full-body styles are hard to achieve through reward shaping.
+
+TABLE I  
+COMPARISON WITH RELATED APPROACHES. AI-MP PROVIDES ALL THREE CAPABILITIES FROM ONE MOTION CLIP PER STYLE WITHOUT REQUIRING EXTRA NETWORKS, TRAINING STAGES, OR PER-STYLE REWARDS.
+
+<table><tr><td rowspan="2">Approach</td><td colspan="3">Capabilities</td><td colspan="2">Method</td><td colspan="2">Requirements</td></tr><tr><td>Terrain awareness</td><td>Velocity tracking</td><td>Style switching</td><td>Imitation</td><td>Cadence set by</td><td>Motion data</td><td>Extra networks or stages</td></tr><tr><td colspan="8">Reward-specified</td></tr><tr><td>HugWBC [37]</td><td>×</td><td>√</td><td>√</td><td>None (gait rewards)</td><td>Freq. command</td><td>None</td><td>Jointly trained estimator</td></tr><tr><td colspan="8">Imitation of motion data</td></tr><tr><td>DeepMimic* [20]</td><td>√</td><td>×</td><td>√</td><td>Clip tracking</td><td>Clip (fixed rate)</td><td>Clip per behavior</td><td>Two stages (terrain)</td></tr><tr><td>GMP [25], RuN [38]</td><td>×</td><td>√</td><td>×</td><td>Generator tracking</td><td>Vel. command</td><td>Dataset across speeds</td><td>Pretrained generator</td></tr><tr><td>Multi-AMP† [39]</td><td>×</td><td>√</td><td>√</td><td>Adversarial</td><td>Emergent</td><td>Robot data per style</td><td>Discriminator per style</td></tr><tr><td>T-GMP [28]</td><td>√</td><td>√</td><td>×</td><td>Adversarial</td><td>Emergent</td><td>Dataset per terrain</td><td>Expert policies; generator; discriminator</td></tr><tr><td>Sun et al. [19]</td><td>√</td><td>√</td><td>×</td><td>Adversarial</td><td>Emergent</td><td>Dataset per terrain</td><td>Discriminators; critics; distillation</td></tr><tr><td>MoRE [18]</td><td>√</td><td>√</td><td>√</td><td>Adversarial + per-style rewards</td><td>Emergent</td><td>Dataset per style</td><td>Two stages; discriminator per style</td></tr><tr><td colspan="8">Rhythmic references</td></tr><tr><td>PMTG† [33]</td><td>×</td><td>√</td><td>×</td><td>None</td><td>Policy</td><td>None</td><td>None</td></tr><tr><td>AI-CPG‡ [35]</td><td>×</td><td>×</td><td>×</td><td>Generator tracking</td><td>Freq. command</td><td>Walk and run mocap</td><td>Pretrained generator</td></tr><tr><td>SPRINT [36]</td><td>×</td><td>√</td><td>×</td><td>Generator tracking</td><td>Vel. command</td><td>Five clips across speeds</td><td>Pretrained generator</td></tr><tr><td>AI-MP (Ours)</td><td>√</td><td>√</td><td>√</td><td>Clip tracking</td><td>Policy</td><td>One clip per style (flat, single-speed)</td><td>None</td></tr></table>
+
+Entries as reported in each paper. <sup>∗</sup>Capabilities shown in separate policies. <sup>†</sup>Quadruped robot. <sup>‡</sup>Speed and gait follow the frequency command.
+
+## B. Imitation of Motion Data
+
+Tracking-based methods such as DeepMimic [20] reward the policy for following a reference clip whose phase advances linearly with time. This reproduces the motion closely but ties the behavior to the timing of the clip. Adversarial motion priors (AMP) [21] instead derive a style reward from a discriminator trained to distinguish reference from policy transitions, without prescribing the timing. Multi-AMP extends this approach to several styles on a quadruped by training one discriminator per style [39]. AMP learns from little data when the data cover the commanded behaviors, such as 4.5 s of dog motion containing several gaits [16]. When the data show a style only at a single speed, the style reward favors that speed and can compete with velocity commands far from that speed.
+
+To cover a range of speeds, most methods instead learn from large or diverse datasets. Whole-body tracking controllers are trained on large motion collections [23], [24], and a generative motion prior (GMP) is trained on 37 walking sequences (about 16 min) covering various speeds and turns [25]. RuN builds a residual policy on a motion generator pretrained on such data [38]. Because large motion datasets [26], [27] contain mostly flat-ground locomotion [18], terrain-adaptive methods collect their own per-terrain motion data [19], [28]. Other methods add training stages instead of collecting more motion data. MoRE [18] stylizes a pretrained terrain-aware policy in a second stage, through latent residual experts, one discriminator per style, and gait-specific rewards. StyleLoco distills a task-trained teacher and human motion data into a student policy through separate discriminators [41]. In all these cases, covering more styles, speeds, or terrain costs more data, per-style discriminators and rewards, or more training stages.
+
+## C. Rhythmic References with Residual Policies
+
+Motion primitives are reusable building blocks of movement [31], [42]. Rhythmic motion primitives, which encode periodic movement, can be modulated in frequency and amplitude while preserving their shape [32]. Several DRL controllers build on this idea by using learned residuals to correct a rhythmic reference whose timing can vary. Policies modulating trajectory generators (PMTG) adjust the frequency and amplitude of predefined, equation-based leg trajectories for quadruped locomotion [33]. Other policies add residuals to references from a model-based controller, with one policy per time-scaled reference [34], or directly track a gait library optimized over velocities and heights [43]. AI-CPG maps oscillator signals to joint angles with a network trained on human walking and running data [35]. The speed of its simulated humanoid follows an externally set oscillator frequency. SPRINT trains a frequency-conditioned generative prior on five clips of walking, jogging, and running recorded at different speeds and tracks its references up to sprinting speeds [36].
+
+Similar to these methods, AI-MP uses learned residuals to correct a rhythmic reference whose timing can vary. It differs from all three lines of work in what the references are, in who sets their timing, and in what one policy covers (Table I). Each reference is a human motion clip that demonstrates a distinct style at a single speed on flat ground. Other methods instead use predefined generators [33], references from a controller or trajectory optimization [34], [43], or motion data across several speeds [25], [36]. AI-MP’s policy sets the cadence itself through the playback rate, rather than receiving it as a separate command [35], [37], deriving it from the velocity command [25], [36], or being trained separately for each time scale [34]. The cadence can therefore depend not only on the velocity command but on everything the policy observes, including the terrain. One AI-MP policy covers all 12 styles without training a discriminator for each style as in Multi-AMP [39] and MoRE [18]. A policy with elevation observations adapts the same flatground clips to uneven terrain such as stairs, without requiring terrain-specific motion data [19], [28] or a separate stylization stage [18].
+
+## III. PROBLEM FORMULATION AND PRELIMINARIES
+
+## A. Problem Formulation
+
+We consider the Unitree G1, a humanoid robot with 23 actuated joints, and one motion primitive for each gait style $c .$ The primitive $M ( c , \varphi )$ provides reference joint angles $\mathbf { q } ^ { \mathrm { p r i m } }$ by sampling a looped motion clip at phase $\varphi \in [ 0 , 1 )$ , which returns to $\varphi = 0$ at the end of the clip. Each clip demonstrates locomotion on flat ground at a single speed, lasts $T _ { c } ~ ( 0 . 9 – 8 . 4 \mathrm { s }$ across the 12 clips used here), and contains one to six strides. No other motion data are used: no clip shows a style at another speed, on other terrain, or in transition to another style.
+
+Because the styles move at different speeds, we express each style’s forward speed commands relative to an assigned nominal speed $v _ { c } ^ { \mathrm { n o m } } ( 0 . 6 1 - 2 . 0 0 \mathrm { m / s }$ across the 12 clips). Given commands for forward velocity $v _ { x } ^ { \mathrm { c m d } }$ , yaw rate $\omega _ { z } ^ { \mathrm { c m d } }$ , and style $c ,$ a single policy must (i) track the velocity commands over a range of speeds around $v _ { c } ^ { \mathrm { n o m } }$ , (ii) preserve each style and switch between styles, and (iii) traverse uneven terrain when given terrain elevation observations. The policy encounters these speeds and terrains during training, but without a reference for how a style should look there.
+
+## B. Motion Primitive Imitation
+
+The policy imitates a primitive by tracking $\begin{array} { r l } { \mathbf { q } ^ { \mathrm { p r i m } } } & { { } = } \end{array}$ $M ( c , \varphi _ { t } )$ , while the phase advances at a playback rate $\lambda _ { t }$ relative to the original timing:
+
+$$
+\varphi_ {t + 1} = (\varphi_ {t} + \lambda_ {t} \Delta t / T _ {c}) \bmod 1,\tag{1}
+$$
+
+where $\Delta t$ is the policy control period. Tracking-based imitation methods such as DeepMimic [20] typically use fixed timing, with $\lambda _ { t } = 1$ at all times. As a result, their policies keep the clip’s original cadence and can change speed only through stride length, whereas humans adjust both stride length and cadence with speed [29]. AI-MP instead lets the policy vary $\lambda _ { t }$ online, which we call frequency modulation (Sec. IV).
+
+## IV. METHOD
+
+AI-MP employs a motion primitive module alongside a learned neural network policy (Fig. 2). At each control step (60 Hz, physics simulation at 240 Hz), the policy modulates the primitive’s playback rate and adds joint-angle residuals to produce joint targets tracked by proportional-derivative (PD) controllers. The PD gains $K _ { p } / K _ { d }$ (in N m/rad and N m s/rad) are 150/5 for hip yaw and roll, 200/5 for hip pitch, knee, and torso, 20/2 for the ankles, and 40/10 for the arms.
+
+We train two separate policies with this framework, both covering all 12 styles. The flat-ground policy observes proprioception only, isolating speed tracking, style switching, and energetics from terrain adaptation. The terrain-aware policy additionally observes terrain elevation samples and adapts the same clips to uneven terrain at more conservative speeds.
+
+## A. Motion Primitives
+
+Each primitive is built from one straight-line walking or running motion clip, retargeted to the Unitree G1’s 23 actuated joints. Instead of setting the playback rate directly, the policy outputs a frequency increment $\Delta f _ { t }$ , which updates a frequency state $f _ { t } \in [ - 5 , 5 ] \colon$
+
+![](images/7c0b9f018827ffcb04171154137365a9ea021018f9485efdb0d8fbb60b5038f1.jpg)  
+Fig. 2. An overview of our control framework. Each gait style is represented by a motion primitive, one looped clip that provides the reference joint angles $\mathbf { q } ^ { \mathrm { { p r i m } } }$ . A multilayer perceptron (MLP) policy adapts the commanded primitive to track velocity commands, keep balance, and traverse uneven terrain (terrainaware policy, dashed) by modulating the primitive’s playback rate $\lambda$ via the frequency increment $\Delta \dot { f }$ and adding joint-angle residuals $\Delta \mathbf { q } .$ . Learned blocks are drawn in blue.
+
+$$
+f _ {t} = \operatorname{clip} \left(f _ {t - 1} + \Delta f _ {t}, - 5, 5\right).\tag{2}
+$$
+
+Together with a penalty on $| \Delta f _ { t } |$ (Table II), the increment design discourages abrupt changes in playback rate. The state $f _ { t }$ selects a precomputed, time-scaled version of the clip with duration $( 1 + f _ { t } / 1 0 ) T _ { c } ,$ so the playback rate in (1) is $\lambda _ { t } =$ $1 / ( 1 + f _ { t } / 1 0 )$ , ranging from 0.67 to 2.0.
+
+When the style command changes to $c ^ { \mathrm { n e x t } }$ , the new primitive is initialized at the phase whose leg joint angles best match the outgoing reference:
+
+$$
+\varphi^ {\text { next }} = \underset {\varphi^ {\prime}} {\arg \min} \left\| \mathbf {q} _ {\text { leg }} ^ {\text { prim }} - M _ {\text { leg }} (c ^ {\text { next }}, \varphi^ {\prime}) \right\|.\tag{3}
+$$
+
+Matching only the leg joints keeps stepping continuous even when upper-body postures differ sharply across styles. The reference then blends linearly into the new primitive over 25 control steps (0.42 s). Under zero velocity commands, the module outputs a standing pose instead, and the same linear blending is used when the robot starts or stops moving.
+
+## B. Policy
+
+The policy outputs a 24-dimensional action consisting of the frequency increment $\Delta f$ and 23 joint-angle residuals $\Delta \mathbf { q } ,$ yielding joint targets $\mathbf { q } ^ { \mathrm { t a r g e t } } = \mathbf { q } ^ { \mathrm { p r i m } } + \Delta \mathbf { q }$ . The actor observes (i) proprioception: base linear and angular velocities, projected gravity, joint angles and velocities; (ii) the previous action; (iii) the velocity commands and the one-hot gait style commands; and (iv) the motion primitive state: joint tracking deviations $\mathbf { q } \mathrm { ~ - ~ } \mathbf { q } ^ { \mathrm { p r i m } }$ , phase as (sin $2 \pi \varphi , \cos 2 \pi \varphi )$ , and normalized $f .$ During training, an asymmetric critic additionally receives privileged information: noise-free states, base velocity in the heading frame, joint torques and accelerations, foot velocities, contact forces and states, foot air and contact durations, base height, and heading error.
+
+TABLE II  
+REWARD TERMS OF THE AI-MP POLICIES. WEIGHTS IN PARENTHESES ARE THOSE OF THE TERRAIN-AWARE POLICY.
+
+<table><tr><td>Reward Name</td><td>Weight (×Δt)</td><td>Mathematical Expression</td><td>Justification</td></tr><tr><td colspan="4">All policies</td></tr><tr><td>Imitation</td><td>15 (6)</td><td>T(∑j∈J|qjprim - qj|;0,5)</td><td>Follows selected motion primitives.</td></tr><tr><td>Linear velocity tracking</td><td>5</td><td>T(||vcmdxy - vxy||1;0,1.5)</td><td>Tracks horizontal velocity commands (vycmd = 0).</td></tr><tr><td>Angular velocity tracking</td><td>3 (5)</td><td>T(|ωzcmd - ωz|;0,1)</td><td>Tracks yaw rate commands.</td></tr><tr><td>Base height tracking</td><td>5 (0)</td><td>T(|0.75 - h|;0.2,0.1)</td><td>Maintains a safe base height h.</td></tr><tr><td>Feet air time</td><td>50 (25)</td><td>1|vcmd|+|ωzcmd|&gt;0.1·∑f∈F(tair/f - 0.5)δfirst</td><td>Clean steps while moving; tairf: air time of foot f; δfirstf = 1 at touchdown.</td></tr><tr><td>Vertical linear velocity</td><td>2 (0)</td><td>-vz2</td><td>Suppresses vertical base motions.</td></tr><tr><td>Joint torque</td><td>10-4</td><td>-∑j∈JHKτj2</td><td>Reduces energy expenditure.</td></tr><tr><td>Joint acceleration</td><td>5 × 10-8</td><td>-∑j∈JHKqj2</td><td>Smooths joint motion and reduces jitter.</td></tr><tr><td>Residual action rate</td><td>0.1</td><td>-∑j∈J(Δqj,t - Δqj,t-1)2</td><td>Smooths joint-angle residuals.</td></tr><tr><td>Frequency action</td><td>2.5</td><td>-|Δf|</td><td>Limits playback-rate changes.</td></tr><tr><td>Undesired contact</td><td>1</td><td>-∑l∈L1||Flink||&gt;1</td><td>Avoids non-foot collisions; Flink: contact force on link l.</td></tr><tr><td colspan="4">Terrain-aware policy only</td></tr><tr><td>Feet stumble</td><td>1</td><td>-∑f∈F1||Ffootxy,f||&gt;5Ffootz,f</td><td>Reduces horizontal foot impacts; Ffootf: foot contact force.</td></tr><tr><td>Unsafe foothold</td><td>15</td><td>-1level&gt;3·∑f∈FΔzfoot/Δzfootf·δf</td><td>Avoids terrain edges; Δzfootf: mean terrain height deviation beneath foot f; δf = 1 in contact.</td></tr></table>
+
+$T ( x ; b , m )$ : tolerance function (4). ∆t: control period. $\mathcal { T } \colon$ actuated joints. ${ \mathcal { T } } _ { \mathrm { H K } } \colon$ hip and knee joints. $\mathcal { F } \colon$ feet.  
+L: pelvis and limb links. level: terrain curriculum level. All quantities are in SI units.
+
+The reward terms (Table II) balance primitive imitation and velocity tracking against smoothness and stability regularization. The tracking terms use the linear tolerance kernel
+
+$$
+T (x; b, m) = \left\{ \begin{array}{l l} 1, & | x | \leq b, \\ 1 - \frac {| x | - b}{m}, & b <   | x | \leq b + m, \\ 0, & | x | > b + m. \end{array} \right.\tag{4}
+$$
+
+Crucially, no reward prescribes how the playback rate should vary with speed. The frequency term penalizes only changes in the rate $( | \Delta f | )$ , not the rate itself, so any cadence adaptation emerges from the task rewards.
+
+## C. Terrain-Aware Policy
+
+To traverse uneven terrain, the terrain-aware policy additionally observes 693 local elevation samples on a $1 . 6 \times 1 . 0$ m heading-aligned grid at 0.05 m spacing around the robot, perturbed with Gaussian noise $( \sigma = 0 . 0 3 \mathrm { m } )$ during training. A multilayer perceptron (MLP) encoder with hidden layers [512, 256] compresses these samples into a 128-dimensional latent feature and is trained end-to-end with the actor. The critic uses its own encoder of the same architecture on noisefree elevations and also observes the terrain height deviation beneath each foot.
+
+Compared with the flat-ground policy, we add penalties on horizontal foot impacts (feet stumble) and on footholds near step edges (unsafe foothold), and drop the flat-ground base height tracking and vertical linear velocity terms. We also lower the imitation weight from 15 to 6, so the policy can deviate further from the primitive to adapt its steps to the terrain. Table II lists the remaining weight changes. Training runs in a single stage over a terrain curriculum [44] comprising ascending and descending stairs (0.05–0.23 m risers), random boxes (0.05–0.2 m), rough ground, and slopes with gradients up to 0.4.
+
+## D. Training
+
+Both policies are trained with proximal policy optimization (PPO) [45] in Isaac Lab [46] for 20 000 iterations across 8192 parallel environments, using [512, 256, 128] ELU MLPs for both actor and critic. Commands are resampled every 5 s on flat ground and every 10 s on terrain, drawing gait styles uniformly across all 12 primitives. Forward speed commands span $0 . 5 \substack { - 2 . 0 v _ { c } ^ { \mathrm { n o m } } }$ on flat ground and 0.5–1.0 m/s on uneven terrain, while yaw rate commands follow a heading target through a proportional controller. For robustness, we randomize foot friction in [0.5, 1.25] and, on flat ground, apply random horizontal velocity pushes up to $1 . 0 \mathrm { m / s }$ every 15 s. Uniform observation noise [47] is added during training (flat-ground/terrain-aware policy): ±0.01 rad on joint angles, ±0.075/±1.5 rad $/ \mathrm { s }$ on joint velocities, ±0.2/±0.1 m/s on base linear velocity, ±0.05/±0.2 rad/s on base angular velocity, and ±0.05 on projected gravity.
+
+## V. EXPERIMENTAL SETUP
+
+We evaluate all 12 gait styles, whose names and nominal speeds $v _ { c } ^ { \mathrm { n o m } }$ are listed in Fig. 3. All compared policies use at most one flat-ground, single-speed clip per style. Unless noted otherwise, the baselines and ablations also share the robot model, simulation environment, rewards, terrain curriculum, domain randomization, and observation noise with the AI-MP policy they are compared with.
+
+![](images/90d0309ba8f433b0543d97e6d44ccf2161ddbafe1ed77c7f31cf9fd2b36e5756.jpg)  
+Fig. 3. A simulated Unitree G1 humanoid executing 12 distinct gait styles, controlled by a single neural network policy. The name and nominal speed of the commanded gait style are indicated in the lower-left and lower-right corners of each panel.
+
+## A. Baselines and Ablations
+
+1) Baselines: As our imitation baseline, we train Deep-Mimic [20] with the same observations as AI-MP. It outputs joint-angle offsets from the default pose, uses fixed timing (λ = 1), and starts episodes from states sampled along the clip. Two other families of imitation methods rely on motion data across speeds or terrain, which the one-clip constraint rules out. Data-driven motion priors trained across speeds [25], [36], [38] would reduce to replaying each style’s one clip, which is the behavior of AI-MP without frequency modulation. Terrainadaptive methods [19], [28] require per-terrain motion data and cannot be trained otherwise. Existing multi-style adversarial methods for legged robots, Multi-AMP and MoRE [18], [39], can learn from one clip per style but need extra components to support multiple styles. Both train one discriminator per style alongside the policy, and MoRE additionally uses perstyle gait rewards and a second training stage for stylization. As this engineering effort scales with the number of styles, we do not include them as baselines.
+
+As our reference-free baseline, we train an end-to-end policy that uses all of AI-MP’s rewards except the imitation and frequency action terms. Following the Unitree G1 velocitytracking task in Isaac Lab [46], we add a termination penalty and joint deviation penalties, which discourage the unnatural gaits common in reference-free policies [16]. The end-toend policy’s observations exclude the style command and the primitive state, and its actions are joint-angle targets relative to the default pose. DeepMimic and the end-to-end policy both have terrain-aware variants, which observe the same terrain elevation samples and use the same terrain curriculum as terrainaware AI-MP. The flat-ground end-to-end policy, trained over $0 . 5 { - } 4 . 0 ~ \mathrm { m / s }$ with a wider velocity-tracking tolerance, is used only in the energetics comparison (Sec. VI-D).
+
+2) Ablations: To isolate each component, we remove individual modules from AI-MP while keeping everything else unchanged. On flat ground, AI-MP without frequency modulation uses fixed timing (λ = 1) but keeps joint-angle residuals. We refer to it and DeepMimic together as fixed-timing policies.
+
+AI-MP without joint-angle residuals keeps only the learned frequency modulation, and open-loop playback removes both policy outputs so that the PD controllers track the unmodified primitive. On uneven terrain, blind AI-MP is trained identically to terrain-aware AI-MP except that its actor receives no elevation observations.
+
+## B. Evaluation Protocol and Metrics
+
+In Sec. VI, we evaluate velocity tracking and imitation across commanded speeds, style switching during path following, energy cost across speeds, and stair climbing with and without elevation feedback. In each of these experiments, the policy tracks a forward speed command and a heading target. Unless noted otherwise, both are held constant, and we run 256 parallel 15 s episodes with a fixed seed for each condition (gait style, commanded speed, and terrain). Domain randomization, pushes, and observation noise are disabled, and robots within a condition differ only in their initial state.
+
+We report five metrics:
+
+• Success is the fraction of robots that complete the episode without falling, reported as the mean and the worst case across conditions.
+
+• Top speed is the highest measured speed (in multiples of $v _ { c } ^ { \mathrm { n o m } } )$ among a gait’s commanded speeds with at least 90% success.
+
+• Normalized velocity error (NVE) measures tracking accuracy as the speed error relative to the command, $\mathrm { N V E } = | v _ { x } ^ { \mathrm { c m d } } - \bar { v } _ { x } | / v _ { x } ^ { \mathrm { c m d } }$ , with mean measured forward velocity $\hat { v } _ { x }$
+
+• Cost of transport (CoT) measures energy efficiency as the energy the joints expend per unit body weight and distance traveled, $\begin{array} { r } { \mathrm { C o T } = \sum _ { t } \sum _ { j } | \tau _ { j } \dot { q } _ { j } | / ( m g \sum _ { t } \| \mathbf { v } _ { x y } \| ) } \end{array}$ with joint torques $\tau _ { j }$ and velocities ${ \dot { q } } _ { j } .$ , robot mass m, gravity $^ { g , }$ and horizontal base velocity $\mathbf { v } _ { x y }$ . Because human locomotion tends to minimize energy cost [30], [48], CoT also reflects a gait’s energetic naturalness.
+
+• Mean per-joint position error (MPJPE) measures imitation accuracy as the mean distance between executed and reference positions of ten pelvis-relative keypoints (upper body: shoulders, elbows, hands; lower body: knees, ankles) in the heading frame, after aligning both trajectories with dynamic time warping [49] to compensate for timing differences.
+
+![](images/5254ab97ce92273519cc3c3cd6532f37db3cce255c965fef8a2400274bab4d29.jpg)  
+Fig. 4. Frequency modulation improves velocity tracking on most gaits, especially at commands above the nominal speed $v _ { c } ^ { \mathrm { n o m } }$ of each gait. Measured versus commanded forward velocity for AI-MP with and without frequency modulation (256 robots per command, $0 . 5 \mathrm { - } 2 . 0 \dot { v } _ { c } ^ { \mathrm { n o m } } )$ . Shaded areas show the deviation from perfect tracking $( y = x )$ , and dotted lines mark $v _ { c } ^ { \mathrm { n o m } }$ . Frequency modulation also raises the top speed on every gait (top left of each panel).
+
+TABLE III  
+FLAT-GROUND POLICIES AT COMMANDS OF 0.5–2.0 TIMES EACH GAIT’S NOMINAL SPEED $v _ { c } ^ { \mathrm { n o m } }$ . MEAN OVER GAITS ± POOLED σ $( n = 2 5 6 )$ ; BEST VALUES IN BOLD.
+
+<table><tr><td rowspan="2">Policy</td><td colspan="2">Success [%]</td><td rowspan="2">Top speed $[×v_c^{\text{nom}}]$ </td><td colspan="2">NVE [%]</td><td rowspan="2">MPJPE[mm]</td></tr><tr><td>Mean</td><td>Worst</td><td> $≤ v_c^{\text{nom}}$ </td><td> $>v_c^{\text{nom}}$ </td></tr><tr><td colspan="7">Baseline comparison</td></tr><tr><td>AI-MP</td><td>99.9</td><td>98.0</td><td>1.89</td><td>7.6±0.3</td><td>4.4±0.4</td><td>41.4±0.4</td></tr><tr><td>DeepMimic</td><td>99.6</td><td>89.5</td><td>1.42</td><td>11.1±0.2</td><td>19.8±1.7</td><td>46.8±1.2</td></tr><tr><td colspan="7">AI-MP ablation</td></tr><tr><td>Fixed frequency</td><td>97.6</td><td>9.8</td><td>1.37</td><td>10.5±0.4</td><td>22.5±3.1</td><td>47.5±3.3</td></tr></table>
+
+Worst: lowest success over all gait and speed conditions.  
+Top speed: highest measured speed with ≥90% success, mean over gaits. NVE: normalized velocity error. MPJPE: mean per-joint position error. Fixed frequency: AI-MP without frequency modulation $( \bar { \Delta } f = 0 )$
+
+Except for success, which counts falls over the whole episode, metrics are accumulated from $t \ = \ 5 \mathrm { s } ,$ , after the start-up transient, until the robot falls or the episode ends. Reported ± values are standard deviations (σ) across the robots of each condition, pooled over conditions.
+
+## VI. SIMULATION RESULTS
+
+## A. One Policy Executes 12 Gait Styles
+
+As illustrated in Fig. 3, our flat-ground policy can execute whichever of the 12 styles the style command c selects. Across speed commands of $0 . 5 { - 2 . 0 v _ { c } ^ { \mathrm { n o m } } \ ( 0 . 1 v _ { c } ^ { \mathrm { n o m } } }$ steps), it succeeds in 99.9% of episodes on average and 98.0% in the worst condition (Table III). Our flat-ground policy achieves this despite using motion primitives based on retargeted clips, which are not guaranteed to be dynamically feasible for the robot. To see whether the clips can sustain locomotion by themselves, we evaluate open-loop playback and AI-MP without joint-angle residuals at speed commands of 0.5, 1.0, and $2 . 0 v _ { c } ^ { \mathrm { n o m } }$ . Both fall almost immediately at every speed, surviving only $0 . 8 4 \pm 0 . 2 2 \mathrm { s }$ and $0 . 8 8 \pm 0 . 2 4 \mathrm { s } ,$ respectively. The joint-angle residuals are therefore essential for balance.
+
+## B. Frequency Modulation Extends the Speed Range
+
+Despite using only one single-speed clip for each style, AI-MP tracks speed commands across the entire $0 . 5 \substack { - 2 . 0 v _ { c } ^ { \mathrm { n o m } } }$ range in all 12 gaits (Fig. 4). For commands above $v _ { c } ^ { \mathrm { n o m } }$ , NVE averages 4.4% (Table III) and reaches at most 13% (Drunk Walk at $2 v _ { c } ^ { \mathrm { n o m } } )$ . For commands at or below $v _ { c } ^ { \mathrm { n o m } }$ , speed errors stay within 0.14 m/s, comparable to those at $2 v _ { c } ^ { \mathrm { n o m } }$ , but the small commands inflate NVE to 7.6%.
+
+Removing frequency modulation degrades velocity tracking accuracy in every gait except Run and Hug Run, particularly at higher commands (Fig. 4). NVE rises from 4.4% to 22.5% above $v _ { c } ^ { \mathrm { n o m } }$ and from 7.6% to 10.5% at or below $v _ { c } ^ { \mathrm { n o m } }$ (Table III). Success also drops to 9.8% in the worst condition (Jog at $1 . 9 v _ { c } ^ { \mathrm { n o m } } )$ ). Overall, frequency modulation raises the top speed in every gait (Fig. 4), from 1.37 to $1 . 8 9 v _ { c } ^ { \mathrm { n o m } }$ on average.
+
+Notably, how AI-MP uses frequency modulation is learned rather than prescribed. Although no reward relates the playback rate λ to speed (Table II), the policy raises λ with the command in every gait. Averaged over gaits, AI-MP reaches its top speed by playing the clip 58% faster $( \lambda = 1 . 5 8 )$ with 23% longer strides (stride factor $( \bar { v } _ { x } / v _ { c } ^ { \mathrm { n o m } } ) / \lambda = 1 . 2 3 )$ , raising cadence and stride together as humans do [29], [30]. Run and Hug Run rely least on cadence, playing the clip only 16% faster at top speed (46–99% in the other gaits), consistent with the small effect of removing frequency modulation on them.
+
+We next compare AI-MP with DeepMimic, an imitation baseline that uses fixed timing, as the ablated policy does. Its tracking is likewise less accurate, with NVE of 19.8% above $v _ { c } ^ { \mathrm { n o m } }$ and 11.1% at or below $v _ { c } ^ { \mathrm { n o m } }$ , against 4.4% and 7.6% for AI-MP (Table III, Fig. 5(a), (b)). Its success also drops to 89.5% in the worst condition (Jog at $2 v _ { c } ^ { \mathrm { n o m } } )$ , against 98.0% for AI-MP. Its top speed averages $1 . 4 2 v _ { c } ^ { \mathrm { n o m } }$ , close to the ablated policy’s $1 . 3 7 v _ { c } ^ { \mathrm { n o m } }$ and below AI-MP’s in every gait (Fig. 5(d)). Both fixed-timing policies saturate at a similar speed despite their different action spaces, so the extended speed range stems from frequency modulation rather than from the action space or the training data.
+
+![](images/8ccb88e3c8b58f284e636e6a774a86462b6da28511f147cf367ceffe7b0526af.jpg)  
+Fig. 5. AI-MP tracks speed more accurately than DeepMimic above the nominal speed $v _ { c } ^ { \mathrm { n o m } }$ , reaches a higher top speed on every gait, and has a consistently lower imitation error. Flat-ground results over 12 gaits (±1σ, 256 robots per condition), with speeds as multiples of $v _ { c } ^ { \mathrm { n o m } }$ . Panels (a)–(c) show the mean over gaits, against the commanded speed in (a) and (b) and against the measured speed in (c). In (c), the mean imitation error rises near $1 . 7 5 v _ { c } ^ { \mathrm { n o m } }$ , where a low-error gait (Drunk Walk) reaches its fastest speed and leaves the average. Panels (d) and (e) show each gait, with imitation error averaged over commands.
+
+![](images/c1c5973747dbf89d075327d5a7899e4e270de5de11add0284d6827bc4b051416.jpg)  
+Fig. 6. The flat-ground policy switches between all 12 gaits while following a figure-eight path (radius 10 m), despite using clips with no turns or transitions. Over 106 gait changes, the robot does not fall and deviates from the path by 0.16 m on average. Top view of the base trajectory over 10 min, with the gait and forward speed commands resampled every 5 s.
+
+Finally, we examine whether AI-MP preserves the styles across this speed range. Its imitation error drops with speed, from 46.6 mm at a measured speed of $0 . 7 v _ { c } ^ { \mathrm { n o m } }$ to 38.1 mm at $1 . 7 v _ { c } ^ { \mathrm { n o m } }$ (Fig. 5(c)). It also stays below DeepMimic’s at every speed both policies reach. Averaged over all gaits and commands, AI-MP’s MPJPE of 41.4 mm is lower than that of either fixed-timing policy (47.5 mm for the ablated policy and 46.8 mm for DeepMimic, Table III). Per gait, it is lower than DeepMimic’s in every gait except Happy Walk and Hug Run (Fig. 5(e)). AI-MP therefore extends the speed range while also improving imitation accuracy.
+
+![](images/a602dbae46e248bf26b44480f833421fb1113c93b007eec87c78704890bfe171.jpg)  
+Fig. 7. As in humans, AI-MP’s walking is most energy efficient around its nominal speed $v _ { c } ^ { \mathrm { n o m } }$ (dotted lines), whereas the efficiency of its running varies less with speed. The end-to-end policy, which follows no reference gait, is consistently less energy efficient and has no distinct most-efficient speed. Cost of transport (CoT) of the flat-ground policies against measured forward velocity (±1σ, 1024 robots per command).
+
+## C. One Policy Switches Styles While Steering
+
+To simultaneously evaluate steering and style switching, we command a single robot to follow a figure-eight path with a 10 m radius for 10 min, randomizing the style and speed commands every 5 s (Fig. 6). The heading controller used in training computes the yaw rate command required to follow the path. The robot travels 768 m without falling through 106 style changes, covering all 12 styles and speed commands of $0 . 3 1 { - } 3 . 5 9 ~ \mathrm { m / s } ~ ( 0 . 5 1 { - } 1 . 9 8 ~ v _ { c } ^ { \mathrm { n o m } } )$ . Excluding 1 s after each resampling, its speed error stays close to that of straight-line locomotion, with NVE of 4.7% above $v _ { c } ^ { \mathrm { n o m } }$ and 7.4% at or below $v _ { c } ^ { \mathrm { n o m } }$ , against 4.4% and 7.6% in Table III. Over the same intervals, the mean heading error is 0.10 rad, and the robot deviates from the path by 0.16 m on average and 0.80 m at most. AI-MP thus steers and switches styles without falling or losing tracking accuracy, even though the clips contain neither turns nor style transitions.
+
+## D. Walking and Running Show Humanlike Energetics
+
+In humans, walking is most economical near their preferred speed, whereas the cost of running varies less with speed [48]. To test whether AI-MP’s gaits share this property, we command Normal Walk and Run at $0 . 5 \substack { - 2 . 0 v _ { c } ^ { \mathrm { n o m } } }$ and the flatground end-to-end policy at $0 . 6 { - } 4 . 0 ~ \mathrm { m / s } ,$ with 1024 robots per command (Fig. 7). Normal Walk has a U-shaped CoT curve with a minimum of 0.482 at $0 . 9 7 \mathrm { m } / \mathrm { s } ,$ close to its nominal speed of $0 . 9 4 \mathrm { m } / \mathrm { s } .$ . Run has a flatter curve with a higher minimum of 0.724 at $\mathrm { 1 . 6 m / s }$ and stays within 4% of it across $1 . 6 { - } 3 . 0 \mathrm { m } / \mathrm { s } .$ Raising the command from $v _ { c } ^ { \mathrm { n o m } } \ \mathrm { t o } \ 2 v _ { c } ^ { \mathrm { n o m } }$ increases CoT by 25% for Normal Walk but only 13% for Run. AI-MP thus reproduces the human contrast, even though both clips show a single speed and do not prescribe how CoT changes with speed. The end-to-end policy, which follows no reference gait, has a CoT of 0.88–0.99, consistently higher than either AI-MP gait, and no distinct most-efficient speed.
+
+TABLE IV  
+TERRAIN-AWARE POLICIES AT A 1.0 m/s COMMAND. AI-MP HAS THE LOWEST IMITATION ERRORS AND THE HIGHEST SUCCESS RATE ON STAIRS BUT CLIMBS MORE SLOWLY THAN COMMANDED. MEAN OVER GAITS ± POOLED $\sigma \left( n = 2 5 6 \right)$ ; BEST VALUES IN BOLD.
+
+<table><tr><td rowspan="2">Policy</td><td colspan="2">Success [%]</td><td rowspan="2">NVE [%]</td><td colspan="2">MPJPE [mm]</td><td rowspan="2">λ</td><td rowspan="2">Stride factor</td></tr><tr><td>Mean</td><td>Worst</td><td>Upper</td><td>Lower</td></tr><tr><td colspan="8">Flat</td></tr><tr><td>AI-MP</td><td>100.0</td><td>100.0</td><td>8.4±0.1</td><td>43.4±0.1</td><td>74.1±0.3</td><td>1.08</td><td>0.91</td></tr><tr><td>DeepMimic</td><td>100.0</td><td>100.0</td><td>11.7±0.1</td><td>54.6±0.2</td><td>97.8±0.6</td><td>1.00</td><td>0.95</td></tr><tr><td>End-to-end</td><td>100.0</td><td>-</td><td>9.3±0.1</td><td>-</td><td>-</td><td>-</td><td>-</td></tr><tr><td colspan="8">Stairs (0.18 m risers, 0.3 m treads)</td></tr><tr><td>AI-MP</td><td>99.8</td><td>98.8</td><td>32.9±0.2</td><td>43.6±0.4</td><td>99.0±0.6</td><td>1.39</td><td>0.52</td></tr><tr><td>DeepMimic</td><td>98.2</td><td>94.5</td><td>20.0±4.8</td><td>63.3±2.8</td><td>132.1±4.6</td><td>1.00</td><td>0.86</td></tr><tr><td>End-to-end</td><td>96.9</td><td>-</td><td>20.6±0.2</td><td>-</td><td>-</td><td>-</td><td>-</td></tr><tr><td colspan="8">Stairs, AI-MP ablation</td></tr><tr><td>Blind</td><td>81.7</td><td>31.2</td><td>31.8±6.3</td><td>62.0±6.3</td><td>128.8±11.1</td><td>1.41</td><td>0.52</td></tr></table>
+
+Worst: worst gait. Stride factor: $( \bar { v } _ { x } / v _ { c } ^ { \mathrm { n o m } } ) / \lambda ,$ , with playback rate λ.
+
+## E. With Terrain Perception, Flat-Ground Clips Adapt to Stairs
+
+Despite only using flat-ground clips, AI-MP climbs stairs more reliably than any baseline and with lower imitation error than DeepMimic, though more slowly than commanded (Table IV). At a 1.0 m/s command on stairs with 0.18 m risers and 0.3 m treads, it completes 99.8% of episodes (98.8% for the worst gait), against 98.2% (94.5%) for terrain-aware DeepMimic and 96.9% for the end-to-end policy. From flat ground to stairs, AI-MP’s upper-body MPJPE stays at 43.6 mm (43.4 mm on flat ground), while its lower-body MPJPE rises from 74.1 to 99.0 mm as the legs clear the risers. DeepMimic’s MPJPE instead rises in both the upper and lower body, from 54.6 to 63.3 mm and from 97.8 to 132.1 mm.
+
+On stairs, AI-MP plays the clip faster than on flat ground $( \lambda = 1 . 3 9$ vs. 1.08) but nearly halves its stride factor (0.52 vs. 0.91), taking short, quick steps that land on the 0.3 m treads (Table IV). AI-MP thus trades climbing speed for reliable traversal and closer imitation, with an NVE of 32.9% against 20.0% for DeepMimic and 20.6% for the end-to-end policy. Because the three policies climb at different speeds at the $\mathrm { 1 . 0 m / s }$ command, we sweep the command from 0.5 to $1 . 0 ~ \mathrm { m / s }$ on both terrains and compare CoT at matched speed by interpolation (Fig. 8). Where the speeds overlap, AI-MP’s CoT on flat ground is 42–50% below the end-to-end policy’s and 28–37% below DeepMimic’s. On stairs, it is 18–33% and 19–29% below them, indicating that AI-MP’s advantage does not stem from its slower climbing.
+
+![](images/c506e65730f5b085fe3556363b56bbea4a597a4b2aed4b026f439416eb44e981.jpg)  
+Fig. 8. At matched speed, AI-MP is the most energy efficient on flat ground and on stairs (0.18 m risers, 0.3 m treads). Cost of transport (CoT) of the terrain-aware policies against measured forward velocity at commands of 0.5– 1.0 m/s (256 robots per condition), averaged over the 12 gaits for AI-MP and DeepMimic. Each curve ends at the 1.0 m/s command of Table IV.
+
+TABLE V  
+HARDWARE RESULTS ON OUTDOOR STAIRS (FIVE 0.15 m RISERS, 0.45 m TREADS). THE ROBOT COMPLETES 41 OF 42 STAIR CROSSINGS ACROSS SEVEN GAITS BUT MOVES MORE SLOWLY THAN COMMANDED, ESPECIALLY ON THE STAIRS. MEAN OVER GAITS ± POOLED σ OVER CROSSINGS.
+
+<table><tr><td rowspan="2">Segment</td><td rowspan="2">Success</td><td rowspan="2">NVE [%]</td><td rowspan="2">CoT</td><td colspan="2">MPJPE [mm]</td><td rowspan="2"> $\lambda$ </td></tr><tr><td>Upper</td><td>Lower</td></tr><tr><td colspan="7">0.4 m/s (3 ascents and 3 descents per gait)</td></tr><tr><td>Approach</td><td>-</td><td>11.6±6.4</td><td>0.67±0.06</td><td>38.4±1.0</td><td>82.6±1.7</td><td>1.22</td></tr><tr><td>Ascent</td><td>21/21</td><td>20.1±6.7</td><td>0.90±0.07</td><td>50.4±4.5</td><td>96.9±6.9</td><td>1.06</td></tr><tr><td>Descent</td><td>20/21</td><td>17.3±6.7</td><td>0.69±0.11</td><td>54.7±3.0</td><td>100.3±7.1</td><td>1.13</td></tr></table>
+
+Approach: flat walk before each ascent $( \sim 2 . 2$ m, $n = 2 1$ , no fall). Success: crossings without a fall; other metrics exclude the failed crossing. CoT: cost of transport. λ: playback rate.
+
+Blind AI-MP succeeds in every flat-ground episode but in only 81.7% of stair episodes (31.2% for the worst gait, Table IV). Its MPJPE also rises to 62.0 mm (upper body) and 128.8 mm (lower body), against 43.6 and 99.0 mm with elevation observations. At a similar speed (0.68 vs. 0.67 m/s), its CoT is 41% higher. Without a preview of the steps, the blind policy can react only after its feet touch them, so elevation observations are needed for reliable stair climbing.
+
+Beyond stairs, terrain-aware AI-MP also traverses boxes and slopes in simulation (Supplementary Video S1).
+
+## VII. HARDWARE DEPLOYMENT
+
+We validate zero-shot transfer on a physical Unitree G1 with a terrain-aware AI-MP policy. Its elevation observations are queried online from an elevation map [50] built from the robot’s onboard LiDAR scans, using pose estimates from Direct LiDAR-Inertial Odometry (DLIO) [51].
+
+## A. Experimental Setup
+
+Experiments take place on an outdoor staircase with five 0.15 m risers and 0.45 m treads. We evaluate seven of the 12 styles (Fig. 9). Jog, Run, and Happy Walk are excluded for hardware safety because of their extended flight phases, while
+
+TABLE VI  
+FULL-BODY MPJPE [mm] TO EACH REFERENCE CLIP DURING REAL-WORLD STAIR CROSSINGS. EVEN WHILE ADAPTING TO THE STAIRS, EVERY GAIT STAYS MOST SIMILAR TO ITS OWN CLIP. MEAN OVER CROSSINGS AT 0.4 m/s $( n = 6 ;$ FRANKENSTEIN: 5); SHADED: OWN CLIP.
+
+<table><tr><td rowspan="2">Commanded clip</td><td colspan="7">Reference clip</td><td rowspan="2">Margin</td></tr><tr><td>Normal</td><td>Mummy</td><td>Hug</td><td>Frankenstein</td><td>Swagger</td><td>Limping</td><td>Drunk</td></tr><tr><td>Normal</td><td>56</td><td>155</td><td>184</td><td>82</td><td>91</td><td>81</td><td>90</td><td>26</td></tr><tr><td>Mummy</td><td>166</td><td>71</td><td>150</td><td>154</td><td>154</td><td>154</td><td>153</td><td>79</td></tr><tr><td>Hug</td><td>193</td><td>152</td><td>78</td><td>176</td><td>186</td><td>194</td><td>191</td><td>74</td></tr><tr><td>Frankenstein</td><td>92</td><td>156</td><td>184</td><td>68</td><td>123</td><td>102</td><td>114</td><td>24</td></tr><tr><td>Swagger</td><td>100</td><td>140</td><td>173</td><td>118</td><td>77</td><td>107</td><td>104</td><td>23</td></tr><tr><td>Limping</td><td>81</td><td>151</td><td>188</td><td>96</td><td>104</td><td>71</td><td>103</td><td>9</td></tr><tr><td>Drunk</td><td>93</td><td>141</td><td>182</td><td>105</td><td>98</td><td>106</td><td>76</td><td>17</td></tr></table>
+
+Margin: nearest other clip minus own clip, before rounding.
+
+Strut Walk and Angry Walk are omitted because they resemble included styles. In rounds with a shuffled gait order, the robot performs three ascents and three descents in each gait while tracking a 0.4 m/s forward speed command, for a total of 21 ascents and 21 descents. We split each trial by the DLIO base height into the flat-ground approach before the stairs (∼2.2 m), the ascent, and the descent, with the latter two spanning 10– 90% of the base’s rise over the staircase. Metrics are defined as in Sec. V-B and computed from onboard logs, with speed from DLIO, CoT from estimated motor torques, and MPJPE from measured joint angles.
+
+## B. Results: Seven Styles Cross the Stairs and Remain Distinct
+
+The robot completes 41 of 42 stair crossings (Wilson 95% confidence interval 0.88–1.00), including all 21 ascents and 20 of 21 descents (Table V). The sole failure occurred during a Frankenstein Walk descent, when the base heading drifted roughly $3 5 ^ { \circ }$ from the stair direction and the robot fell backward. The robot moves more slowly than commanded, particularly on the stairs (NVE 11.6% on the flat-ground approach, 20.1% in ascent, and 17.3% in descent). Because 0.4 m/s is below every style’s nominal speed, the policy shortens its strides to 37–39% of those in the clips while playing them slightly faster than recorded (λ of 1.06–1.22). Unlike in simulation at 1.0 m/s on narrower 0.3 m treads (Table IV), here the policy does not increase λ from the flat approach (1.22) to the stairs (1.06 in ascent, 1.13 in descent). Ascending raises CoT from 0.67 on the approach to 0.90, whereas descending costs about the same as flat-ground walking (0.69).
+
+Each style remains distinct on real-world stairs (Fig. 9). In every stair crossing, the reference clip closest to the measured motion is the commanded style, by a mean margin over the nearest other clip of 9 mm (Limping Walk) to 79 mm (Mummy Walk; Table VI). The same holds in every flat-ground approach (margins 20–88 mm). On the stairs, lower-body MPJPE rises as the legs adapt to the risers (82.6 mm on the approach, 96.9 and 100.3 mm in ascent and descent). Upper-body MPJPE also rises (38.4 to 50.4 and 54.7 mm), mostly because the base tilts more on the stairs (RMS 0.13 to 0.18 and 0.20 rad) and the metric keeps base roll and pitch. With base orientation removed, upper-body MPJPE rises only from 13.5 to 18.1 and 16.7 mm.
+
+![](images/bafad5ba4df524e234f96e73eec2d7f7342616712198dde89ad069833483ac40.jpg)  
+Fig. 9. On hardware, each style remains recognizable while the robot adapts its steps to the stairs. Stair ascents of the seven tested gaits (rows), from video frames taken 3/8 of a gait period apart (about two cycles).
+
+![](images/b735b717c1c3d89cc900389c915a76a986e3056783e78c0b1816a940d3e6dc45.jpg)  
+Fig. 10. On hardware, the robot switches between styles without stopping or losing balance. As it approaches the camera on flat ground, it transitions from Normal Walk (back) through Mummy Walk to Hug Run (front). Composite image with the safety gantry edited out.
+
+In qualitative demonstrations (Supplementary Video S1), AI-MP also enables the robot to ascend the same staircase at a $0 . 7 \mathrm { m / s }$ command and cross two other staircases of different dimensions. Beyond stairs, the robot traverses a 0.3 m box in Normal Walk and Hug Run (Fig. 1), walks across grass, gravel, and outdoor slopes, and switches between styles while walking (Fig. 10).
+
+## VIII. DISCUSSION
+
+## A. Roles of the Components
+
+Each component of AI-MP plays a distinct role. The motion primitive provides a stylized, humanlike gait pattern (Secs. VI-A, VI-D). Frequency modulation adjusts the clip’s playback rate, widening the range of speeds the policy tracks accurately and lowering imitation error (Sec. VI-B). Jointangle residuals adapt the clip’s motion for maintaining balance, steering, and uneven terrain. Without them, the robot falls almost immediately, even with frequency modulation (Sec. VI-A). On stairs, the policy also needs elevation observations to anticipate the steps (Sec. VI-E).
+
+Although no reward relates the playback rate to speed or terrain (Sec. IV-B), the policy learns to use it in two distinct ways. To speed up on flat ground, it plays the clip faster and lengthens its strides as humans do [29], reaching a top speed of $1 . 8 9 v _ { c } ^ { \mathrm { n o m } }$ (Sec. VI-B). In contrast, fixed-timing policies can speed up only by lengthening their strides, which limits their top speed to about $1 . 4 v _ { c } ^ { \mathrm { n o m } }$ . On stairs, AI-MP uses the playback rate to take quick steps rather than to speed up. At a 1.0 m/s command, it moves more slowly than on flat ground (0.67 vs. 0.92 m/s) yet plays the clip faster $( \lambda = 1 . 3 9$ vs. 1.08), with strides about half as long (Sec. VI-E). Methods that set the cadence from the velocity command (Table I) could produce the flat-ground behavior but not the stair behavior, since the same command would give the same cadence on both terrains. AI-MP produces both behaviors because its policy learns to set the playback rate from scratch while observing the speed command and the terrain.
+
+## B. Cost of Authoring a Behavior
+
+A main advantage of AI-MP is the low engineering cost of adding a locomotion style. Each new style takes one short clip and one more entry in the one-hot style command. AI-MP needs no multi-speed or multi-terrain motion data, no perstyle reward tuning or discriminator networks as in MoRE [18], and no additional training stage (Table I). Our 12 clips last 0.9–8.4 s each (43 s in total), whereas GMP [25] learns a single walking gait from roughly 16 min of walking data and T-GMP [28] uses about 30 min across eight terrains. For regular gaits, single-stride clips reach top speeds similar to those of longer clips. Our Jog (0.9 s) and Normal Walk (1.3 s) clips reach 1.96 and $1 . 9 2 v _ { c } ^ { \mathrm { n o m } }$ , within the $1 . 7 3 - 2 . 0 6 v _ { c } ^ { \mathrm { n o m } }$ range of the multi-stride clips (Fig. 5(d)). Roughly half of the 43 s comes from three irregular styles (Mummy Walk, Limping Walk, and Drunk Walk), whose clips we kept longer to capture their stylistic variation across strides.
+
+## C. Limitations
+
+Because the motion primitive’s phase wraps around at the end of each loop, AI-MP applies only to cyclic locomotion. Finite actions such as sitting down would instead need a phase that ends and a terminal condition. The style library is also fixed at training time, so adding a style requires retraining the policy.
+
+Because joint-angle residuals govern step length only implicitly, short steps occasionally show exaggerated swing arcs, where the swing foot overshoots and retracts before touchdown. When commanded to move fast on stairs, the policy also occasionally skips a step to keep up. Explicit footplacement or contact-sequence constraints could prevent both, but they would restrict stylistic expressiveness. On stairs, AI-MP climbs more slowly than commanded, trading speed for reliable traversal (Sec. VI-E). Styles defined mainly by leg motion are also reproduced less faithfully there, with lowerbody MPJPE rising from 74.1 to 99.0 mm in simulation.
+
+Terrain-aware deployment depends on accurate LiDARbased odometry and elevation mapping. During stair descents, the elevation map had blurry step edges, and the robot skipped a tread in 10 of its 20 successful attempts.
+
+## IX. CONCLUSION
+
+We presented AI-MP, a single-stage DRL framework that learns multi-style, terrain-aware humanoid locomotion from one flat-ground, single-speed clip per style. In our experiments, one policy executes 12 styles from clips of 0.9–8.4 s each (43 s in total) by modulating each clip’s playback rate and adding joint-angle residuals. On flat ground, it reaches an average top speed of 1.89 times each style’s nominal speed, against 1.42 for DeepMimic, and imitates the clips more closely. Although the clips contain no turns or style transitions, the policy also tracks a figure-eight path through frequent style changes without falling. Trained with elevation observations, AI-MP successfully climbs stairs in 99.8% of episodes, though more slowly than commanded. Because the policy sets the playback rate itself, it learns to play the clip faster both to speed up on flat ground and to take short, quick steps that fit stair treads. AI-MP’s walking and running show humanlike energetics, and it has lower CoT than end-to-end DRL and DeepMimic at matched speeds on both flat ground and stairs. In zero-shot hardware trials on a Unitree G1, the robot completes 41 of 42 outdoor stair crossings across seven styles while keeping each style most similar to its own clip. Future work includes noncyclic actions, adding styles without retraining, robustness to odometry and mapping errors, and automatic task-driven style selection.
+
+## REFERENCES
+
+[1] A. Kheddar et al., “Humanoid robots in aircraft manufacturing: The Airbus use cases,” IEEE Robotics & Automation Magazine, vol. 26, no. 4, pp. 30–45, 2019.
+
+[2] Z. Gu et al., “Humanoid locomotion and manipulation: Current progress and challenges in control, planning, and learning,” IEEE/ASME Transactions on Mechatronics, vol. 31, no. 2, pp. 2300–2330, Apr. 2026.
+
+[3] M. J. Gielniak and A. L. Thomaz, “Spatiotemporal correspondence as a metric for human-like robot motion,” in Proc. 6th ACM/IEEE Int. Conf. Human-Robot Interaction (HRI), 2011, pp. 77–84.
+
+[4] S. Kuz, M. Faber, J. Butzler, M. P. Mayer, and C. M. Schlick, “An-¨ thropomorphic design of human-robot interaction in assembly cells,” in Advances in the Ergonomics in Manufacturing: Managing the Enterprise of the Future. AHFE International, 2014, pp. 265–272.
+
+[5] A. Kupferberg, S. Glasauer, M. Huber, M. Rickert, A. Knoll, and T. Brandt, “Biological movement increases acceptance of humanoid robots as human partners in motor interaction,” AI & Society, vol. 26, no. 4, pp. 339–345, 2011.
+
+[6] R. Grandia et al., “Design and control of a bipedal robotic character,” in Proc. Robotics: Science and Systems (RSS), 2024.
+
+[7] M. Destephe, M. Brandao, T. Kishi, M. Zecca, K. Hashimoto, and A. Takanishi, “Walking in the uncanny valley: Importance of the attractiveness on the acceptance of a robot as a working partner,” Frontiers in Psychology, vol. 6, p. 204, 2015.
+
+[8] Z. Zhuang et al., “Robot parkour learning,” in Proceedings of the 7th Conference on Robot Learning, ser. Proceedings of Machine Learning Research, vol. 229. PMLR, 2023, pp. 73–92.
+
+[9] X. Cheng, K. Shi, A. Agarwal, and D. Pathak, “Extreme parkour with legged robots,” in 2024 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2024, pp. 11 443–11 450.
+
+[10] D. Hoeller, N. Rudin, D. Sako, and M. Hutter, “ANYmal parkour: Learning agile navigation for quadrupedal robots,” Science Robotics, vol. 9, no. 88, p. eadi7566, 2024.
+
+[11] J. Siekmann, Y. Godse, A. Fern, and J. Hurst, “Sim-to-real learning of all common bipedal gaits via periodic reward composition,” in 2021 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2021, pp. 7309–7315.
+
+[12] D. Crowley, J. Dao, H. Duan, K. Green, J. Hurst, and A. Fern, “Optimizing bipedal locomotion for the 100m dash with comparison to human running,” in 2023 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2023, pp. 12 205–12 211.
+
+[13] D. Kim, G. Berseth, M. Schwartz, and J. Park, “Torque-based deep reinforcement learning for task-and-robot agnostic learning on bipedal robots using sim-to-real transfer,” IEEE Robotics and Automation Letters, vol. 8, no. 10, pp. 6251–6258, 2023.
+
+[14] I. Radosavovic, T. Xiao, B. Zhang, T. Darrell, J. Malik, and K. Sreenath, “Real-world humanoid locomotion with reinforcement learning,” Science Robotics, vol. 9, no. 89, p. eadi9579, Apr. 2024.
+
+[15] X. Gu et al., “Advancing humanoid locomotion: Mastering challenging terrains with denoising world model learning,” in Proc. Robotics: Science and Systems (RSS), Jul. 2024.
+
+[16] A. Escontrela et al., “Adversarial motion priors make good substitutes for complex reward functions,” in 2022 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS). IEEE, 2022, pp. 25–32.
+
+[17] T. Peng, L. Bao, and C. Zhou, “Gait-conditioned reinforcement learning with multi-phase curriculum for humanoid locomotion,” in 2025 IEEE-RAS 24th International Conference on Humanoid Robots (Humanoids). IEEE, Sep. 2025, pp. 1–7.
+
+[18] D. Wang et al., “MoRE: Mixture of residual experts for learning multiple vision-based humanoid gaits,” in 2026 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS). IEEE, 2026, pp. 7804–7811.
+
+[19] W. Sun et al., “Now you see that: Learning end-to-end humanoid locomotion from raw pixels,” in Proc. Robotics: Science and Systems (RSS), 2026.
+
+[20] X. B. Peng, P. Abbeel, S. Levine, and M. van de Panne, “DeepMimic: Example-guided deep reinforcement learning of physics-based character skills,” ACM Transactions on Graphics, vol. 37, no. 4, pp. 1–14, 2018.
+
+[21] X. B. Peng, Z. Ma, P. Abbeel, S. Levine, and A. Kanazawa, “AMP: Adversarial motion priors for stylized physics-based character control,” ACM Transactions on Graphics, vol. 40, no. 4, pp. 1–20, 2021.
+
+[22] A. Tang et al., “HumanMimic: Learning natural locomotion and transitions for humanoid robot via Wasserstein adversarial imitation,” in 2024 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2024, pp. 13 107–13 114.
+
+[23] T. He et al., “OmniH2O: Universal and dexterous human-to-humanoid whole-body teleoperation and learning,” in Proceedings of the 8th Conference on Robot Learning, ser. Proceedings of Machine Learning Research, vol. 270. PMLR, 2025, pp. 1516–1540.
+
+[24] M. Ji et al., “ExBody2: Advanced expressive humanoid whole-body control,” in 2026 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2026, pp. 613–620.
+
+[25] H. Zhang, L. Zhang, Z. Chen, L. Chen, Y. Wang, and R. Xiong, “Natural humanoid robot locomotion with generative motion prior,” in 2025 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS). IEEE, Oct. 2025, pp. 6622–6629.
+
+[26] N. Mahmood, N. Ghorbani, N. F. Troje, G. Pons-Moll, and M. J. Black, “AMASS: Archive of motion capture as surface shapes,” in 2019 IEEE/CVF International Conference on Computer Vision (ICCV). IEEE, 2019, pp. 5442–5451.
+
+[27] F. G. Harvey, M. Yurick, D. Nowrouzezahrai, and C. Pal, “Robust motion in-betweening,” ACM Transactions on Graphics, vol. 39, no. 4, pp. 60:1– 60:12, 2020.
+
+[28] J. Guo et al., “T-GMP: Terrain-conditioned generative motion priors for versatile and natural humanoid locomotion,” arXiv preprint arXiv:2606.06944, 2026.
+
+[29] D. W. Grieve and R. J. Gear, “The relationships between length of stride, step frequency, time of swing and speed of walking for children and adults,” Ergonomics, vol. 9, no. 5, pp. 379–399, 1966.
+
+[30] A. D. Kuo, “A simple model of bipedal walking predicts the preferred speed–step length relationship,” Journal of Biomechanical Engineering, vol. 123, no. 3, pp. 264–269, 2001.
+
+[31] S. F. Giszter, “Motor primitives — new data and future questions,” Current Opinion in Neurobiology, vol. 33, pp. 156–165, Aug. 2015.
+
+[32] A. J. Ijspeert, J. Nakanishi, H. Hoffmann, P. Pastor, and S. Schaal, “Dynamical movement primitives: Learning attractor models for motor behaviors,” Neural Computation, vol. 25, no. 2, pp. 328–373, 2013.
+
+[33] A. Iscen et al., “Policies modulating trajectory generators,” in Proceedings of the 2nd Conference on Robot Learning, ser. Proceedings of Machine Learning Research, vol. 87. PMLR, 2018, pp. 916–926.
+
+[34] Z. Xie, G. Berseth, P. Clary, J. Hurst, and M. van de Panne, “Feedback control for Cassie with deep reinforcement learning,” in 2018 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS). IEEE, 2018, pp. 1241–1246.
+
+[35] G. Li, A. Ijspeert, and M. Hayashibe, “AI-CPG: Adaptive imitated central pattern generators for bipedal locomotion learned through reinforced reflex neural networks,” IEEE Robotics and Automation Letters, vol. 9, no. 6, pp. 5190–5197, 2024.
+
+[36] Y. Wei et al., “SPRINT: Efficient spectral priors for humanoid athletic sprints,” IEEE Robotics and Automation Letters, vol. 11, no. 12, pp. 13 709–13 716, 2026.
+
+[37] Y. Xue, W. Dong, M. Liu, W. Zhang, and J. Pang, “A unified and general humanoid whole-body controller for fine-grained locomotion,” in Proc. Robotics: Science and Systems (RSS), 2025.
+
+[38] Q. Li et al., “RuN: Residual policy for natural humanoid locomotion,” arXiv preprint arXiv:2509.20696, 2025.
+
+[39] E. Vollenweider, M. Bjelonic, V. Klemm, N. Rudin, J. Lee, and M. Hutter, “Advanced skills through multiple adversarial motion priors in reinforcement learning,” in 2023 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2023, pp. 5120–5126.
+
+[40] Z. Zhuang, S. Yao, and H. Zhao, “Humanoid parkour learning,” in Proceedings of the 8th Conference on Robot Learning, ser. Proceedings of Machine Learning Research, vol. 270. PMLR, 2025, pp. 1975–1991.
+
+[41] L. Ma et al., “StyleLoco: Generative adversarial distillation for natural humanoid robot locomotion,” arXiv preprint arXiv:2503.15082, 2025.
+
+[42] M. Saveriano, F. J. Abu-Dakka, A. Kramberger, and L. Peternel, “Dynamic movement primitives in robotics: A tutorial survey,” The International Journal of Robotics Research, vol. 42, no. 13, pp. 1133– 1184, 2023.
+
+[43] Z. Li et al., “Reinforcement learning for robust parameterized locomotion control of bipedal robots,” in 2021 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2021, pp. 2811–2817.
+
+[44] N. Rudin, D. Hoeller, P. Reist, and M. Hutter, “Learning to walk in minutes using massively parallel deep reinforcement learning,” in Proceedings of the 5th Conference on Robot Learning, ser. Proceedings of Machine Learning Research, vol. 164. PMLR, 2022, pp. 91–100.
+
+[45] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal policy optimization algorithms,” arXiv preprint arXiv:1707.06347, 2017.
+
+[46] M. Mittal et al., “Isaac Lab: A GPU-accelerated simulation framework for multi-modal robot learning,” arXiv preprint arXiv:2511.04831, 2025.
+
+[47] X. B. Peng, M. Andrychowicz, W. Zaremba, and P. Abbeel, “Sim-to-real transfer of robotic control with dynamics randomization,” in 2018 IEEE International Conference on Robotics and Automation (ICRA). IEEE, 2018, pp. 3803–3810.
+
+[48] D. M. Bramble and D. E. Lieberman, “Endurance running and the evolution of Homo,” Nature, vol. 432, no. 7015, pp. 345–352, 2004.
+
+[49] H. Sakoe and S. Chiba, “Dynamic programming algorithm optimization for spoken word recognition,” IEEE Transactions on Acoustics, Speech, and Signal Processing, vol. 26, no. 1, pp. 43–49, 1978.
+
+[50] T. Miki, L. Wellhausen, R. Grandia, F. Jenelten, T. Homberger, and M. Hutter, “Elevation mapping for locomotion and navigation using
+
+[51] K. Chen, R. Nemiroff, and B. T. Lopez, “Direct LiDAR-inertial odometry: Lightweight LIO with continuous-time motion correction,” in 2023 IEEE International Conference on Robotics and Automation (ICRA). IEEE, May 2023, pp. 3983–3989.
+
+GPU,” in 2022 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS). IEEE, 2022, pp. 2273–2280.
