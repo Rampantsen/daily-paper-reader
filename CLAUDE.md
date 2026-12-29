@@ -244,9 +244,8 @@ Zotero       ←── 浏览器 Connector 抓取 citation meta
 5. **LLMClient.tokens 并发竞态**：类属性 `+=` 非原子，多线程下 token 统计可能不准（不影响推荐正确性）
 6. **boolean_expr 死代码**：`subscription_plan` 产出的 `boolean_expr` 恒为空串，AND/NOT 解析逻辑未生效
 7. **测试盲区**：SQL 本体无 pgTAP 测试、RRF 融合逻辑未测、端到端编排全 mock
-8. **Legacy 残留**：`subscriptions.keywords.js` / `tracked-papers.js` 仍被加载但 UI 无入口
-9. **代码重复**：`init_*.py` / `fetch_*.py` 各自重实现了 `run_step/log/TODAY_STR/seen-state`，未复用 `common.py`
-10. **两个「4 分门槛」易混淆**：`llm-min-star`(4) 是 0-5 星制 rerank 门，`display-min-score`(4.0) 是 0-10 分制 DeepSeek 展示门
+8. **代码重复**：`init_*.py` / `fetch_*.py` 各自重实现了 `run_step/log/TODAY_STR/seen-state`，未复用 `common.py`
+9. **两个「4 分门槛」易混淆**：`llm-min-star`(4) 是 0-5 星制 rerank 门，`display-min-score`(4.0) 是 0-10 分制 DeepSeek 展示门
 
 ## 八、测试
 
