@@ -11,7 +11,7 @@ import json
 import math
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Dict, List, Set, Any, Iterable
 
@@ -25,10 +25,23 @@ from query_boolean import (
 )
 try:
   from source_backend_router import group_queries_by_source, merge_pipeline_results
-  from source_config import ARXIV_SOURCE_KEY, get_source_backend, load_config_with_source_migration, normalize_source_list
+  from source_config import ARXIV_SOURCE_KEY, get_source_backend, normalize_source_list
 except Exception:  # pragma: no cover - 兼容 package 导入路径
   from src.source_backend_router import group_queries_by_source, merge_pipeline_results
-  from src.source_config import ARXIV_SOURCE_KEY, get_source_backend, load_config_with_source_migration, normalize_source_list
+  from src.source_config import ARXIV_SOURCE_KEY, get_source_backend, normalize_source_list
+from retrieval_common import (
+  DEFAULT_SHARD_DAYS,
+  estimate_dynamic_top_k,
+  format_supabase_window_for_log,
+  group_end,
+  group_start,
+  load_retrieval_config,
+  log,
+  multi_source_rpc_enabled,
+  normalize_utc_datetime,
+  resolve_supabase_recall_window,
+  split_supabase_time_window,
+)
 from subscription_plan import build_pipeline_inputs
 from supabase_source import (
   count_papers_by_date_range,
@@ -45,10 +58,8 @@ TODAY_STR = str(os.getenv("DPR_RUN_DATE") or "").strip() or datetime.now(timezon
 ARCHIVE_DIR = os.path.join(ROOT_DIR, "archive", TODAY_STR)
 RAW_DIR = os.path.join(ARCHIVE_DIR, "raw")
 FILTERED_DIR = os.path.join(ARCHIVE_DIR, "filtered")
-DATE_RE_DAY = re.compile(r"^\d{8}$")
-DATE_RE_RANGE = re.compile(r"^\d{8}-\d{8}$")
 SUPABASE_TIME_FIELDS = ("published",)
-SUPABASE_BM25_SHARD_DAYS = 7
+SUPABASE_BM25_SHARD_DAYS = DEFAULT_SHARD_DAYS
 
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9]+|[\u4e00-\u9fff]")
@@ -56,52 +67,6 @@ MAIN_TERM_WEIGHT = 1.0
 RELATED_TERM_WEIGHT = 0.5
 QUERY_TEXT_WEIGHT = 0
 DEFAULT_OR_SOFT_WEIGHT = 0.3
-
-
-def log(message: str) -> None:
-  ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-  print(f"[{ts}] {message}", flush=True)
-
-
-def resolve_supabase_recall_window(config: Dict[str, Any], end_dt: datetime | None = None) -> tuple[datetime, datetime]:
-  paper_setting = (config or {}).get("arxiv_paper_setting") or {}
-  try:
-    days = int(paper_setting.get("days_window") or 9)
-  except Exception:
-    days = 9
-  safe_days = max(days, 1)
-
-  anchor = end_dt or datetime.now(timezone.utc)
-  if anchor.tzinfo is None:
-    anchor = anchor.replace(tzinfo=timezone.utc)
-  anchor = anchor.astimezone(timezone.utc)
-  token = str(os.getenv("DPR_RUN_DATE") or "").strip()
-
-  if DATE_RE_RANGE.fullmatch(token):
-    start_text, end_text = token.split("-", 1)
-    try:
-      start_dt = datetime.strptime(start_text, "%Y%m%d").replace(tzinfo=timezone.utc)
-      end_day = datetime.strptime(end_text, "%Y%m%d").replace(tzinfo=timezone.utc)
-      if end_day >= start_dt:
-        return start_dt, end_day + timedelta(days=1)
-    except Exception:
-      pass
-
-  if DATE_RE_DAY.fullmatch(token):
-    day_start = datetime.strptime(token, "%Y%m%d").replace(tzinfo=timezone.utc)
-    if safe_days > 1:
-      return anchor - timedelta(days=safe_days), anchor
-    return day_start, day_start + timedelta(days=1)
-
-  return anchor - timedelta(days=safe_days), anchor
-
-
-def group_start(title: str) -> None:
-  print(f"::group::{title}", flush=True)
-
-
-def group_end() -> None:
-  print("::endgroup::", flush=True)
 
 
 def tokenize(text: str) -> List[str]:
@@ -206,81 +171,9 @@ class BM25Index:
     return scores
 
 
-def load_config() -> dict:
-  """
-  从仓库根目录读取 config.yaml。
-  仅基于 intent_profiles 构建检索输入，不兼容 legacy 字段。
-  """
-  if not os.path.exists(CONFIG_FILE):
-    log(f"[WARN] config.yaml 不存在：{CONFIG_FILE}")
-    return {}
-
-  try:
-    data = load_config_with_source_migration(CONFIG_FILE, write_back=False)
-    if isinstance(data, dict):
-      return data
-    log("[WARN] config.yaml 顶层结构不是字典，将忽略该配置文件。")
-    return {}
-  except Exception as e:
-    log(f"[WARN] 读取 config.yaml 失败：{e}")
-    return {}
-
-
 def _query_text_for_supabase_bm25(q: dict) -> str:
   q_text = str(q.get("query_text") or "").strip()
   return q_text
-
-
-def _format_supabase_window_for_log(
-  start_dt: datetime | None,
-  end_dt: datetime | None,
-  time_fields: tuple[str, ...],
-) -> tuple[str, str, str]:
-  safe_fields = {str(f).strip() for f in (time_fields or ()) if str(f).strip()}
-  if start_dt is None or end_dt is None:
-    published = "N/A"
-    updated = "N/A"
-  else:
-    window = f"{start_dt.isoformat()} ~ {end_dt.isoformat()}"
-    published = window if "published" in safe_fields else "N/A"
-    updated = window if "updated_at" in safe_fields else "N/A"
-  return published, updated, ",".join(sorted(safe_fields))
-
-
-def _normalize_utc_datetime(value: datetime | None) -> datetime | None:
-  if not isinstance(value, datetime):
-    return None
-  if value.tzinfo is None:
-    return value.replace(tzinfo=timezone.utc)
-  return value.astimezone(timezone.utc)
-
-
-def split_supabase_time_window(
-  start_dt: datetime | None,
-  end_dt: datetime | None,
-  *,
-  shard_days: int = SUPABASE_BM25_SHARD_DAYS,
-) -> list[tuple[datetime, datetime]]:
-  """
-  将较长时间窗口切成多个固定天数分片，避免单次 BM25 RPC 触发 statement timeout。
-  """
-  safe_start = _normalize_utc_datetime(start_dt)
-  safe_end = _normalize_utc_datetime(end_dt)
-  if safe_start is None or safe_end is None or safe_end <= safe_start:
-    return []
-
-  safe_shard_days = max(int(shard_days or 1), 1)
-  step = timedelta(days=safe_shard_days)
-  if safe_end - safe_start <= step:
-    return [(safe_start, safe_end)]
-
-  shards: list[tuple[datetime, datetime]] = []
-  cursor = safe_start
-  while cursor < safe_end:
-    next_dt = min(cursor + step, safe_end)
-    shards.append((cursor, next_dt))
-    cursor = next_dt
-  return shards
 
 
 def _resolve_supabase_row_score(row: Dict[str, Any]) -> float:
@@ -397,8 +290,8 @@ def _query_supabase_bm25_window(
     return ([rows], 1, [])
 
   failure_message = f"depth={depth} window={window} {msg}"
-  safe_start = _normalize_utc_datetime(start_dt)
-  safe_end = _normalize_utc_datetime(end_dt)
+  safe_start = normalize_utc_datetime(start_dt)
+  safe_end = normalize_utc_datetime(end_dt)
   if safe_start is None or safe_end is None or safe_end <= safe_start:
     return ([], 0, [failure_message])
   if "57014" not in msg:
@@ -476,8 +369,8 @@ def query_supabase_bm25_with_shards(
   shard_days: int = SUPABASE_BM25_SHARD_DAYS,
   filter_sources: List[str] | None = None,
 ) -> tuple[list[Dict[str, Any]], str]:
-  safe_start = _normalize_utc_datetime(start_dt)
-  safe_end = _normalize_utc_datetime(end_dt)
+  safe_start = normalize_utc_datetime(start_dt)
+  safe_end = normalize_utc_datetime(end_dt)
   if safe_start is None or safe_end is None or safe_end <= safe_start:
     return match_papers_by_bm25(
       url=url,
@@ -579,21 +472,6 @@ def build_bm25_index(papers: List[Paper], k1: float = 1.5, b: float = 0.75) -> B
   return BM25Index(tokenized_docs=tokenized, k1=k1, b=b)
 
 
-def estimate_dynamic_top_k(total_papers: int | None) -> int:
-  try:
-    total = int(total_papers or 0)
-  except Exception:
-    total = 0
-  if total <= 0:
-    return 50
-  blocks = (total - 1) // 1000
-  return 50 * (blocks + 1)
-
-
-def multi_source_rpc_enabled() -> bool:
-  return str(os.getenv("DPR_ENABLE_MULTI_SOURCE_RPC") or "").strip().lower() in ("1", "true", "yes", "on")
-
-
 def resolve_multi_source_bm25_backend(config: Dict[str, Any], queries: List[dict]) -> Dict[str, Any] | None:
   all_sources: List[str] = []
   for query in queries or []:
@@ -669,7 +547,7 @@ def rank_papers_for_queries_via_supabase(
     if not q_text:
       continue
 
-    published_window, updated_window, window_fields = _format_supabase_window_for_log(
+    published_window, updated_window, window_fields = format_supabase_window_for_log(
       start_dt=start_dt,
       end_dt=end_dt,
       time_fields=time_fields,
@@ -1000,7 +878,7 @@ def main() -> None:
 
   args = parser.parse_args()
 
-  config = load_config()
+  config = load_retrieval_config(CONFIG_FILE)
   supabase_conf = get_supabase_read_config(config)
   sb_start_dt, sb_end_dt = resolve_supabase_recall_window(config)
   log(

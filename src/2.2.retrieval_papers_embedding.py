@@ -11,20 +11,32 @@ import json
 import os
 import math
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Dict, List, Set, Any, Optional, Callable
-import re
 
 import numpy as np
 
 from filter import E5_QUERY_PREFIX, EmbeddingCoarseFilter, encode_queries
 try:
   from source_backend_router import group_queries_by_source, merge_pipeline_results
-  from source_config import ARXIV_SOURCE_KEY, get_source_backend, load_config_with_source_migration, normalize_source_list
+  from source_config import ARXIV_SOURCE_KEY, get_source_backend, normalize_source_list
 except Exception:  # pragma: no cover - 兼容 package 导入路径
   from src.source_backend_router import group_queries_by_source, merge_pipeline_results
-  from src.source_config import ARXIV_SOURCE_KEY, get_source_backend, load_config_with_source_migration, normalize_source_list
+  from src.source_config import ARXIV_SOURCE_KEY, get_source_backend, normalize_source_list
+from retrieval_common import (
+  DEFAULT_SHARD_DAYS,
+  estimate_dynamic_top_k,
+  format_supabase_window_for_log,
+  group_end,
+  group_start,
+  load_retrieval_config,
+  log,
+  multi_source_rpc_enabled,
+  normalize_utc_datetime,
+  resolve_supabase_recall_window,
+  split_supabase_time_window,
+)
 from subscription_plan import build_pipeline_inputs
 from supabase_source import (
   count_papers_by_date_range,
@@ -41,22 +53,11 @@ TODAY_STR = str(os.getenv("DPR_RUN_DATE") or "").strip() or datetime.now(timezon
 ARCHIVE_DIR = os.path.join(ROOT_DIR, "archive", TODAY_STR)
 RAW_DIR = os.path.join(ARCHIVE_DIR, "raw")
 FILTERED_DIR = os.path.join(ARCHIVE_DIR, "filtered")
-DATE_RE_DAY = re.compile(r"^\d{8}$")
-DATE_RE_RANGE = re.compile(r"^\d{8}-\d{8}$")
 SUPABASE_TIME_FIELDS = ("published",)
-SUPABASE_VECTOR_SHARD_DAYS = 7
+SUPABASE_VECTOR_SHARD_DAYS = DEFAULT_SHARD_DAYS
 EMBEDDING_CACHE_VERSION = 1
 EMBEDDING_CACHE_FIELD = "embedding_cache"
 LEGACY_EMBEDDING_CACHE_KEY = "embedding_cache"
-
-def log(message: str) -> None:
-  ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-  print(f"[{ts}] {message}", flush=True)
-
-
-def multi_source_rpc_enabled() -> bool:
-  return str(os.getenv("DPR_ENABLE_MULTI_SOURCE_RPC") or "").strip().lower() in ("1", "true", "yes", "on")
-
 
 def resolve_multi_source_vector_backend(config: Dict[str, Any], queries: List[dict]) -> Dict[str, Any] | None:
   all_sources: List[str] = []
@@ -105,47 +106,6 @@ def resolve_multi_source_vector_backend(config: Dict[str, Any], queries: List[di
   }
 
 
-def resolve_supabase_recall_window(config: Dict[str, Any], end_dt: datetime | None = None) -> tuple[datetime, datetime]:
-  paper_setting = (config or {}).get("arxiv_paper_setting") or {}
-  try:
-    days = int(paper_setting.get("days_window") or 9)
-  except Exception:
-    days = 9
-  safe_days = max(days, 1)
-
-  anchor = end_dt or datetime.now(timezone.utc)
-  if anchor.tzinfo is None:
-    anchor = anchor.replace(tzinfo=timezone.utc)
-  anchor = anchor.astimezone(timezone.utc)
-  token = str(os.getenv("DPR_RUN_DATE") or "").strip()
-
-  if DATE_RE_RANGE.fullmatch(token):
-    start_text, end_text = token.split("-", 1)
-    try:
-      start_dt = datetime.strptime(start_text, "%Y%m%d").replace(tzinfo=timezone.utc)
-      end_day = datetime.strptime(end_text, "%Y%m%d").replace(tzinfo=timezone.utc)
-      if end_day >= start_dt:
-        return start_dt, end_day + timedelta(days=1)
-    except Exception:
-      pass
-
-  if DATE_RE_DAY.fullmatch(token):
-    day_start = datetime.strptime(token, "%Y%m%d").replace(tzinfo=timezone.utc)
-    if safe_days > 1:
-      return anchor - timedelta(days=safe_days), anchor
-    return day_start, day_start + timedelta(days=1)
-
-  return anchor - timedelta(days=safe_days), anchor
-
-
-def group_start(title: str) -> None:
-  print(f"::group::{title}", flush=True)
-
-
-def group_end() -> None:
-  print("::endgroup::", flush=True)
-
-
 @dataclass
 class Paper:
   """用于向量检索阶段的论文结构（只关心元数据和 tag）"""
@@ -191,26 +151,6 @@ class Paper:
       # tags 输出为去重后的列表
       "tags": sorted(self.tags),
     }
-
-
-def load_config() -> dict:
-  """
-  从仓库根目录读取 config.yaml。
-  仅基于 intent_profiles 构建检索输入，不兼容 legacy 字段。
-  """
-  if not os.path.exists(CONFIG_FILE):
-    log(f"[WARN] config.yaml 不存在：{CONFIG_FILE}")
-    return {}
-
-  try:
-    data = load_config_with_source_migration(CONFIG_FILE, write_back=False)
-    if isinstance(data, dict):
-      return data
-    log("[WARN] config.yaml 顶层结构不是字典，将忽略该配置文件。")
-    return {}
-  except Exception as e:
-    log(f"[WARN] 读取 config.yaml 失败：{e}")
-    return {}
 
 
 def build_prefixed_query_text(text: str) -> str:
@@ -476,55 +416,6 @@ def load_paper_pool(path: str) -> List[Paper]:
   return papers
 
 
-def _format_supabase_window_for_log(
-  start_dt: datetime | None,
-  end_dt: datetime | None,
-  time_fields: tuple[str, ...],
-) -> tuple[str, str, str]:
-  safe_fields = {str(f).strip() for f in (time_fields or ()) if str(f).strip()}
-  if start_dt is None or end_dt is None:
-    published = "N/A"
-    updated = "N/A"
-  else:
-    window = f"{start_dt.isoformat()} ~ {end_dt.isoformat()}"
-    published = window if "published" in safe_fields else "N/A"
-    updated = window if "updated_at" in safe_fields else "N/A"
-  return published, updated, ",".join(sorted(safe_fields))
-
-
-def _normalize_utc_datetime(value: datetime | None) -> datetime | None:
-  if not isinstance(value, datetime):
-    return None
-  if value.tzinfo is None:
-    return value.replace(tzinfo=timezone.utc)
-  return value.astimezone(timezone.utc)
-
-
-def split_supabase_time_window(
-  start_dt: datetime | None,
-  end_dt: datetime | None,
-  *,
-  shard_days: int = SUPABASE_VECTOR_SHARD_DAYS,
-) -> list[tuple[datetime, datetime]]:
-  safe_start = _normalize_utc_datetime(start_dt)
-  safe_end = _normalize_utc_datetime(end_dt)
-  if safe_start is None or safe_end is None or safe_end <= safe_start:
-    return []
-
-  safe_shard_days = max(int(shard_days or 1), 1)
-  step = timedelta(days=safe_shard_days)
-  if safe_end - safe_start <= step:
-    return [(safe_start, safe_end)]
-
-  shards: list[tuple[datetime, datetime]] = []
-  cursor = safe_start
-  while cursor < safe_end:
-    next_dt = min(cursor + step, safe_end)
-    shards.append((cursor, next_dt))
-    cursor = next_dt
-  return shards
-
-
 def _resolve_supabase_similarity(row: Dict[str, Any]) -> float:
   score_raw = row.get("similarity")
   if score_raw is None:
@@ -634,8 +525,8 @@ def _query_supabase_vector_window(
     return ([rows], 1, [])
 
   failure_message = f"depth={depth} window={window} {msg}"
-  safe_start = _normalize_utc_datetime(start_dt)
-  safe_end = _normalize_utc_datetime(end_dt)
+  safe_start = normalize_utc_datetime(start_dt)
+  safe_end = normalize_utc_datetime(end_dt)
   if safe_start is None or safe_end is None or safe_end <= safe_start:
     return ([], 0, [failure_message])
   if "57014" not in msg:
@@ -716,8 +607,8 @@ def query_supabase_vector_with_shards(
   rpc_mode: str = "exact",
   filter_sources: List[str] | None = None,
 ) -> tuple[list[Dict[str, Any]], str]:
-  safe_start = _normalize_utc_datetime(start_dt)
-  safe_end = _normalize_utc_datetime(end_dt)
+  safe_start = normalize_utc_datetime(start_dt)
+  safe_end = normalize_utc_datetime(end_dt)
   if safe_start is None or safe_end is None or safe_end <= safe_start:
     return match_papers_by_embedding(
       url=url,
@@ -845,17 +736,6 @@ def try_use_precomputed_embeddings(
     return None
 
   return np.vstack(vectors)
-
-
-def estimate_dynamic_top_k(total_papers: int | None) -> int:
-  try:
-    total = int(total_papers or 0)
-  except Exception:
-    total = 0
-  if total <= 0:
-    return 50
-  blocks = (total - 1) // 1000
-  return 50 * (blocks + 1)
 
 
 def rank_papers_for_queries(
@@ -1000,7 +880,7 @@ def rank_papers_for_queries_via_supabase(
     if not q_text:
       continue
 
-    published_window, updated_window, window_fields = _format_supabase_window_for_log(
+    published_window, updated_window, window_fields = format_supabase_window_for_log(
       start_dt=start_dt,
       end_dt=end_dt,
       time_fields=time_fields,
@@ -1200,7 +1080,7 @@ def main() -> None:
 
   args = parser.parse_args()
 
-  config = load_config()
+  config = load_retrieval_config(CONFIG_FILE)
   pipeline_inputs = build_pipeline_inputs(config)
   supabase_conf = get_supabase_read_config(config)
   sb_start_dt, sb_end_dt = resolve_supabase_recall_window(config)
