@@ -72,6 +72,7 @@ def test_daily_refresh_splits_busy_windows_and_never_writes_after_a_failure(tmp_
     import pytest
     from src.daily_links import refresh
 
+    monkeypatch.setattr("src.daily_links.ROOT", tmp_path)
     target = tmp_path / "papers.json"
     old = build_feed([paper("2612.00100", "Humanoid motion planning", [])], PEOPLE, {}, TODAY)
     target.write_text(json.dumps(old))
@@ -108,6 +109,60 @@ def test_change_of_watchlist_retains_older_links_for_current_authors():
     ], PEOPLE, {}, TODAY)
     new = build_feed([], {"Tairan He": ["loco manipulation"], "Jianfei Yang": []}, earlier, TODAY)
     assert [p["id"] for p in new["papers"]] == ["2512.01061"]
+
+
+def test_refresh_includes_fresh_direct_arxiv_results_while_the_database_lags(tmp_path, monkeypatch):
+    import json
+    from src import daily_links
+
+    monkeypatch.setattr(daily_links, "ROOT", tmp_path)
+    target = tmp_path / "papers.json"
+    known = paper("2612.10000v2", "Humanoid navigation", [])
+    target.write_text(json.dumps(build_feed([known], PEOPLE, {}, TODAY)))
+    monkeypatch.setattr(daily_links, "fetch_window", lambda *args: [known])
+    directory = tmp_path / "archive/20261226/recommend"
+    directory.mkdir(parents=True)
+    report = {
+        "deep_dive": [
+            dict(paper("2612.41686v1", "Whole body humanoid manipulation", []),
+                 published="2026-12-25 03:01:21+00:00", source="arxiv"),
+            dict(known, id="2612.10000v1", title="Older humanoid navigation", source="arxiv"),
+        ],
+        "quick_skim": [
+            dict(paper("2612.41875v1", "Efficient VLA", []), source="arxiv"),
+            dict(paper("2612.33333", "Unrelated work", []), source="arxiv"),
+            dict(paper("2612.44444", "Humanoid navigation", []), source="cvpr"),
+        ],
+    }
+    (directory / "arxiv_papers_20261226.standard.json").write_text(json.dumps(report))
+    daily_links.refresh({}, PEOPLE, target, TODAY)
+    first = target.read_bytes()
+    papers = json.loads(first)["papers"]
+    assert {p["id"]: p["title"] for p in papers} == {
+        "2612.10000": "Humanoid navigation",
+        "2612.41686": "Whole body humanoid manipulation",
+        "2612.41875": "Efficient VLA",
+    }
+    assert papers[0]["date"] == "2026-12-25"
+    daily_links.refresh({}, PEOPLE, target, TODAY)
+    assert target.read_bytes() == first
+
+
+def test_daily_workflow_checks_out_reports_and_follows_the_reader():
+    from pathlib import Path
+    import yaml
+
+    workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+    reader = yaml.load((workflows / "daily-paper-reader.yml").read_text(), Loader=yaml.BaseLoader)
+    links = yaml.load((workflows / "daily-links.yml").read_text(), Loader=yaml.BaseLoader)
+    triggers = links["on"]
+    assert "workflow_dispatch" in triggers and triggers["schedule"]
+    assert triggers["workflow_run"] == {
+        "workflows": [reader["name"]], "types": ["completed"], "branches": ["main"]
+    }
+    steps = links["jobs"]["publish"]["steps"]
+    checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
+    assert "archive" in checkout["with"]["sparse-checkout"].splitlines()
 
 
 def test_humanoid_manipulation_is_uncapped_and_includes_non_door_tasks():

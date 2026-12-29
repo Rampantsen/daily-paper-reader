@@ -135,6 +135,21 @@ def fetch_window(db, people, start, end, include_robotics):
             return rows
 
 
+def recent_daily_rows(start, today):
+    """Supplement the shared database with the reader's direct arXiv results."""
+    day = today
+    while day >= start:
+        token = day.strftime("%Y%m%d")
+        path = ROOT / "archive" / token / "recommend" / f"arxiv_papers_{token}.standard.json"
+        if path.is_file():
+            report = json.loads(path.read_text(encoding="utf-8"))
+            for section in ("deep_dive", "quick_skim"):
+                for row in report.get(section, []):
+                    if row.get("source") == "arxiv":
+                        yield row
+        day -= timedelta(days=1)
+
+
 def refresh(db, people, target, today):
     previous = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
     # 首次载入或名单变化时回溯 90 天署名、28 天机器人论文，日常重叠检索 10 天。
@@ -153,6 +168,8 @@ def refresh(db, people, target, today):
         end = start
     if not rows:
         raise RuntimeError("数据源未返回任何记录，保留上次发布结果")
+    # 共享库可能晚于日报。按原规则筛选和去重，不能仅靠旧日报宣告数据库检查成功。
+    rows.extend(recent_daily_rows(earliest, today))
     result = build_feed(rows, people, previous, today)
     if not result["papers"]:
         raise RuntimeError("没有可发布的论文，保留上次结果")
