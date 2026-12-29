@@ -4,7 +4,6 @@
 import argparse
 import html
 import json
-import math
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -925,27 +924,6 @@ def _read_module_markdown(path: str) -> str:
         return ""
 
 
-def _format_entry_tags(tags: List[Tuple[str, str]]) -> str:
-    labels: List[str] = []
-    for kind, label in tags or []:
-        k = (kind or "").strip()
-        v = (label or "").strip()
-        if k == "score":
-            try:
-                score_num = float(v)
-                labels.append(f"评分：{score_num:.1f}/10")
-            except Exception:
-                labels.append(f"评分：{v}")
-            continue
-        if not v:
-            continue
-        if k in ("keyword", "query", "paper"):
-            labels.append(f"{k}:{v}")
-        else:
-            labels.append(v)
-    return "、".join(labels) if labels else "无标签"
-
-
 def _entry_score_text(tags: List[Tuple[str, str]]) -> str:
     for kind, label in tags or []:
         if (kind or "").strip() == "score":
@@ -1226,50 +1204,6 @@ def split_sidebar_tag(tag: str) -> Tuple[str, str]:
                 label = label[: -len(":composite")].strip()
             return (kind, label)
     return ("other", raw)
-
-
-def round_half_up(x: float) -> int:
-    return int(math.floor(x + 0.5))
-
-
-def score_to_star_rating(score: Any) -> float:
-    """
-    将 10 分制评分映射为 5 星制，并四舍五入到 0.5 星。
-    例：10->5，9->4.5，8->4，7->3.5
-    """
-    try:
-        s = float(score)
-    except Exception:
-        return 0.0
-    if not math.isfinite(s):
-        return 0.0
-    s = max(0.0, min(10.0, s))
-    return round_half_up(s) / 2.0
-
-
-def build_sidebar_stars_html(score: Any) -> str:
-    rating = score_to_star_rating(score)
-    try:
-        score_str = f"{float(score):.1f}"
-    except Exception:
-        score_str = ""
-
-    if score_str:
-        title = f"评分：{score_str}/10（{rating:.1f}/5）"
-    else:
-        title = "评分：无"
-
-    pct = max(0.0, min(100.0, (rating / 5.0) * 100.0))
-    pct_str = f"{pct:.0f}%"
-
-    # 使用“背景星 + 填充星”的方式支持半星/小数显示
-    return (
-        f'<span class="dpr-stars" title="{html.escape(title)}" '
-        f'aria-label="{rating:.1f} out of 5">'
-        f'<span class="dpr-stars-bg">☆☆☆☆☆</span>'
-        f'<span class="dpr-stars-fill" style="width:{pct_str}">★★★★★</span>'
-        f"</span>"
-    )
 
 
 def extract_sidebar_tags(paper: Dict[str, Any], max_tags: int = 6) -> List[Tuple[str, str]]:
@@ -2334,39 +2268,6 @@ def write_day_report_readme(
     with open(day_readme, "w", encoding="utf-8") as f:
         f.write(content)
     return day_readme
-
-
-def list_day_report_links(docs_dir: str) -> List[Tuple[str, str]]:
-    out: List[Tuple[str, str]] = []
-    if not os.path.isdir(docs_dir):
-        return out
-    # 1) 区间目录：YYYYMMDD-YYYYMMDD
-    range_dirs = sorted(
-        [d for d in os.listdir(docs_dir) if RANGE_DATE_RE.fullmatch(d)],
-        reverse=True,
-    )
-    for rd in range_dirs:
-        readme = os.path.join(docs_dir, rd, "README.md")
-        if not os.path.exists(readme):
-            continue
-        out.append((format_date_str(rd), build_docsify_id_href(f"{rd}/README")))
-
-    # 2) 单日目录：docs/YYYYMM/DD
-    ym_dirs = sorted([d for d in os.listdir(docs_dir) if re.fullmatch(r"\d{6}", d)], reverse=True)
-    for ym in ym_dirs:
-        ym_path = os.path.join(docs_dir, ym)
-        if not os.path.isdir(ym_path):
-            continue
-        day_dirs = sorted([d for d in os.listdir(ym_path) if re.fullmatch(r"\d{2}", d)], reverse=True)
-        for day in day_dirs:
-            readme = os.path.join(ym_path, day, "README.md")
-            if not os.path.exists(readme):
-                continue
-            date8 = f"{ym}{day}"
-            label = format_date_str(date8)
-            href = build_docsify_id_href(f"{ym}/{day}/README")
-            out.append((label, href))
-    return out
 
 
 def build_home_readme_content(

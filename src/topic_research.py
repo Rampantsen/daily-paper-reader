@@ -195,7 +195,6 @@ def run_research(
     ):
         raise ValueError("新增评审预算必须在0–300之间")
     root = Path(root).resolve()
-    base = root / ".local-runs/starter-pack-cache/runs"
     if action == "continue-content":
         if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
             raise ValueError("继续生成需要有效任务标识")

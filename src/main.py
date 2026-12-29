@@ -173,110 +173,12 @@ def load_json_safe(path: str) -> Any:
         return None
 
 
-def save_json(path: str, data: Any) -> None:
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-
-
 def _read_env_text(*names: str) -> str:
     for name in names:
         value = str(os.getenv(name) or "").strip()
         if value:
             return value
     return ""
-
-
-def score_to_stars(score: float) -> int:
-    if score >= 0.9:
-        return 5
-    if score >= 0.5:
-        return 4
-    if score >= 0.1:
-        return 3
-    if score >= 0.01:
-        return 2
-    return 1
-
-
-def build_ranked_from_sim_scores(query_obj: dict[str, Any]) -> list[dict[str, Any]]:
-    sim_scores = query_obj.get("sim_scores")
-    if not isinstance(sim_scores, dict) or not sim_scores:
-        return []
-
-    items: list[tuple[str, float | None, int | None]] = []
-    for pid, meta in sim_scores.items():
-        score = None
-        rank = None
-        if isinstance(meta, dict):
-            raw_score = meta.get("score")
-            raw_rank = meta.get("rank")
-            if isinstance(raw_score, (int, float)):
-                score = float(raw_score)
-            if isinstance(raw_rank, (int, float)):
-                rank = int(raw_rank)
-        elif isinstance(meta, (int, float)):
-            score = float(meta)
-        items.append((str(pid), score, rank))
-
-    items.sort(
-        key=lambda item: (
-            item[2] is None,
-            item[2] if item[2] is not None else 10**9,
-            -(item[1] if item[1] is not None else 0.0),
-            item[0],
-        )
-    )
-    if not items:
-        return []
-
-    numeric_scores = [item[1] for item in items if item[1] is not None]
-    min_score = min(numeric_scores) if numeric_scores else None
-    max_score = max(numeric_scores) if numeric_scores else None
-    total = len(items)
-    ranked: list[dict[str, Any]] = []
-    for idx, (pid, score, _rank) in enumerate(items, start=1):
-        if (
-            score is not None
-            and min_score is not None
-            and max_score is not None
-            and max_score > min_score
-        ):
-            normalized = (score - min_score) / (max_score - min_score)
-        elif total == 1:
-            normalized = 1.0
-        else:
-            normalized = (total - idx) / (total - 1)
-        ranked.append(
-            {
-                "paper_id": pid,
-                "score": float(normalized),
-                "star_rating": score_to_stars(float(normalized)),
-            }
-        )
-    return ranked
-
-
-def prepare_rerank_fallback(input_path: str, output_path: str) -> bool:
-    if not os.path.exists(input_path):
-        print(f"[WARN] Step 3 fallback 输入不存在，无法生成兜底 rerank 文件: {input_path}", flush=True)
-        return False
-
-    data = load_json_safe(input_path)
-    if not isinstance(data, dict):
-        print(f"[WARN] Step 3 fallback 输入格式非法，无法生成兜底 rerank 文件: {input_path}", flush=True)
-        return False
-
-    queries = data.get("queries")
-    if isinstance(queries, list):
-        for query in queries:
-            if isinstance(query, dict):
-                query["ranked"] = build_ranked_from_sim_scores(query)
-
-    data["reranked_at"] = datetime.now(timezone.utc).isoformat()
-    save_json(output_path, data)
-    print(f"[INFO] 已生成 Step 3 fallback 结果: {output_path}", flush=True)
-    return True
 
 
 def resolve_summary_step_env() -> dict[str, str]:
