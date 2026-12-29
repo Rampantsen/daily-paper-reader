@@ -36,7 +36,7 @@ class GenerateDocsMetaParseTest(unittest.TestCase):
         spec.loader.exec_module(cls.mod)
 
     def test_parse_meta_from_front_matter(self):
-        md_path = Path("docs/201706/12/1706.03762v1-attention-is-all-you-need.md")
+        md_path = Path(__file__).resolve().parents[1] / "docs_init/201706/12/1706.03762v1-attention-is-all-you-need.md"
         item = self.mod._parse_generated_md_to_meta(str(md_path), "pid", "quick")
         self.assertEqual(item["title_en"], "Attention Is All You Need")
         self.assertTrue(item["authors"].startswith("Ashish Vaswani"))

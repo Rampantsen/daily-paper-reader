@@ -156,13 +156,15 @@ def test_fulltext_option_fetches_pdf_markdown_at_native_chat_route(tmp_path):
             }
         )
     )
-    from unittest.mock import Mock
-
     content = "# Introduction\n" + "Full proof, not an abstract. " * 100
-    response = Mock(status_code=200, text=content)
-    with patch("requests.get", return_value=response) as get:
+    with (
+        patch.dict("os.environ", MINERU_API_TOKEN="test-token"),
+        patch("mineru_reader.extract_markdown", return_value=content.strip()) as extract,
+        patch("requests.get") as get,
+    ):
         publish_native_reports(tmp_path, with_fulltext=True)
-        get.assert_called_once()
+        extract.assert_called_once_with("https://arxiv.org/pdf/2510.17595v1", "test-token")
+        get.assert_not_called()
     assert (
         tmp_path / "docs/20250910-20260909/2510.17595v1.txt"
     ).read_text() == content.strip()
